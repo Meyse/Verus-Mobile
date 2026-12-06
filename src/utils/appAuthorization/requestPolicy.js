@@ -5,9 +5,10 @@ import {
   Credential,
   DataDescriptor,
   FqnVdxfUniValue,
-  IDENTITY_CREDENTIAL,
+  getDataKey,
   VdxfUniValue,
 } from 'verus-typescript-primitives';
+import {getKnownVDXFKeyName} from '../vdxf/vdxfTypeLabels';
 
 const AUTHORIZATION_CREDENTIAL_KEYS = new Set([
   AuthorizationCredential.CREDENTIAL_KEY,
@@ -96,15 +97,25 @@ export const assertNoDirectAuthorizationBucketUpdates = async (
 ) => {
   assertNoAppAuthorizationCredentials(details);
   const cmm = details.identity?.contentMultiMap?.kvContent;
-  const directKeys = [
-    ...[...(cmm?.entries() || [])]
-      .filter(([, values]) => values.length)
-      .map(([key]) => key.toAddress()),
-    ...[...(details.signDataMap?.entries() || [])].map(([key]) =>
-      key.toAddress(),
-    ),
-  ].filter(key => key !== IDENTITY_CREDENTIAL.vdxfid);
-  if (!directKeys.length) return;
+  const writes = [
+    ...[...(cmm?.entries() || [])].filter(([, values]) => values.length),
+    ...(details.signDataMap?.entries() || []),
+  ];
+  const opaqueKeys = new Set();
+  for (const [key] of writes) {
+    const address = key.toAddress();
+    if (getKnownVDXFKeyName(address)) continue;
+
+    // A public name proves which bucket this writes. For compact keys, verify
+    // the reviewed definition against the actual destination before using it.
+    const name = key.isFQN()
+      ? key.toString()
+      : context.cmmDataKeys?.[address]?.vdxfuri;
+    if (typeof name !== 'string' || !name.includes('::') || getDataKey(name).id !== address) {
+      opaqueKeys.add(address);
+    }
+  }
+  if (!opaqueKeys.size) return;
 
   const identity = subject.identity || subject;
   const privateAddress =
@@ -125,7 +136,7 @@ export const assertNoDirectAuthorizationBucketUpdates = async (
     context,
   );
   context.assertActive?.();
-  if (directKeys.includes(outerKey)) {
+  if (opaqueKeys.has(outerKey)) {
     throw new Error(
       'Direct writes to the self-encrypted credential bucket require dedicated app authorization review.',
     );

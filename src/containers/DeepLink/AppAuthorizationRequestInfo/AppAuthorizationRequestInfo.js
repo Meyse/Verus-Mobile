@@ -49,7 +49,7 @@ import {
 } from '../../../utils/appAuthorization/workflow';
 import {loadAuthorizationGift} from '../../../utils/appAuthorization/gift';
 import {getAuthorizationSelectionDefaults} from '../../../utils/appAuthorization/reviewSelections';
-import {loadAuthorizationStorageSelection} from '../../../utils/appAuthorization/plan';
+import {assertStorageIdentityEmpty, loadAuthorizationStorageSelection} from '../../../utils/appAuthorization/plan';
 
 const ROLE_NAMES = {
   [AppAuthorizationOfferRole.STORAGE]: 'Shared storage',
@@ -159,6 +159,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const [selectedIdentity, setSelectedIdentity] = useState(null);
   const [storageBindings, setStorageBindings] = useState([]);
   const [existingStorage, setExistingStorage] = useState(null);
+  const [storageBalanceCheck, setStorageBalanceCheck] = useState(null);
   const [picker, setPicker] = useState(null);
   const [gift, setGift] = useState(null);
   const [password, setPassword] = useState('');
@@ -234,25 +235,32 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       activity: nextActivity = 'refresh',
     } = {},
   ) => {
-    if (running.current?.context === context) return;
-    let finishOperation;
-    const operationState = {
-      context,
-      finished: new Promise(resolve => {
-        finishOperation = resolve;
-      }),
-    };
+    if (
+      running.current?.context === context &&
+      (!cancelling || running.current.cancelling)
+    ) return;
+    const operationState = {context, cancelling};
     running.current = operationState;
     setLoading(true);
     setActivity(nextActivity);
     if (!background) setError(null);
-    const operationContext = cancelling ? localContext : context;
+    const operationContext = cancelling ? localContext : {
+      ...context,
+      assertActive: () => {
+        context.assertActive();
+        if (running.current !== operationState) {
+          throw Object.assign(new Error('Authorization operation stopped.'), {
+            code: 'SESSION_CHANGED',
+          });
+        }
+      },
+    };
 
     try {
       if (!cancelling && !enabled)
         throw new Error(EXPERIMENTAL_DEEPLINK_DISABLED_MESSAGE);
       assertAuthorizationContext(operationContext);
-      const result = await operation();
+      const result = await operation(operationContext);
       assertAuthorizationContext(operationContext);
       if (operationState.feeDeclined) return;
       if (cancelling) {
@@ -317,7 +325,6 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
           setSubmittingFee(null);
         }
       }
-      finishOperation();
     }
   };
 
@@ -345,6 +352,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     setSelectedIdentity(null);
     setStorageBindings([]);
     setExistingStorage(null);
+    setStorageBalanceCheck(null);
     setGift(null);
     setPassword('');
     setFeeReview(null);
@@ -352,7 +360,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     setResponseCopied(false);
     // Show the saved stage after one review read. Pending confirmation checks
     // happen separately, so opening a request never waits through a long poll.
-    perform(() => reload(), {refreshReview: false, activity: 'loading'});
+    perform(reload, {refreshReview: false, activity: 'loading'});
     return () => {
       mounted.current = false;
       if (feeConsent.current?.context === context) respondToFees(false);
@@ -378,7 +386,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     }
     if (observedStatus.current === publishedStatus) return;
     observedStatus.current = publishedStatus;
-    perform(() => reload(), {background: true, refreshReview: false});
+    perform(reload, {background: true, refreshReview: false});
   }, [context, focused, enabled, loading, publishedStatus, review?.status]);
 
   const frozen = FINAL_STAGES.has(review?.status);
@@ -402,19 +410,16 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const optionalStorageOffered = !requiresSharedStorage &&
     review?.offers?.some(offer => offer.role === AppAuthorizationOfferRole.STORAGE);
   const usingSharedStorage = requiresSharedStorage || (optionalStorageOffered && storageBindings.length > 0);
-  const giftedUser =
-    !review?.giftConfirmed &&
-    gift?.identities?.some(
-      identity =>
-        identity.identityAddress === selectedIdentity?.identityID &&
-        identity.systemId === selectedIdentity?.systemID,
-    );
+  const giftIdentities = useMemo(() => new Map(
+    (gift?.identities || []).map(item => [`${item.systemId}:${item.identityAddress}`, item]),
+  ), [gift]);
+  const giftedUser = !review?.giftConfirmed &&
+    giftIdentities.has(`${selectedIdentity?.systemID}:${selectedIdentity?.identityID}`);
   const storageLookupRequired =
     usingSharedStorage &&
     !!selectedIdentity &&
     !selectionsLocked &&
-    !needsShieldedSetup &&
-    !giftedUser;
+    !needsShieldedSetup;
   const existingStorageCurrent =
     existingStorage?.context === context &&
     existingStorage?.identityID === selectedIdentity?.identityID &&
@@ -426,8 +431,40 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     storageLookupRequired &&
     existingStorageCurrent &&
     existingStorage.bindings.length > 0;
+  const unavailableStorage = existingStorageCurrent ? existingStorage.unavailable : null;
   const storageSelectionLocked =
     selectionsLocked || storageLookupPending || storageLookupFailed;
+
+  // Validate only the selected storage, including prefilled offers. An edited
+  // selection or a refresh must complete its own check before fee review.
+  const walletStorage = useMemo(() => {
+    if (!storageLookupRequired) return [];
+    return storageBindings.filter(({storageIdentity, storageSystemID = review.systemId}) => {
+      const donated = !review.giftConfirmed && giftIdentities.has(`${storageSystemID}:${storageIdentity}`);
+      return storageIdentity && !donated;
+    });
+  }, [storageLookupRequired, storageBindings, review?.systemId, review?.giftConfirmed, giftIdentities]);
+  const balanceCheck = storageBalanceCheck?.storage === walletStorage &&
+    storageBalanceCheck.context === context && storageBalanceCheck.refresh === refresh
+    ? storageBalanceCheck : null;
+  const balancePending = walletStorage.length > 0 && !balanceCheck;
+
+  useEffect(() => {
+    if (!walletStorage.length) return;
+    let active = true;
+    const finish = error => {
+      if (active) setStorageBalanceCheck({storage: walletStorage, context, refresh, error});
+    };
+    Promise.all(walletStorage.map(({storageSystemID = review.systemId, storageIdentity}) =>
+      assertStorageIdentityEmpty(storageSystemID, storageIdentity, context),
+    )).then(
+      () => finish(null),
+      error => finish(error?.message || 'Unable to verify the storage balance.'),
+    );
+    return () => {
+      active = false;
+    };
+  }, [walletStorage, context, refresh, review?.systemId]);
 
   useEffect(() => {
     if (
@@ -443,11 +480,11 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       setStorageBindings([]);
       storageEdits.current = {structure: false, fields: []};
     }
-    loadAuthorizationStorageSelection(selectedIdentity, review.appId, context, review.appSystemId || review.systemId)
-      .then(bindings => {
+    loadAuthorizationStorageSelection(selectedIdentity, review.appId, context, review.appSystemId || review.systemId, !!giftedUser)
+      .then(({bindings, unavailable}) => {
         assertAuthorizationContext(context);
         if (!active) return;
-        setExistingStorage({context, ...selectedIdentity, bindings});
+        setExistingStorage({context, ...selectedIdentity, bindings, unavailable});
         if (bindings.length) {
           storageEdits.current = {
             structure: true,
@@ -476,7 +513,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     return () => {
       active = false;
     };
-  }, [context, selectedIdentity, review?.appId, review?.appSystemId, storageLookupPending, loading]);
+  }, [context, selectedIdentity, review?.appId, review?.appSystemId, storageLookupPending, giftedUser, loading]);
   const defaults = useMemo(
     () => review && getAuthorizationSelectionDefaults(review, gift, identities),
     [review, gift, identities],
@@ -499,11 +536,12 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     setStorageBindings(previous => {
       if (!requiresSharedStorage && (!optionalStorageOffered || !previous.length)) return previous;
 
+      const defaultStorageID = unavailableStorage?.has(`${defaults.storageSystemID}:${defaults.storageID}`) ? null : defaults.storageID;
       const bindings =
         !previous.length &&
-        defaults.storageID &&
+        defaultStorageID &&
         !storageEdits.current.structure
-          ? [{storageIdentity: defaults.storageID, ...(defaults.storageSystemID !== review.systemId ? {storageSystemID: defaults.storageSystemID} : {})}]
+          ? [{storageIdentity: defaultStorageID, ...(defaults.storageSystemID !== review.systemId ? {storageSystemID: defaults.storageSystemID} : {})}]
           : previous;
       let changed = bindings !== previous;
       const next = bindings.map((binding, index) => {
@@ -514,10 +552,15 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
           bindings.length === 1 &&
           !binding.storageIdentity &&
           !storageEdits.current.structure &&
-          defaults.storageID
+          defaultStorageID
         ) {
-          updated.storageIdentity = defaults.storageID;
+          updated.storageIdentity = defaultStorageID;
           if (defaults.storageSystemID !== review.systemId) updated.storageSystemID = defaults.storageSystemID;
+          changed = true;
+        }
+
+        if (binding.storageIdentity && !storageIDsLocked && unavailableStorage?.has(`${binding.storageSystemID || review.systemId}:${binding.storageIdentity}`)) {
+          delete updated.storageIdentity;
           changed = true;
         }
 
@@ -554,6 +597,8 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   }, [
     context,
     defaults,
+    unavailableStorage,
+    storageIDsLocked,
     identities,
     requiresSharedStorage,
     optionalStorageOffered,
@@ -574,9 +619,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     const linked = identities.find(
       item => item.identityID === identityID && item.systemID === systemID,
     );
-    const gifted = gift?.identities?.find(
-      item => item.identityAddress === identityID && item.systemId === systemID,
-    );
+    const gifted = giftIdentities.get(`${systemID}:${identityID}`);
     return (
       linked?.title ||
       offers.find(item => item.identityID === identityID && (item.systemID || review.systemId) === systemID)?.name ||
@@ -605,7 +648,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       !storageBindings.some(binding => binding.storageIdentity === identityID);
     const choices = identities.filter(item =>
       choosingStorage
-        ? item.identityID !== selectedIdentity?.identityID
+        ? item.identityID !== selectedIdentity?.identityID && !unavailableStorage?.has(key(item.systemID, item.identityID))
         : item.systemID === roleSystemID && userCanSelect(item.identityID) && !storageIDs.has(key(item.systemID, item.identityID)),
     );
     const roles =
@@ -629,7 +672,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       if (
         !roles.includes(offer.role) || !userCanSelect(offer.identityID) ||
         (!choosingStorage && (roleSystemID !== systemID || storageIDs.has(id))) ||
-        (choosingStorage && offer.identityID === selectedIdentity?.identityID) ||
+        (choosingStorage && (offer.identityID === selectedIdentity?.identityID || unavailableStorage?.has(id))) ||
         choices.some(item => key(item.systemID, item.identityID) === id)
       )
         continue;
@@ -676,7 +719,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     }
 
     return choices;
-  }, [picker, identities, review, gift, selectedIdentity, storageBindings]);
+  }, [picker, identities, review, gift, selectedIdentity, storageBindings, unavailableStorage]);
   const selectedPickerKey = pickerChoices.find(
     item =>
       item.identityID ===
@@ -705,12 +748,14 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     usingSharedStorage &&
     (storageLookupPending ||
       storageLookupFailed ||
+      balancePending || !!balanceCheck?.error ||
       !storageBindings.length ||
       storageBindings.some(binding =>
+        unavailableStorage?.has(`${binding.storageSystemID || review.systemId}:${binding.storageIdentity}`) ||
         STORAGE_IDENTITY_FIELDS.some(([field]) => !binding[field]),
       ));
   const refreshProgress = (background = false) =>
-    perform(() => reconcileAuthorizationJob(jobId, context), {
+    perform(context => reconcileAuthorizationJob(jobId, context), {
       background: background === true,
     });
 
@@ -734,7 +779,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
 
   const approve = () =>
     perform(
-      () =>
+      context =>
         approveAuthorization(
           jobId,
           {
@@ -747,7 +792,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       {activity: selectionsLocked ? 'progress' : 'authorization'},
     );
   const notifyApp = () =>
-    perform(async () => {
+    perform(async context => {
       // A finished job already holds the signed response. Retrying delivery
       // never derives another channel, signs again, or submits a transaction.
       if (!canRetryResponse) await prepareAuthorizationResponse(jobId, context);
@@ -832,7 +877,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       disabled: gift?.requiresPassword && !password,
       onPress: () =>
         perform(
-          async () => {
+          async context => {
             const inventory = await loadAuthorizationGift(
               jobId,
               {password},
@@ -861,22 +906,18 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const cancel = () =>
     Alert.alert(
       'Cancel authorization?',
-      'Claimed assets and pending transactions remain saved. Any shared storage already set up can be managed in Linked apps.',
+      'The wallet will stop this request. Updates already sent may still confirm. You can remove existing access in Linked apps.',
       [
         {text: 'Keep working', style: 'cancel'},
         {
           text: 'Cancel authorization',
           style: 'destructive',
-          onPress: async () => {
-            const active = running.current;
-            if (feeConsent.current) {
-              respondToFees(false);
-              await active?.finished;
-            }
+          onPress: () => {
+            if (feeConsent.current) respondToFees(false);
             if (!mounted.current) return;
             return perform(
               () => cancelAuthorization(jobId, selectedIdentity, localContext),
-              {cancelling: true},
+              {cancelling: true, activity: 'cancelling'},
             );
           },
         },
@@ -930,7 +971,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
             {!cancelled && !complete && (
               <Button
                 contentStyle={styles.buttonContent}
-                disabled={loading && !feeReview}
+                disabled={activity === 'cancelling'}
                 onPress={cancel}>
                 Cancel request
               </Button>
@@ -1333,9 +1374,10 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
             {choosingIdentity && selectedIdentity && usingSharedStorage && (
               <View style={styles.card}>
                 <Text style={styles.body}>
-                  The app can write to shared storage without asking each time.
-                  You keep independent signing, recovery, and revocation
-                  control.
+                  The app can sign transactions with the storage identity,
+                  including spending funds sent to it. A storage identity you
+                  select from your wallet must be empty. You keep independent
+                  signing, recovery, and revocation control.
                 </Text>
                 {storageBindings.some(binding => binding.storageSystemID && binding.storageSystemID !== review.systemId) && (
                   <Text style={styles.secondary}>
@@ -1345,6 +1387,11 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                 {storageLookupPending && (
                   <Text style={styles.secondary}>
                     Checking this identity’s existing app storage…
+                  </Text>
+                )}
+                {unavailableStorage?.size > 0 && (
+                  <Text style={styles.secondary}>
+                    Storage reserved for another or unidentified app is unavailable. Reclaim it in Connected apps to use it here.
                   </Text>
                 )}
                 {storageIDsLocked && (
@@ -1465,7 +1512,9 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                     !storageLookupPending &&
                     !storageLookupFailed && (
                       <Text style={styles.secondary}>
-                        Choose an identity for each storage role to continue.
+                        {balanceCheck?.error || (balancePending
+                          ? 'Checking the storage identity balance…'
+                          : 'Choose an identity for each storage role to continue.')}
                       </Text>
                     )}
                 </Disclosure>

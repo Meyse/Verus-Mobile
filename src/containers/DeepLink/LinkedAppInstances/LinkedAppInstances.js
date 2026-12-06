@@ -208,16 +208,23 @@ export default function LinkedAppInstances({navigation}) {
   }, [load, inventoryKey]);
 
   useEffect(() => {
-    const completed = Object.keys(pending).filter(
-      key => jobs?.[pending[key]]?.status === AUTHORIZATION_STATUS.COMPLETE,
-    );
-    if (!completed.length) return;
-    setPending(previous =>
-      Object.fromEntries(
-        Object.entries(previous).filter(([key]) => !completed.includes(key)),
+    const finishedWaiting = Object.keys(pending).filter(key =>
+      [AUTHORIZATION_STATUS.COMPLETE, AUTHORIZATION_STATUS.READY].includes(
+        jobs?.[pending[key]]?.status,
       ),
     );
-    setMessage(null);
+    if (!finishedWaiting.length) return;
+    setPending(previous =>
+      Object.fromEntries(
+        Object.entries(previous).filter(([key]) => !finishedWaiting.includes(key)),
+      ),
+    );
+    const expired = finishedWaiting.some(
+      key => jobs[pending[key]].status === AUTHORIZATION_STATUS.READY,
+    );
+    setMessage(expired
+      ? 'The removal expired before confirmation. Review the network fee to try again.'
+      : null);
     // A later handshake may reuse the same D or S. Its row must not inherit
     // an earlier completed removal's waiting state.
     load();

@@ -444,6 +444,7 @@ export const broadcastPendingTransactions = async ({
   persistPendingBroadcast,
   requestTimeoutMs = REQUEST_TIMEOUT_MS,
   beforeSend,
+  assertCanBroadcast,
   assertCurrent,
   identityContext,
   resumeSavedTransactions = false,
@@ -570,6 +571,7 @@ export const broadcastPendingTransactions = async ({
     if (assertCurrent) assertCurrent();
 
     // The RPC call hands off the bytes; only a matching reply acknowledges them.
+    assertCanBroadcast?.();
     try {
       response = await withRequestTimeout(
         sendRawTransaction(transaction.systemId, transaction.rawTx),

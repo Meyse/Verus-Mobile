@@ -62,6 +62,8 @@ jest.mock('../../appAuthorization/controls', () => ({
 }));
 jest.mock('../../appAuthorization/transactions', () => ({
   confirmAuthorizationTransaction: (...args) => mockConfirm(...args),
+  getAuthorizationTransactionStatus: async (...args) =>
+    (await mockConfirm(...args)) ? 'confirmed' : 'pending',
   submitAuthorizationIdentityUpdate: (...args) => mockSubmit(...args),
 }));
 jest.mock('../../appAuthorization/jobs', () => ({

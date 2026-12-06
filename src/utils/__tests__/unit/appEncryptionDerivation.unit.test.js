@@ -79,7 +79,7 @@ const makeRequest = (details = {}, appScope) => new GenericRequest({
   })})],
 });
 const process = (request, assertActive = () => {}) => processAppEncryptionRequest({
-  request, detailIndex: 0, responseSignerID: user, responseSignerSystemID: 'selected-system', assertActive,
+  request, detailIndex: 0, responseSignerID: user, responseSignerSystemID: request.signature.systemID.toIAddress(), assertActive,
 });
 
 const decodedResponse = () => {
@@ -114,7 +114,7 @@ test('one-stage requests use the verified signer scope and return only requested
   const request = makeRequest();
   const result = await process(request);
   expect(assertAppEncryptionAuthorization).toHaveBeenCalledWith(
-    request, {identityID: user, systemID: 'selected-system'}, expect.any(Object),
+    request, {identityID: user, systemID: request.signature.systemID.toIAddress()}, expect.any(Object),
   );
   expect(zGetEncryptionAddress).toHaveBeenCalledTimes(1);
   expect(zGetEncryptionAddress).toHaveBeenCalledWith('system', {
@@ -255,7 +255,7 @@ test('a consumed encryption step without ciphertext cannot derive a replacement'
   });
   await reserveDelegatedExecution(
     request,
-    {identityID: user, systemID: 'selected-system'},
+    {identityID: user, systemID: request.signature.systemID.toIAddress()},
     'app-encryption:0',
   );
 

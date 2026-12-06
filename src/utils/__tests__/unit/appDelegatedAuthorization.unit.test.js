@@ -16,13 +16,22 @@ import {
   AuthorizationCredential,
   BigNumber,
   CompactIAddressObject,
+  DATA_TYPE_DEFINEDKEY,
   DELEGATOR_PROFILE_VDXF_KEY,
+  DefinedKey,
+  DataDescriptor,
+  DataDescriptorKey,
   EHashTypes,
   GenericRequest,
   GenericResponse,
+  IdentityUpdateRequestDetails,
+  IdentityUpdateRequestOrdinalVDXFObject,
   RecipientConstraint,
   SaplingPaymentAddress,
   VerifiableSignatureData,
+  VerusPayInvoiceDetails,
+  VerusPayInvoiceDetailsOrdinalVDXFObject,
+  getDataKey,
   toIAddress,
 } from 'verus-typescript-primitives';
 import {
@@ -30,6 +39,10 @@ import {
   assertSignedRequestAuthorization,
   withAppEncryptionSigningKeys,
 } from '../../deeplink/validator/appEncryptionAuthorization';
+import {
+  reviewIdentityUpdateNamespaces,
+  signedUpdateNeedsDelegatorGrant,
+} from '../../deeplink/handlers/identityUpdateNamespaces';
 import {encryptGenericResponseDetails} from '../../deeplink/genericResponse/encryptGenericResponseDetails';
 
 let mockState;
@@ -125,6 +138,7 @@ const READ_HEIGHT = 200;
 const now = () => Math.floor(Date.now() / 1000);
 const revision = (id, keys, txid = '11'.repeat(32), blockheight = 90) => ({
   status: 'active',
+  fullyqualifiedname: id === user.identityID ? 'user.VRSC@' : undefined,
   blockheight,
   txid,
   vout: 0,
@@ -132,6 +146,7 @@ const revision = (id, keys, txid = '11'.repeat(32), blockheight = 90) => ({
     version: 3,
     flags: 0,
     identityaddress: id,
+    systemid: systemID,
     primaryaddresses: keys.map(key => key.getAddress()),
     minimumsignatures: 1,
     recoveryauthority: id,
@@ -174,7 +189,9 @@ const recordsFor = (
   },
 ];
 
-const signedRequest = (keys, recipientConstraints = [], delegatorSystemID) => {
+const signedRequest = (
+  keys, recipientConstraints = [], delegatorSystemID, detail, signerID = delegateID,
+) => {
   const request = new GenericRequest({
     createdAt: new BigNumber(now()),
     salt: Buffer.alloc(32, 1),
@@ -183,19 +200,19 @@ const signedRequest = (keys, recipientConstraints = [], delegatorSystemID) => {
     signature: new VerifiableSignatureData({
       version: VerifiableSignatureData.DEFAULT_VERSION,
       systemID: CompactIAddressObject.fromAddress(systemID),
-      identityID: CompactIAddressObject.fromAddress(delegateID),
+      identityID: CompactIAddressObject.fromAddress(signerID),
     }),
     details: [
-      new AuthenticationRequestOrdinalVDXFObject({
+      recipientConstraints && new AuthenticationRequestOrdinalVDXFObject({
         data: new AuthenticationRequestDetails({
           expiryTime: new BigNumber(now() + 3600),
           ...(recipientConstraints.length ? {recipientConstraints} : {}),
         }),
       }),
-      new AppEncryptionRequestOrdinalVDXFObject({
+      detail || new AppEncryptionRequestOrdinalVDXFObject({
         data: new AppEncryptionRequestDetails(),
       }),
-    ],
+    ].filter(Boolean),
   });
   request.setSigned();
   const signatures = new IdentitySignature(
@@ -205,7 +222,7 @@ const signedRequest = (keys, recipientConstraints = [], delegatorSystemID) => {
     SIGNED_HEIGHT,
     [],
     systemID,
-    delegateID,
+    signerID,
   );
   keys.forEach(key =>
     signatures.signHashOffline(
@@ -217,6 +234,12 @@ const signedRequest = (keys, recipientConstraints = [], delegatorSystemID) => {
   signatures.toBuffer(bytes);
   request.signature.signatureAsVch = bytes;
   return request;
+};
+
+const invoice = () => {
+  const data = new VerusPayInvoiceDetails({requestedcurrencyid: systemID});
+  data.setFlags({acceptsAnyAmount: true, acceptsAnyDestination: true});
+  return new VerusPayInvoiceDetailsOrdinalVDXFObject({data});
 };
 
 beforeEach(() => {
@@ -368,13 +391,17 @@ it('verifies a remote app on its selected chain and requires the grant for that 
   }));
   remote.getRawTransaction = mockClient.interface.getRawTransaction;
   remote.getBlock = mockClient.interface.getBlock;
-  const request = signedRequest([retainedKey], [], remoteSystem);
+  const request = signedRequest([retainedKey], [], remoteSystem, invoice());
   await expect(assertAppEncryptionAuthorization(request, user)).rejects.toThrow(/No current app approval/);
 
   mockRecords = recordsFor(user, {delegatorSystemID: remoteSystem});
   await expect(assertAppEncryptionAuthorization(request, user)).resolves.toMatchObject({delegated: true});
   expect(remote.getIdentityContent).toHaveBeenCalled();
   expect(mockClient.interface.getIdentityContent).not.toHaveBeenCalled();
+
+  const channel = signedRequest([retainedKey], [], remoteSystem);
+  await expect(assertSignedRequestAuthorization(channel)).rejects.toThrow('on the same system');
+  await expect(assertAppEncryptionAuthorization(channel, user)).rejects.toThrow('on the same system');
 });
 
 it.each(['no linked identity', 'no matching grant'])(
@@ -486,7 +513,7 @@ it('does not authorize an explicitly selected U through another linked user’s 
   );
 
   await expect(
-    assertAppEncryptionAuthorization(signedRequest([retainedKey]), selected),
+    assertAppEncryptionAuthorization(signedRequest([retainedKey], [], undefined, invoice()), selected),
   ).rejects.toThrow(/approv|authoriz|linked/i);
   expect(
     mockLoadCredentials.mock.calls.map(([candidate]) => candidate),
@@ -657,6 +684,34 @@ it('retains self-controlled scope admission without needing any linked grant', a
   ).resolves.toMatchObject({appScopeID: appID});
   expect(mockLoadCredentials).not.toHaveBeenCalled();
   expect(mockReadServiceData).not.toHaveBeenCalled();
+});
+
+it('allows a self-controlled invoice-only payment without a response signer', async () => {
+  mockOriginal = revision(delegateID, [userKey]);
+  mockCurrent = revision(delegateID, [userKey], '22'.repeat(32), 110);
+  require('../../auth/authBox').requestPrivKey.mockResolvedValue(userKey.toWIF());
+  const request = signedRequest([userKey], null, undefined, invoice());
+  expect(request.details).toHaveLength(1);
+
+  await expect(assertSignedRequestAuthorization(request, {
+    executionStep: 'payment:0:transfer',
+  })).resolves.toMatchObject({appScopeID: appID});
+  expect(mockLoadCredentials).not.toHaveBeenCalled();
+});
+
+it('requires a selected user to spend through a grant even after successful admission', async () => {
+  const request = signedRequest([retainedKey], [], undefined, invoice());
+  const payment = {executionStep: 'payment:1:transfer', executionReceipt: {txid: 'aa'.repeat(32)}};
+  const operation = {id: 'reserved-payment'};
+  const reserve = jest.spyOn(delegatedOperations, 'reserveDelegatedExecution').mockResolvedValue(operation);
+  const record = jest.spyOn(delegatedOperations, 'recordDelegatedTransaction').mockResolvedValue();
+
+  await expect(assertSignedRequestAuthorization(request)).resolves.toMatchObject({delegated: true});
+  await expect(assertSignedRequestAuthorization(request, payment)).rejects.toThrow('Select the authorizing user identity');
+  expect(reserve).not.toHaveBeenCalled();
+
+  await expect(assertSignedRequestAuthorization(request, payment, user)).resolves.toMatchObject({delegated: true});
+  expect(record).toHaveBeenCalledWith(operation, payment.executionStep, payment.executionReceipt);
 });
 
 it('accepts a retained original key and signs only after the final complete-grant verifier', async () => {
@@ -920,4 +975,118 @@ it('keeps replay protection once a signing callback has been entered', async () 
     ),
   ).rejects.toThrow('Signing interrupted');
   expect(release).not.toHaveBeenCalled();
+});
+
+
+describe('delegator namespaces on signed identity updates', () => {
+  const appCardKey = 'app.VRSC::dream.participant.card';
+  const descriptor = new DataDescriptor({
+    label: 'DREAM participant card ' + appID,
+    mimeType: 'text/plain',
+    objectdata: Buffer.from(JSON.stringify({
+      protocol: 'verus-dream-participant', appID, identityID: user.identityID,
+    })),
+  });
+
+  function cardRequest({key = appCardKey, signingKey = retainedKey, signerID} = {}) {
+    const detail = new IdentityUpdateRequestOrdinalVDXFObject({
+      data: IdentityUpdateRequestDetails.fromCLIJson({
+        name: 'user', parent: systemID,
+        contentmultimap: {[key]: [{[DataDescriptorKey.vdxfid]: descriptor.toJson()}]},
+      }),
+    });
+    const envelope = signedRequest([signingKey], [], undefined, detail, signerID);
+    return GenericRequest.fromWalletDeeplinkUri(envelope.toWalletDeeplinkUri());
+  }
+
+  const review = (request, selected) => reviewIdentityUpdateNamespaces(
+    request, request.getDetails(1).data, user, selected,
+  );
+
+  it('recognizes an explicit app namespace on the signed wire and verifies the user’s exact stored grant', async () => {
+    const request = cardRequest();
+    const verifier = jest.spyOn(VerusIdInterface.prototype, 'verifyDelegatedGenericRequest');
+    expect(request.getDetails(1).data.getContentMultiMapKeys()).toContain(appCardKey);
+    const result = await review(request);
+    expect(result.requiresDelegatorGrant).toBe(true);
+    expect(result.cmmDataKeys[getDataKey(appCardKey).id]).toMatchObject({nsid: appID, vdxfuri: appCardKey});
+    expect(verifier).toHaveBeenCalledWith(request, expect.objectContaining({user, records: mockRecords}));
+  });
+
+  it('derives signing privileges from the exact signed detail and rejects a substituted index or update', async () => {
+    const request = cardRequest();
+    const update = request.getDetails(1).data;
+    await expect(signedUpdateNeedsDelegatorGrant(request, 1, update)).resolves.toBe(true);
+    await expect(signedUpdateNeedsDelegatorGrant(request, 0, update)).rejects.toThrow(/differs/);
+    const changed = cardRequest({key: 'delegate.VRSC::dream.participant.card'}).getDetails(1).data;
+    await expect(signedUpdateNeedsDelegatorGrant(request, 1, changed)).rejects.toThrow(/differs/);
+  });
+
+  it('does not use a grant on the transaction subject for a different selected user', async () => {
+    const selected = {...user, identityID: toIAddress('other-user', 'VRSC')};
+    mockServiceData.linked_ids.VRSC[selected.identityID] = 'other-user@';
+    mockLoadCredentials.mockImplementation(async candidate =>
+      credentialView(candidate, candidate.identityID === user.identityID ? mockRecords : []),
+    );
+    await expect(review(cardRequest(), selected)).rejects.toThrow();
+    expect(mockLoadCredentials.mock.calls.map(([candidate]) => candidate)).toEqual([selected]);
+  });
+
+  it('does not substitute ownership of a different signing identity for a grant to that signer', async () => {
+    const signerID = toIAddress('independently-controlled-identity', 'VRSC');
+    const request = cardRequest({signingKey: userKey, signerID});
+    await expect(review(request)).rejects.toThrow();
+    expect(require('../../auth/authBox').requestPrivKey).not.toHaveBeenCalled();
+  });
+
+  it('rejects a signature by a key that cannot sign for the granted delegate', async () => {
+    await expect(review(cardRequest({signingKey: userKey}))).rejects.toThrow();
+  });
+
+  it.each(['unlinked', 'removed grant', 'changed grant revision', 'other delegator system'])(
+    'rejects a previously usable app namespace with %s', async reason => {
+      if (reason === 'unlinked') mockServiceData.linked_ids = {};
+      if (reason === 'removed grant') mockRecords = [];
+      if (reason === 'changed grant revision') {
+        mockRecords = recordsFor(user, {delegateRevision:{txid:'ee'.repeat(32), vout:0}});
+      }
+      if (reason === 'other delegator system') {
+        mockRecords = recordsFor(user, {delegatorSystemID:toIAddress('another-chain', 'VRSC')});
+      }
+      await expect(review(cardRequest())).rejects.toThrow();
+    },
+  );
+
+  it('rejects a named key outside both the signer and the app namespaces', async () => {
+    await expect(review(cardRequest({key: 'unrelated.VRSC::dream.participant.card'}))).rejects.toThrow(/namespace/);
+  });
+
+  function publishDefinitions(publisher, fqns) {
+    const encoded = fqns.map(vdxfuri => new DefinedKey({
+      version: DefinedKey.DEFINEDKEY_VERSION_CURRENT, vdxfuri,
+    }).toBuffer().toString('hex'));
+    mockClient.interface.getIdentityContent.mockImplementation(async (id, fromheight, toheight, proofs, proofheight, key) => {
+      const current = id === delegateID ? mockCurrent : mockApp;
+      const contentmultimap = key === DATA_TYPE_DEFINEDKEY.vdxfid && publisher === id
+        ? {[DATA_TYPE_DEFINEDKEY.vdxfid]: encoded} : {};
+      return {result: {...current, identity: {...current.identity, contentmultimap}, fromheight, toheight}};
+    });
+  }
+
+  it.each([
+    ['delegate', delegateID, 'delegate.VRSC::dream.participant.card', false],
+    ['app', appID, appCardKey, true],
+  ])('requires the current definition from the %s for a compact key', async (_, owner, uri, needsGrant) => {
+    const {id} = getDataKey(uri);
+    publishDefinitions(owner, [uri]);
+    const checked = await review(cardRequest({key: id}));
+    expect(checked.cmmDataKeys[id]).toMatchObject({vdxfuri: uri, nsid: owner});
+    expect(checked.requiresDelegatorGrant).toBe(needsGrant);
+  });
+
+  it('rejects an unproven compact app key even when declared on the signing delegate', async () => {
+    publishDefinitions(delegateID, [appCardKey]);
+    const {id} = getDataKey(appCardKey);
+    await expect(review(cardRequest({key: id}))).rejects.toThrow('Cannot update with unknown key ' + id);
+  });
 });

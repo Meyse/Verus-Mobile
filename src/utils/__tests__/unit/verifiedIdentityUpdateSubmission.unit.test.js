@@ -843,3 +843,19 @@ test('a changed controller after the final authorization callback is rejected be
   expect(beforeSend).toHaveBeenCalledTimes(1);
   expect(mockSend).not.toHaveBeenCalled();
 });
+
+test('checks the handoff guard after the last live read', async () => {
+  await prepareBatch();
+  let canSend = true;
+  const beforeSend = () => {
+    mockInfo.mockImplementation(async () => {
+      canSend = false;
+      return ok({blocks: 100, chainid: SYSTEM});
+    });
+  };
+  await expect(submitReviewedIdentityUpdate({
+    built, context, getKeys, beforeSend,
+    assertCanBroadcast: () => { if (!canSend) throw new Error('Deadline passed'); },
+  })).rejects.toThrow('Deadline passed');
+  expect(mockSend).not.toHaveBeenCalled();
+});

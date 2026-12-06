@@ -53,7 +53,8 @@ const APP_AUTHORIZATION_SETUP = 'APP_AUTHORIZATION_SETUP';
 
 const DeepLink = (props) => {
   const deeplinkId = useSelector((state) => state.deeplink.id)
-  const deeplinkData = useObjectSelector((state) => state.deeplink.data)
+  // Private request handles have identical fields but identify different payloads.
+  const deeplinkData = useSelector((state) => state.deeplink.data)
   const requestId = useSelector(state => state.deeplink.requestId);
 
   const signedIn = useSelector((state) => state.authentication.signedIn)

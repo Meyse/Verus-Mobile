@@ -564,6 +564,19 @@ test('a submitted removal stays disabled while confirmation is pending', async (
   expect(mockRemoveStorageAccess).toHaveBeenCalledTimes(1);
 });
 
+test('makes a removal available for fresh fee review after expiry', async () => {
+  await mount();
+  await openCategory('App instances');
+  await confirm('Revoke instance');
+  mockState.channelStore_verusid.authorizationJobs = {
+    'revoke-job': {status: 'ready_for_authorization'},
+  };
+  await act(async () => view.update(screen()));
+  expect(button('Revoke instance').props.disabled).toBe(false);
+  expect(textContent(view.root)).toContain('The removal expired before confirmation.');
+  expect(mockRevoke).toHaveBeenCalledTimes(1);
+});
+
 test('a storage removal is pending under every app that shares that identity', async () => {
   const otherApp = {
     ...app,

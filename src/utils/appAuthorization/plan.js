@@ -1,4 +1,5 @@
 import {Buffer} from 'buffer';
+import BigNumber from 'bignumber.js';
 import {
   IDENTITY_FLAG_TOKENIZED_CONTROL,
   R_ADDR_VERSION,
@@ -28,6 +29,8 @@ import {
   withAuthorizationReadScope,
 } from './controls';
 import {assertAuthorizationContext} from './jobs';
+import {loadStorageOwnerView, loadUnavailableAppStorage} from './storageAvailability';
+import {assertAvailableAppStorage, storageBindingKey} from './storageExclusivity';
 import {
   assertGiftAuthorityClosure,
   assertStorageRoles,
@@ -66,6 +69,33 @@ const checkStorageSource = async (systemID, source, context) => {
   return remote;
 };
 
+// An app's new signing key could spend every currency held by this identity.
+export const assertStorageIdentityEmpty = async (systemID, identityID, context) => {
+  const {rpc} = authorizationSource(systemID, context);
+  const params = {addresses: [identityID], friendlynames: false};
+
+  // Read pending outputs first so a deposit mined during the check is still
+  // visible in the subsequent confirmed output read.
+  for (const read of ['getAddressMempool', 'getAddressUtxos']) {
+    const response = await rpc[read](params);
+    assertAuthorizationContext(context);
+    if (response?.error || !Array.isArray(response?.result)) {
+      throw new Error('Unable to verify the storage identity balance. Try again.');
+    }
+    for (const output of response.result) {
+      const amounts = [
+        output.satoshis,
+        ...Object.values(output.currencyvalues || {}),
+      ];
+      if (amounts.some(amount => !BigNumber(amount).isZero())) {
+        throw new Error(
+          `Choose an empty storage identity. ${identityID} has funds or a pending transfer.`,
+        );
+      }
+    }
+  }
+};
+
 const confirmedStorageUpdate = (current, update, receipt) => {
   const keys = addresses =>
     addresses
@@ -89,27 +119,24 @@ const confirmedStorageUpdate = (current, update, receipt) => {
   );
 };
 
-/** Resolve saved storage only for the selected account, within one shared read. */
+/** Resolve the selected user’s saved arrangement and check storage across the wallet. */
 export const loadAuthorizationStorageSelection = (
   user,
   appID,
   context,
   appSystemID = user.systemID,
+  giftedUser = false,
 ) =>
   withAuthorizationReadScope(context, async scoped => {
     const source = authorizationSource(user.systemID, scoped);
-    const current = await loadIdentityRevision(source, user);
-    assertAuthorizationContext(scoped);
-    if (!current.identity.privateaddress) return [];
-
-    const view = await loadAuthorizationCredentials(user, scoped);
-    const bindings = getExistingAuthorizationStorageBindings(
-      view,
-      appID,
-      user.systemID,
-      appSystemID,
+    const view = giftedUser ? null : await loadStorageOwnerView(user, scoped);
+    const unavailable = await loadUnavailableAppStorage(
+      {appId: appID, appSystemId: appSystemID}, user, view, scoped,
     );
-    return Promise.all(
+    const bindings = view ? getExistingAuthorizationStorageBindings(
+      view, appID, user.systemID, appSystemID,
+    ) : [];
+    const resolved = await Promise.all(
       bindings.map(async binding => {
         const storage = await loadIdentityRevision(
           await checkStorageSource(binding.storageSystemID, source, scoped),
@@ -129,6 +156,7 @@ export const loadAuthorizationStorageSelection = (
         };
       }),
     );
+    return {bindings: resolved, unavailable};
   });
 
 const assertUserNotStorage = async (user, source, context) => {
@@ -139,6 +167,7 @@ const assertUserNotStorage = async (user, source, context) => {
       'Select a user identity, not an identity managed as app storage.',
     );
   }
+  return serviceData;
 };
 
 const giftSystemForAuthorization = job => {
@@ -216,7 +245,7 @@ export const prepareAuthorizationPlan = async (
   }
   assertStorageRoles(storageBindings, selectedIdentity);
   const source = authorizationSource(job.systemId, context);
-  await assertUserNotStorage(selectedIdentity, source, context);
+  const serviceData = await assertUserNotStorage(selectedIdentity, source, context);
   const giftSystem = giftSystemForAuthorization(job);
   const donated = new Set(
     (giftSystem?.identities || []).map(item => item.identityAddress),
@@ -337,6 +366,11 @@ export const prepareAuthorizationPlan = async (
       );
     }
   }
+  if (storageBindings.length) {
+    assertAvailableAppStorage(storageBindings, job.systemId, await loadUnavailableAppStorage(
+      job, selectedIdentity, existingView, context, serviceData,
+    ));
+  }
   const appKeyIDs = [
     ...getIdentityPrimaryKeyIDs(
       delegate.identity.primaryaddresses,
@@ -386,6 +420,7 @@ export const prepareAuthorizationPlan = async (
       ),
     ];
     const gifted = !foreign && donated.has(selected.storageID);
+    if (!gifted) await assertStorageIdentityEmpty(systemID, selected.storageID, context);
     const userKey = gifted
       ? giftKey
       : walletKeys.find(
@@ -594,7 +629,7 @@ export const assertAuthorizationPlanCurrent = async (
   const plan = job.authorizationPlan;
   const source = authorizationSource(job.systemId, context);
   if (!plan) throw new Error('The reviewed authorization plan is missing.');
-  await assertUserNotStorage(job.selectedIdentity, source, context);
+  const serviceData = await assertUserNotStorage(job.selectedIdentity, source, context);
   if (
     plan.ownerWalletBinding &&
     JSON.stringify(plan.ownerWalletBinding) !==
@@ -632,6 +667,22 @@ export const assertAuthorizationPlanCurrent = async (
         'An identity or authority changed after authorization review.',
       );
     }
+    // Confirmed foreign handoffs were reconciled above. Check every other
+    // wallet-owned storage ID again in case a deposit arrived after review.
+    const gifted = systemID === job.systemId && plan.giftIdentityIDs.includes(identityID);
+    if (!gifted && job.storageBindings.some(binding =>
+      storageBindingKey(binding, job.systemId) === `${systemID}:${identityID}`,
+    )) {
+      await assertStorageIdentityEmpty(systemID, identityID, context);
+    }
+  }
+  if (job.storageBindings?.length) {
+    const user = job.selectedIdentity;
+    const view = plan.giftIdentityIDs.includes(user.identityID)
+      ? null : await loadStorageOwnerView(user, context);
+    assertAvailableAppStorage(job.storageBindings, job.systemId, await loadUnavailableAppStorage(
+      job, user, view, context, serviceData,
+    ));
   }
   if (plan.giftIdentityIDs.length)
     await assertGiftAuthorityClosure(job, context);
@@ -741,6 +792,7 @@ export const recordAuthorizationStorageIdentities = async (
           identity.fullyqualifiedname,
           coinID,
           authorizationStorageOwnerKey(job.selectedIdentity, systemID),
+          {identityID: job.appId, systemID: job.appSystemId || job.systemId},
         );
       }
       for (const identity of linkedIdentities) {

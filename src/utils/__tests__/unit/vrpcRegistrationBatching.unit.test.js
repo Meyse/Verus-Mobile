@@ -95,6 +95,12 @@ describe('registration SDK transport integration', () => {
     jest.useRealTimers();
   });
 
+  it('hands a broadcast to HTTP immediately after admission', async () => {
+    const sent = rpc.sendRawTransaction('01');
+    expect(bodies()).toMatchObject([{method: 'sendrawtransaction'}]);
+    await sent;
+  });
+
   it('omits cached currency reads while batching fresh snapshot checks through the SDK hook', async () => {
     const cachedCurrency = {result: {currencyid: chain}, error: null};
     seedCache(currency(chain), cachedCurrency);

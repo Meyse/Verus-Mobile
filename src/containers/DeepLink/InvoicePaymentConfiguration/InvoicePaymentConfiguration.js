@@ -38,7 +38,7 @@ import { useObjectSelector } from '../../../hooks/useObjectSelector';
 import { NavigationActions } from '@react-navigation/compat';
 import { getVerusPayInvoicePaymentDestination } from '../../../utils/deeplink/verusPayBurnChangePrice';
 import {getGenericResponseSigner} from '../../../utils/deeplink/genericResponse/ensureGenericResponseSigner';
-import {assertAppEncryptionAuthorization, scopedRequestContext} from '../../../utils/deeplink/validator/appEncryptionAuthorization';
+import {assertSignedRequestAuthorization, scopedRequestContext} from '../../../utils/deeplink/validator/appEncryptionAuthorization';
 
 const InvoicePaymentConfiguration = props => {
   const {
@@ -153,11 +153,13 @@ const InvoicePaymentConfiguration = props => {
       let beforeSend;
       if (request?.hasAppOrDelegatorID()) {
         const user = getGenericResponseSigner(response);
-        if (!user) throw new Error('Select the authorizing user identity before paying a delegated app request.');
         const context = scopedRequestContext(request, user);
-        beforeSend = ({step = 'transfer', receipt} = {}) => assertAppEncryptionAuthorization(request, user, {
-          ...context, executionStep: `payment:${detailIndex}:${step}`, executionReceipt: receipt,
-        });
+        beforeSend = ({step = 'transfer', receipt} = {}) =>
+          assertSignedRequestAuthorization(request, {
+            ...context,
+            executionStep: `payment:${detailIndex}:${step}`,
+            executionReceipt: receipt,
+          }, user);
       }
 
       openConvertOrCrossChainSendModal(coinObj, wallet, {

@@ -753,6 +753,7 @@ export const submitReviewedIdentityUpdate = async ({
   getKeys,
   persistSignedTransaction,
   beforeSend,
+  assertCanBroadcast,
 }) => {
   assertIdentityUpdateContext(context);
 
@@ -856,6 +857,7 @@ export const submitReviewedIdentityUpdate = async ({
 
     const returnedTxid = result(
       await guarded(signingContext, () => {
+        assertCanBroadcast?.();
         // Handoff consumes the review; acknowledgement depends on the reply.
         attempt = {txid, submitted: true, acknowledged: false};
         submissionAttempts.set(built, attempt);

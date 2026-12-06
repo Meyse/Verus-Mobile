@@ -23,6 +23,10 @@ import {
 } from '../../keychain/secureStore';
 import {getMnemonicEntropyBuffer} from '../../walletBackup/walletBackup';
 
+// Recovery authenticates individual ciphertexts, including successive
+// encryptions of the same request. The global fixture uses an all-zero IV.
+jest.mock('react-native-randombytes', () => require('crypto'));
+
 const CREDENTIAL = 'device-secure-storage-credential';
 const MNEMONIC =
   'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art';
@@ -233,6 +237,20 @@ describe('secure-store transition recovery', () => {
     );
   });
 
+  it('preserves encrypted pending requests when a disabled wallet loses its credential', async () => {
+    const stored = await saltedEncryptMGK(CREDENTIAL, pendingPlaintext(17));
+    await AsyncStorage.multiSet([
+      [SECURE_STORE_FLAG_KEY, '0'],
+      [DEEPLINK_STORAGE_INTERNAL_KEY, stored],
+    ]);
+    installPersistentCredentialMock(null);
+
+    await SecureStorage.initializeWithKeychain();
+    await expect(SecureStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).rejects.toThrow('credential');
+    expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBe(stored);
+    expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
+  });
+
   it('does not block startup for one undecryptable auxiliary root', async () => {
     const users = JSON.stringify({users: [{id: 'wallet'}]});
     const pending = pendingPlaintext(2, {pendingBroadcast: true});
@@ -414,9 +432,8 @@ describe('secure-store transition recovery', () => {
     await Promise.all([decryption, pendingWrite]);
 
     expect(await AsyncStorage.getItem(SECURE_STORE_FLAG_KEY)).toBe('0');
-    expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBe(
-      latest,
-    );
+    const stored = await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY);
+    expect(saltedDecryptMGK(CREDENTIAL, stored)).toBe(latest);
   });
 
   it('resumes an interrupted encryption from its authenticated journal', async () => {
@@ -467,7 +484,7 @@ describe('secure-store transition recovery', () => {
     ).resolves.toBe(plaintext);
   });
 
-  it('resumes an interrupted decryption without losing durable requests', async () => {
+  it.each([false, true])('resumes interrupted decryption with legacy plaintext = %s', async legacy => {
     const plaintext = pendingPlaintext(10, {pendingBroadcast: true});
     await AsyncStorage.multiSet([
       [SECURE_STORE_FLAG_KEY, '0'],
@@ -484,7 +501,7 @@ describe('secure-store transition recovery', () => {
           const pendingUpdate = dataUpdates.find(
             ([key]) => key === DEEPLINK_STORAGE_INTERNAL_KEY,
           );
-          await AsyncStorage.setItem(...pendingUpdate);
+          await AsyncStorage.setItem(pendingUpdate[0], legacy ? plaintext : pendingUpdate[1]);
           throw new Error('simulated process loss during decryption');
         });
         return;
@@ -492,16 +509,15 @@ describe('secure-store transition recovery', () => {
       const pendingUpdate = updates.find(
         ([key]) => key === DEEPLINK_STORAGE_INTERNAL_KEY,
       );
-      await AsyncStorage.setItem(...pendingUpdate);
+      await AsyncStorage.setItem(pendingUpdate[0], legacy ? plaintext : pendingUpdate[1]);
       throw new Error('simulated process loss during decryption');
     });
 
     await expect(SecureStorage.decryptAllStorage()).rejects.toThrow(
       'simulated process loss',
     );
-    expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBe(
-      plaintext,
-    );
+    const interrupted = await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY);
+    expect(legacy ? interrupted : saltedDecryptMGK(CREDENTIAL, interrupted)).toBe(plaintext);
 
     AsyncStorage.multiSet.mockImplementation(originalMultiSet);
     resetSecureStorageMemory();
@@ -511,19 +527,20 @@ describe('secure-store transition recovery', () => {
     expect(
       await AsyncStorage.getItem(SECURE_STORE_TRANSITION_STORAGE_KEY),
     ).toBeNull();
-    expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBe(
-      plaintext,
-    );
+    const stored = await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY);
+    expect(saltedDecryptMGK(CREDENTIAL, stored)).toBe(plaintext);
   });
 
-  it('recovers credential cycling whether Keychain still has the old key', async () => {
+  it.each([false, true])('recovers credential cycling with wallet encryption = %s', async encrypted => {
     const plaintext = pendingPlaintext(11, {pendingBroadcast: true});
     await AsyncStorage.multiSet([
       [SECURE_STORE_FLAG_KEY, '0'],
       [DEEPLINK_STORAGE_INTERNAL_KEY, plaintext],
     ]);
-    SecureStorage.credential = CREDENTIAL;
-    await SecureStorage.encryptAllStorage();
+    await SecureStorage.initialize(CREDENTIAL);
+    const migrated = await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY);
+    expect(saltedDecryptMGK(CREDENTIAL, migrated)).toBe(plaintext);
+    if (encrypted) await SecureStorage.encryptAllStorage();
 
     const readPersistentCredential = installPersistentCredentialMock(CREDENTIAL);
     Keychain.setGenericPassword.mockRejectedValueOnce(
@@ -543,6 +560,7 @@ describe('secure-store transition recovery', () => {
 
     expect(SecureStorage.credential).not.toBe(CREDENTIAL);
     expect(readPersistentCredential()).toBe(SecureStorage.credential);
+    expect(await SecureStorage.storageIsEncrypted()).toBe(encrypted);
     expect(
       await AsyncStorage.getItem(SECURE_STORE_TRANSITION_STORAGE_KEY),
     ).toBeNull();
@@ -594,7 +612,7 @@ describe('secure-store transition recovery', () => {
     ).not.toBeNull();
   });
 
-  it('rejects replay of an old decrypt journal after re-encryption', async () => {
+  it.each([false, true])('rejects a stale decrypt journal after re-encryption with changed data = %s', async changed => {
     const plaintext = pendingPlaintext(14, {pendingBroadcast: true});
     await AsyncStorage.multiSet([
       [SECURE_STORE_FLAG_KEY, '0'],
@@ -617,11 +635,10 @@ describe('secure-store transition recovery', () => {
 
     await SecureStorage.decryptAllStorage();
     journalSpy.mockRestore();
-    const laterPlaintext = pendingPlaintext(15, {pendingBroadcast: true});
-    await SecureStorage.setItem(
-      DEEPLINK_STORAGE_INTERNAL_KEY,
-      laterPlaintext,
-    );
+    const laterPlaintext = changed ? pendingPlaintext(15) : plaintext;
+    if (changed) {
+      await SecureStorage.setItem(DEEPLINK_STORAGE_INTERNAL_KEY, laterPlaintext);
+    }
     await SecureStorage.encryptAllStorage();
     const newlyEncryptedPending = await AsyncStorage.getItem(
       DEEPLINK_STORAGE_INTERNAL_KEY,

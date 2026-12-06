@@ -48,10 +48,10 @@ const {
 } = require('verus-typescript-primitives');
 const address = marker =>
   toBase58Check(Buffer.alloc(20, marker), I_ADDR_VERSION);
-const request = () => {
+const request = (app = 1, delegate = 2) => {
   const value = createAppAuthorizationRequest({
-    appID: address(1),
-    delegate: {identityID: address(2), systemID: address(3)},
+    appID: address(app),
+    delegate: {identityID: address(delegate), systemID: address(3)},
     requestID: address(4),
     encryptResponseToAddress: new SaplingPaymentAddress({
       d: Buffer.alloc(11, 1),
@@ -160,6 +160,37 @@ it('retains prepared responses and rejects request replacement or stale revision
     updateAuthorizationJob(job.id, {revision: job.revision}),
   ).rejects.toThrow('changed');
   expect(JSON.stringify(mockDispatch.mock.calls)).not.toContain('secret');
+});
+
+it('atomically reserves each system and storage ID per delegator across concurrent approvals', async () => {
+  const first = await createAuthorizationJob(request());
+  const second = await createAuthorizationJob(request(5, 6));
+  const anotherInstance = await createAuthorizationJob(request(1, 7));
+  const storageID = address(8);
+  const approve = (job, storageSystemID) => updateAuthorizationJob(job.id, {
+    approved: true,
+    transactions: {grant: {status: 'prepared'}},
+    storageBindings: [{storageID, storageSystemID}],
+  });
+  const attempts = await Promise.allSettled([approve(first), approve(second)]);
+  expect(attempts.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
+  expect(attempts[1].reason.message).toMatch(/reserved for another/);
+  // A different instance from the winning delegator can use its storage.
+  await expect(approve(anotherInstance)).resolves.toMatchObject({approved: true});
+  // The same storage address on a second storage chain is independent.
+  await expect(approve(second, address(9))).resolves.toMatchObject({approved: true});
+
+  const afterCancellation = await createAuthorizationJob(request(10, 11));
+  // An ambiguous broadcast still reserves S. Cancelling an unsent job releases it.
+  await updateAuthorizationJob(first.id, {
+    status: 'cancelled', transactions: {grant: {broadcastAttempted: true}},
+  });
+  await updateAuthorizationJob(anotherInstance.id, {status: 'cancelled'});
+  await expect(approve(afterCancellation)).rejects.toThrow('reserved for another');
+  await updateAuthorizationJob(first.id, {
+    transactions: {grant: {status: 'expired', broadcastAttempted: true}},
+  });
+  await expect(approve(afterCancellation)).resolves.toMatchObject({approved: true});
 });
 
 it('preserves the revision and skips publishing an unchanged job', async () => {

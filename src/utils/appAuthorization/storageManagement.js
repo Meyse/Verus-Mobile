@@ -43,6 +43,7 @@ import {
 } from './jobs';
 import {
   confirmAuthorizationTransaction,
+  getAuthorizationTransactionStatus,
   submitAuthorizationIdentityUpdate,
 } from './transactions';
 import {authorizationStorageOwnerKey} from './reviewSelections';
@@ -87,7 +88,7 @@ export const resolveAuthorizationStorageSystem = (view, record) => {
 };
 
 /** Collapse identical ciphertext copies, rejecting contradictory portable maps. */
-const readStorageRelationships = view => {
+export const readStorageRelationships = view => {
   const bindings = new Map();
   const checkedGrants = new Set();
   const payloadFor = record =>
@@ -531,17 +532,40 @@ const linkReclaimedStorage = async (reclaimed, context, beforeLink) => {
   }
 };
 
-/** Verify the single saved removal transaction without submitting new work. */
+// Only an expired, missing receipt can reopen a pending removal for fee review.
+export const pendingRemovalReview = async (job, receiptKeys, context) => {
+  let pending = false;
+  for (const key of receiptKeys) {
+    const receipt = job.transactions?.[key];
+    const status = receipt && await getAuthorizationTransactionStatus(
+      receipt, context, {checkExpiry: true},
+    );
+    if (status === 'expired') {
+      const saved = await updateAuthorizationJob(
+        job.id,
+        current =>
+          current.transactions?.[key]?.txid === receipt.txid &&
+          current.status === AUTHORIZATION_STATUS.WAITING_FOR_REMOVAL
+            ? {...current, status: AUTHORIZATION_STATUS.READY}
+            : current,
+        context,
+      );
+      return summarizeAuthorizationJob(saved);
+    }
+    if (status !== 'confirmed') pending = true;
+  }
+  return pending ? summarizeAuthorizationJob(job) : null;
+};
+
+/** Reconcile every removal receipt without submitting new work. */
 export const reconcileStorageRemoval = async (job, options) => {
   const context = captureAuthorizationContext(options);
   if (job.status === AUTHORIZATION_STATUS.COMPLETE)
     return summarizeAuthorizationJob(job);
-  const receiptKeys = job.removalReceiptKeys || [MANAGEMENT_RECEIPT_KEY];
-  for (const key of receiptKeys) {
-    const receipt = job.transactions?.[key];
-    if (!receipt || !(await confirmAuthorizationTransaction(receipt, context)))
-      return summarizeAuthorizationJob(job);
-  }
+  const pending = await pendingRemovalReview(
+    job, job.removalReceiptKeys || [MANAGEMENT_RECEIPT_KEY], context,
+  );
+  if (pending) return pending;
 
   const reclaimed = [];
   for (const binding of job.targets.storage) {

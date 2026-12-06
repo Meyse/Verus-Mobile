@@ -1,13 +1,6 @@
-const mockStorage = new Map();
-jest.mock('../../keychain/secureStore', () => ({
-  SecureStorage: {
-    getItem: jest.fn(async key => mockStorage.get(key)),
-    setItem: jest.fn(async (key, value) => {
-      mockStorage.set(key, value);
-    }),
-  },
-}));
-
+import AsyncStorage from '@react-native-async-storage/async-storage';
+const {DEEPLINK_STORAGE_INTERNAL_KEY} = require('../../../../env');
+const {SecureStorage, SECURE_STORE_FLAG_KEY} = require('../../keychain/secureStore');
 const BN = require('bn.js');
 const {createAppAuthorizationRequest} = require('verusid-ts-client');
 const {
@@ -65,8 +58,10 @@ const request = (overrides = {}) => {
   return result;
 };
 
-beforeEach(() => {
-  mockStorage.clear();
+beforeEach(async () => {
+  await AsyncStorage.clear();
+  await AsyncStorage.setItem(SECURE_STORE_FLAG_KEY, '0');
+  await SecureStorage.initialize('test-device-credential');
 });
 
 it('keeps authorization URLs and binary requests out of Redux action payloads', () => {
@@ -86,9 +81,13 @@ it('keeps authorization URLs and binary requests out of Redux action payloads', 
 
 it('preserves nested gift material in encrypted pending storage under authorization', async () => {
   const original = request();
-  const saved = await savePendingDeeplinkRequest({
-    requestBufferString: original.toBuffer().toString('hex'),
-  });
+  const uri = original.toWalletDeeplinkUri();
+  const requestBufferString = original.toBuffer().toString('hex');
+  const saved = await savePendingDeeplinkRequest({requestBufferString, uri});
+  const ciphertext = await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY);
+  expect(ciphertext).not.toContain(requestBufferString);
+  expect(ciphertext).not.toContain(uri);
+  expect(ciphertext).not.toContain(original.details[1].data.gift.data.toString('hex'));
   expect(saved.requestKind).toBe(PENDING_REQUEST_KIND_APP_AUTHORIZATION);
   const restored = new GenericRequest();
   restored.fromBuffer(

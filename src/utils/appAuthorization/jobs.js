@@ -24,21 +24,36 @@ const lastRefreshes = new Map();
 
 export {AUTHORIZATION_STATUS} from './constants';
 import {AUTHORIZATION_STATUS} from './constants';
+import {assertAvailableAppStorage, pendingStorageForOtherApps} from './storageExclusivity';
 import {compactCompletedAuthorizationJob} from './completedRequests';
 
-const activeOperations = new Set();
+const activeOperations = new Map();
 
 // One local lock covers authorization writes and delivery for a job.
-export const withAuthorizationJob = async (jobId, context, operation) => {
+export const withAuthorizationJob = async (
+  jobId,
+  context,
+  operation,
+  {cancel = false} = {},
+) => {
+  assertAuthorizationContext(context);
   const key = `${context.sessionScope.accountHash}:${jobId}`;
-  if (activeOperations.has(key))
+  const active = activeOperations.get(key);
+  if (active && !cancel)
     throw new Error('This authorization is already being processed.');
-  activeOperations.add(key);
+  // Cancellation takes the lock immediately. An interrupted writer stops at
+  // its next session check, including the final check before RPC handoff.
+  active?.abort();
+  const controller = new AbortController();
+  activeOperations.set(key, controller);
   try {
-    assertAuthorizationContext(context);
-    return await operation();
+    return await operation({
+      ...context,
+      signal: controller.signal,
+      assertActive: () => assertAuthorizationContext(context),
+    });
   } finally {
-    activeOperations.delete(key);
+    if (activeOperations.get(key) === controller) activeOperations.delete(key);
   }
 };
 
@@ -70,6 +85,8 @@ export const assertAuthorizationContext = context => {
   context.assertActive?.();
 };
 
+const recoverableReceipt = receipt => receipt && receipt.status !== 'expired';
+
 // Deliberately allowlist fields. The original request can contain a gift seed;
 // signed transaction bytes and response contents also stay in encrypted storage.
 export const summarizeAuthorizationJob = job => ({
@@ -89,7 +106,7 @@ export const summarizeAuthorizationJob = job => ({
   giftRecoveryPending:
     !!job.authorizationPlan &&
     job.hasGift &&
-    !!job.transactions?.grant &&
+    !!recoverableReceipt(job.transactions?.grant) &&
     !job.giftConfirmed,
   grantTxid: job.transactions?.grant?.txid,
 });
@@ -151,7 +168,7 @@ const loadJobs = async context => {
 
 // Management can reuse the validated journal for display relationships without
 // treating its historical grants as current authorization evidence.
-export {loadJobs as loadAuthorizationJobs};
+export {loadJobs as loadAuthorizationJobs, readJobs as readAuthorizationJobs};
 
 export const requestFromAuthorizationJob = job => {
   const request = new GenericRequest();
@@ -251,6 +268,15 @@ const writeJob = async (id, updater, context, create = false) => {
             'A prepared authorization encryption result cannot be changed.',
           );
         }
+      }
+      if (!previous?.approved && proposed.approved && proposed.storageBindings?.length) {
+        // Two reviews can finish their chain reads together. Reserve the
+        // selected storage in this serialized write before either broadcasts.
+        assertAvailableAppStorage(
+          proposed.storageBindings,
+          proposed.systemId,
+          pendingStorageForOtherApps(jobs, proposed, context.network),
+        );
       }
       // Save compact records with the frozen response so transaction data does
       // not accumulate while notification is pending. No extra write is needed.
@@ -426,11 +452,11 @@ export const refreshAuthorizationJobs = async options => {
             job.status !== AUTHORIZATION_STATUS.CANCELLED) ||
             job.authorizationPlan?.foreignStorageUpdates?.some(
               batch =>
-                job.transactions?.[`storage-${batch.systemID}`] &&
+                recoverableReceipt(job.transactions?.[`storage-${batch.systemID}`]) &&
                 !job.managedStorageSystems?.includes(batch.systemID),
             ) ||
             (job.authorizationPlan &&
-              job.transactions?.grant &&
+              recoverableReceipt(job.transactions?.grant) &&
               ((job.hasGift && !job.giftConfirmed) ||
                 (job.status === AUTHORIZATION_STATUS.CANCELLED &&
                   job.storageBindings?.length &&

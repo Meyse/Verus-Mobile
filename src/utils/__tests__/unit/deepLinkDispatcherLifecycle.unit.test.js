@@ -24,8 +24,15 @@ jest.mock('../../appAuthorization/delegatedOperations', () => ({
   findPreparedDelegatedResponse: (...args) => mockFindPreparedResponse(...args),
 }));
 jest.mock('@react-navigation/native', () => ({CommonActions: {reset: value => ({type: 'RESET', ...value})}}));
-jest.mock('react-redux', () => ({useSelector: selector => selector(mockState), useDispatch: () => mockDispatch}));
-jest.mock('../../../hooks/useObjectSelector', () => ({useObjectSelector: selector => selector(mockState)}));
+jest.mock('react-redux', () => ({
+  useSelector: (selector, equals = Object.is) => {
+    const next = selector(mockState);
+    const selected = require('react').useRef(next);
+    if (!equals(selected.current, next)) selected.current = next;
+    return selected.current;
+  },
+  useDispatch: () => mockDispatch,
+}));
 jest.mock('../../../selectors/authentication', () => ({selectHasAuthenticatedSession: state => state.authentication.signedIn}));
 jest.mock('../../../store', () => ({getState: () => mockState}));
 jest.mock('../../../styles', () => ({flexBackground: {}}));
@@ -80,6 +87,7 @@ jest.mock('../../deeplink/requestAccounts', () => ({assertRequestNetworkMatchesA
 const React = require('react');
 const {act, create} = require('react-test-renderer');
 const DeepLink = require('../../../containers/DeepLink/DeepLink').default;
+const {protectAuthorizationTransport} = require('../../deeplink/privateRequestTransport');
 const hex = value => Buffer.from(value).toString('hex');
 const deferred = () => {
   let resolve, reject;
@@ -131,6 +139,21 @@ it('routes bootstrap to its durable job without selecting an authentication sign
   expect(mockCreateAuthorization).toHaveBeenCalledTimes(1);
   expect(props.navigation.replace).toHaveBeenCalledWith('AppAuthorizationRequestInfo', {jobId: 'authorization-job'});
   expect(mockRenderGeneric).not.toHaveBeenCalled();
+});
+
+it('opens the new payload when an identical-looking private handle replaces the first', async () => {
+  const first = protectAuthorizationTransport(hex('original'), false, true);
+  const next = protectAuthorizationTransport(hex('replacement'), false, true);
+  mockState.deeplink.data = first;
+  const view = await mount();
+
+  mockState.deeplink = {id: 'generic', data: next, requestId: 2};
+  await act(async () => view.update(<DeepLink {...props} />));
+
+  expect(mockValidate.mock.calls.map(([request]) => request.marker)).toEqual([
+    'original', 'replacement',
+  ]);
+  expect(view.root.findByType('GenericRequestHome').props.deeplinkData).toBe(hex('replacement'));
 });
 
 it('resumes an existing submitted job without applying a fresh approval expiry check', async () => {

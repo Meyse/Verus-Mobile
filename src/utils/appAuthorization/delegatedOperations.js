@@ -13,6 +13,7 @@ import store from '../../store';
 import {requestServiceStoredData} from '../auth/authBox';
 import {VERUSID_SERVICE_ID} from '../constants/services';
 import {sha256} from '../crypto/hash';
+import {assertAppEncryptionSystem, assertAppEncryptionUser} from './channelScope';
 import {modifyServiceStoredDataForUser} from '../../actions/actions/services/dispatchers/services';
 import {authorizationContext} from './controls';
 import {compactCompletedDelegatedOperation} from './completedRequests';
@@ -71,6 +72,7 @@ const collection = (data, accountHash) => {
 };
 
 const binding = (request, user, options) => {
+  assertAppEncryptionSystem(request, user);
   const context = authorizationContext(options, user);
   const id = delegatedOperationID(request);
   const accountHash = context.sessionScope.accountHash;
@@ -437,6 +439,8 @@ const readPreparedDelegatedResponse = async (request, user, options) => {
     throw new Error('The delegated request changed during response lookup.');
   const saved = collection(data, operation.accountHash)[operation.id];
   if (!saved?.responseHex) return null;
+  await assertAppEncryptionUser(request, saved.user, operation.context);
+  operation.context.assertActive();
   if (saved.id !== operation.id || (user && !sameUser(saved.user, user))) {
     throw new Error(
       'The saved response belongs to a different operation or user identity.',

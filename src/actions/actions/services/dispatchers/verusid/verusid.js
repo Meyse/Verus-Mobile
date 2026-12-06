@@ -98,13 +98,23 @@ export const withStorageVerusId = (
   fqn,
   chain,
   userIdentityID,
+  delegator,
 ) => {
   if (!userIdentityID)
     throw new Error('Storage needs an authorizing user identity.');
 
   const previous = current.storage_ids?.[chain]?.[iAddress];
   const name = convertFqnToDisplayFormat(fqn || iAddress);
+  const knownDelegator = previous?.delegators?.[userIdentityID];
   if (
+    delegator &&
+    Object.values(previous?.delegators || {}).some(known =>
+      known.identityID !== delegator.identityID || known.systemID !== delegator.systemID)
+  ) {
+    throw new Error('This storage identity is already linked to another app.');
+  }
+  if (
+    (!delegator || knownDelegator) &&
     current.linked_ids?.[chain]?.[iAddress] === undefined &&
     previous?.name === name &&
     previous.userIdentityIDs?.includes(userIdentityID)
@@ -123,7 +133,9 @@ export const withStorageVerusId = (
       [chain]: {
         ...(current.storage_ids?.[chain] || {}),
         [iAddress]: {
+          ...previous,
           name,
+          ...(delegator ? {delegators: {...previous?.delegators, [userIdentityID]: delegator}} : {}),
           userIdentityIDs: [
             ...new Set([...(previous?.userIdentityIDs || []), userIdentityID]),
           ],

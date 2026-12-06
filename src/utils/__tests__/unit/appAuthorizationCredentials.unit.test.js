@@ -8,6 +8,9 @@ import {
   DataDescriptorKey,
   IdentityUpdateRequestDetails,
   IDENTITY_CREDENTIAL,
+  DATA_TYPE_DEFINEDKEY,
+  getDataKey,
+  KvMap,
   VdxfUniValue,
   toIAddress,
 } from 'verus-typescript-primitives';
@@ -412,6 +415,30 @@ it('rejects reinsertion of opaque historical ciphertext into the self bucket but
       id: 'VRSC',
     }),
   ).resolves.toBeUndefined();
+});
+
+it('allows named public writes and uploads without opening the subject’s shielded key', async () => {
+  const uri = 'app::profile.photo';
+  const customID = getDataKey(uri).id;
+  const coin = {system_id: systemID, id: 'VRSC'};
+  const details = IdentityUpdateRequestDetails.fromCLIJson({
+    name: 'user',
+    parent: systemID,
+    contentmultimap: {[uri]: ['0102'], [DATA_TYPE_DEFINEDKEY.vdxfid]: ['0102']},
+  });
+  details.signDataMap = new KvMap();
+  details.signDataMap.setByAddress(customID, {});
+  const labels = {cmmDataKeys: {[customID]: {vdxfuri: uri}}};
+  mockDerive.mockRejectedValue(new Error('No matching shielded key'));
+  await expect(assertNoDirectAuthorizationBucketUpdates(details, mockRevision, coin, labels))
+    .resolves.toBeUndefined();
+  expect(mockDerive).not.toHaveBeenCalled();
+
+  // A label for another destination cannot exempt an opaque write.
+  details.signDataMap.setByAddress(outerKey, {});
+  labels.cmmDataKeys[outerKey] = {vdxfuri: uri};
+  await expect(assertNoDirectAuthorizationBucketUpdates(details, mockRevision, coin, labels))
+    .rejects.toThrow('No matching shielded key');
 });
 
 it('encrypts atomic gift credentials only to the projected wallet-owned U and native descriptor wrapper', async () => {

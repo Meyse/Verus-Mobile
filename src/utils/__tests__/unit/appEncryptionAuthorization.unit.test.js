@@ -74,11 +74,13 @@ const record = key => ({
 const identity = (addresses, minimumsignatures = 1) => ({
   result: {
     status: 'active',
+    fullyqualifiedname: 'user.VRSC@',
     blockheight: signingHeight - 1,
     txid: '11'.repeat(32),
     vout: 0,
     identity: {
       version: 3,
+      systemid: systemID,
       identityaddress: signerID,
       primaryaddresses: addresses,
       minimumsignatures,
@@ -227,6 +229,18 @@ describe('app encryption authorization', () => {
     ).resolves.toMatchObject({appScopeID: signerID});
     expect(requestPrivKey).not.toHaveBeenCalled();
   });
+
+  it.each(['imported identity', 'foreign root', 'absolute name'])(
+    'rejects a channel for a response identity with %s before key access',
+    async reason => {
+      if (reason === 'imported identity') selected.result.identity.systemid = otherSystemID;
+      if (reason === 'foreign root') selected.result.fullyqualifiedname = 'user.VRSCTEST@';
+      if (reason === 'absolute name') selected.result.fullyqualifiedname = 'user.VRSC.@';
+
+      await expect(assertAppEncryptionAuthorization(request(), selectedIdentity)).rejects.toThrow('native');
+      expect(requestPrivKey).not.toHaveBeenCalled();
+    },
+  );
 
   it('accepts explicit scope for a fully controlled multisig signer and selected identity', async () => {
     state.authentication.activeAccount.keys.VRSC.electrum = record(keyB);
@@ -467,7 +481,7 @@ describe('app encryption authorization', () => {
   });
 
   it.each([userID, signerID])(
-    'checks the selected chain even when the selected ID is %s',
+    'rejects a channel for a user on another chain even when the selected ID is %s',
     async identityID => {
       getIdentity.mockImplementation(async chain =>
         chain === otherSystemID ? identity([addressB]) : signer,
@@ -478,20 +492,20 @@ describe('app encryption authorization', () => {
           identityID,
           systemID: otherSystemID,
         }),
-      ).rejects.toThrow(/fully control/);
-      expect(getIdentity).toHaveBeenCalledWith(otherSystemID, identityID);
+      ).rejects.toThrow(/on the same system/);
+      expect(getIdentity).not.toHaveBeenCalled();
       expect(requestPrivKey).not.toHaveBeenCalled();
     },
   );
 
-  it('accepts a controlled selection on another chain without checking its record on the request chain', async () => {
+  it('accepts a controlled selection on another chain for an authentication-only request', async () => {
     signer = identity([addressB]);
     getIdentity.mockImplementation(async chain =>
       chain === otherSystemID ? selected : signer,
     );
 
     await expect(
-      assertAppEncryptionAuthorization(request(), {
+      assertAppEncryptionAuthorization({...request(), details: [authentication()]}, {
         identityID: signerID,
         systemID: otherSystemID,
       }),
@@ -523,7 +537,7 @@ describe('app encryption authorization', () => {
           identityID: userID,
           systemID: otherSystemID,
         }),
-      ).rejects.toThrow(/chain|network/);
+      ).rejects.toThrow(/on the same system/);
       expect(requestPrivKey).not.toHaveBeenCalled();
     },
   );
@@ -780,7 +794,9 @@ describe('app encryption authorization', () => {
         CoinDirectory.getBasicCoinObj(selectedSystemID),
         response,
         {
-          request: request(),
+          request: selectedSystemID === systemID ? request() : {
+            ...request(scopeID), details: [authentication()],
+          },
           assertActive: () => {},
         },
       );

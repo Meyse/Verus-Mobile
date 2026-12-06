@@ -145,6 +145,7 @@ const descriptor = () =>
   });
 const revision = (id, keys, marker, blockheight = ORIGINAL_HEIGHT) => ({
   status: 'active',
+  fullyqualifiedname: id === USER.identityID ? 'user.VRSC@' : undefined,
   blockheight,
   txid: marker.repeat(32),
   vout: 0,
@@ -152,6 +153,7 @@ const revision = (id, keys, marker, blockheight = ORIGINAL_HEIGHT) => ({
     version: 3,
     flags: 0,
     identityaddress: id,
+    systemid: SYSTEM,
     primaryaddresses: keys.map(key => key.getAddress()),
     minimumsignatures: 1,
     recoveryauthority: id,

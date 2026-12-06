@@ -156,6 +156,20 @@ describe('submission handoff without delivery acknowledgement', () => {
     expect(error).toMatchObject({submitted: true, txid, results: [{txid, status: 'submitted'}]});
     expect(mockSendRawTransaction).toHaveBeenCalledTimes(1);
   });
+
+  it('checks the handoff guard after the final chain validation on retry', async () => {
+    pendingBroadcast = savedBatch();
+    mockGetTransaction.mockResolvedValue({error: {code: -5}});
+    mockActiveHeight.mockResolvedValue({chainId: 'selected-chain', nextBlockHeight: 100});
+    const assertCanBroadcast = () => {
+      expect(mockActiveHeight).toHaveBeenCalledTimes(3);
+      throw new Error('Deadline passed');
+    };
+    await expect(send({
+      resumeSavedTransactions: true, identityContext: {}, assertCanBroadcast,
+    })).rejects.toThrow('Deadline passed');
+    expect(mockSendRawTransaction).not.toHaveBeenCalled();
+  });
 });
 
 describe('authoritative saved transaction lookup', () => {

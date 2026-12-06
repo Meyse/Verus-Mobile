@@ -35,6 +35,7 @@ import {
   loadAuthorizationCredentials,
 } from '../../appAuthorization/credentials';
 import {getAppEncryptionSessionKey} from '../appEncryptionSession';
+import {assertAppEncryptionSystem, assertAppEncryptionUser} from '../../appAuthorization/channelScope';
 import {
   recordDelegatedTransaction,
   reserveDelegatedExecution,
@@ -149,6 +150,7 @@ const authorize = async (
     throw new Error('App encryption requires a signature.');
   if (signKey && selectedIdentity == null)
     throw new Error('Select a signing identity.');
+  assertAppEncryptionSystem(request, selectedIdentity);
 
   const initialState = store.getState();
   const sessionScope =
@@ -161,6 +163,8 @@ const authorize = async (
   );
   const reviewedRequest = request.toBuffer?.().toString('hex');
   const bootstrap = hasAppAuthorizationRequest(request);
+  if (context.requireDelegatorGrant && (bootstrap || !request.hasAppOrDelegatorID() || !selectedIdentity))
+    throw new Error(NO_CURRENT_APP_APPROVAL);
   const needsProfile =
     selectedIdentity != null || (!bootstrap && request.hasAppOrDelegatorID());
   const assertActive = () => {
@@ -205,11 +209,10 @@ const authorize = async (
   context.authorizationChecks?.add(assertActive);
   assertActive();
   const signerID = identityAddress(request.signature.identityID.toIAddress());
-  const coinObj = CoinDirectory.getBasicCoinObj(
-    request.signature.systemID.toIAddress(),
-  );
+  const systemID = request.signature.systemID.toIAddress();
+  const coinObj = CoinDirectory.getBasicCoinObj(systemID);
 
-  if (!coinObj?.system_id || !coinObj.vrpc_endpoints?.[0]) {
+  if (coinObj?.system_id !== systemID || !coinObj.vrpc_endpoints?.[0]) {
     throw new Error('Unsupported app encryption request chain.');
   }
 
@@ -261,6 +264,7 @@ const authorize = async (
         {...context, sessionScope, assertActive},
         signKey,
       );
+      await assertAppEncryptionUser(request, selectedIdentity, context, user);
       if (
         !appEncryptionIdentityMatchesConstraints(
           getAppEncryptionIdentityConstraints(request),
@@ -368,6 +372,7 @@ const authorize = async (
 
     assertActive();
 
+    await assertAppEncryptionUser(request, selectedIdentity, context, selected);
     if (
       !appEncryptionIdentityMatchesConstraints(constraints, {
         identityID: selectedID,
@@ -400,7 +405,13 @@ const authorize = async (
       // path before loading grants; failure there never falls back to ownership.
     }
 
-    if (!selfControlled) {
+    if (!selfControlled || context.requireDelegatorGrant) {
+      // Grant discovery admits a request for review. Spending needs a specific user.
+      if (context.executionStep && !selectedIdentity) {
+        throw new Error(
+          'Select the authorizing user identity before executing a delegated app request.',
+        );
+      }
       if (
         !inspectAuthorizationSigners(
           request,
@@ -449,9 +460,15 @@ const authorize = async (
         return linkedAuthorizationUsers(data, request.isTestnet(), constraints);
       };
 
+      const isStillLinked = async user => (await linkedUsers()).some(
+        linked => linked.identityID === user.identityID && linked.systemID === user.systemID,
+      );
       // Admission and execution use the same complete grant verifier. Discovery
       // checks one U at a time; it never combines records from different users.
       const verifyUser = async user => {
+        if (context.requireDelegatorGrant && !(await isStillLinked(user))) {
+          throw new Error(NO_LINKED_APP_APPROVAL);
+        }
         const view = await loadAuthorizationCredentials(user, guardedContext);
         guardedContext.assertActive();
         if (
@@ -522,12 +539,7 @@ const authorize = async (
         // Decryption and chain verification can take time. A removed link cannot
         // satisfy admission, even if its previously loaded grant was valid.
         if (
-          !selectedIdentity &&
-          !(await linkedUsers()).some(
-            linked =>
-              linked.identityID === user.identityID &&
-              linked.systemID === user.systemID,
-          )
+          (!selectedIdentity || context.requireDelegatorGrant) && !(await isStillLinked(user))
         )
           throw new Error(
             'The authorized identity is no longer linked to this profile.',
@@ -665,9 +677,13 @@ const authorize = async (
   return {coinObj, appScopeID};
 };
 
-export const assertSignedRequestAuthorization = (request, context) =>
+export const assertSignedRequestAuthorization = (
+  request,
+  context,
+  selectedIdentity = null,
+) =>
   withAuthorizationReadScope(context, scoped =>
-    authorize(request, null, scoped),
+    authorize(request, selectedIdentity, scoped),
   );
 
 // Called again at approval time; envelope validation may belong to an older
@@ -678,9 +694,7 @@ export const assertAppEncryptionAuthorization = (
   context,
 ) => {
   if (selectedIdentity == null) throw new Error('Select a signing identity.');
-  return withAuthorizationReadScope(context, scoped =>
-    authorize(request, selectedIdentity, scoped),
-  );
+  return assertSignedRequestAuthorization(request, context, selectedIdentity);
 };
 
 export const withAppEncryptionSigningKeys = async (

@@ -43,6 +43,7 @@ jest.mock('../../identityManagement/identityDefinition', () => ({
 }));
 jest.mock('../../identityUpdate/verifiedSubmission', () => ({
   captureIdentityUpdateContext: options => options,
+  getIdentityUpdateLockContext: jest.fn(),
   submitReviewedIdentityUpdate: (...args) => mockSign(...args),
 }));
 jest.mock('../../spendableKey/durableBroadcast', () => ({
@@ -114,6 +115,7 @@ beforeEach(() => {
   mockJob = {
     id: 'job',
     selectedIdentity: user,
+    expiryTime: Math.floor(Date.now() / 1000) + 60,
   };
   mockWalletKeys.mockReturnValue([
     {
@@ -172,6 +174,7 @@ beforeEach(() => {
       fundingApproval: options.built.fundingApproval,
     });
     await options.beforeSend();
+    options.assertCanBroadcast();
     return {txid};
   });
 });
@@ -616,6 +619,76 @@ test('access-removal change returns to the user identity', async () => {
   expect(mockSpendable).toHaveBeenCalledWith(
     'chain', 'chain', expect.arrayContaining([user.identityID]),
   );
+});
+
+test.each([true, false])('reviews fees before replacing an expired missing removal (approved=%s)', async approved => {
+  const {getIdentityUpdateLockContext} = require('../../identityUpdate/verifiedSubmission');
+  const {getTransaction} = require('../../api/channels/vrpc/callCreators');
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  // Use different bytes for the old receipt and the newly reviewed update.
+  const expired = tx.buildIncomplete();
+  expired.expiryHeight = 99;
+  const previous = {
+    rawTx: expired.toHex(), txid: expired.getId(), systemId: 'chain',
+    status: 'submitted', admittedAt: 1,
+  };
+  mockJob.kind = 'removal';
+  mockJob.transactions = {'remove-grants': previous};
+  getIdentityUpdateLockContext.mockResolvedValue({nextBlockHeight: 100});
+  getTransaction.mockResolvedValue({error: {code: -5}});
+  mockConfirmFees.mockResolvedValue(approved);
+
+  const submission = submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'remove-grants'});
+  if (approved) {
+    const receipt = await submission;
+    expect(receipt.txid).toBe(txid);
+    expect(receipt.admittedAt).toBeGreaterThan(previous.admittedAt);
+    expect(mockJob.transactions[`expired-${previous.txid}`]).toEqual(previous);
+  } else {
+    await expect(submission).rejects.toMatchObject({code: 'AUTHORIZATION_FEES_DECLINED'});
+    expect(mockJob.transactions).toEqual({'remove-grants': previous});
+    expect(mockSign).not.toHaveBeenCalled();
+  }
+  expect(mockConfirmFees).toHaveBeenCalledTimes(1);
+  expect(broadcastPendingTransactions).not.toHaveBeenCalled();
+});
+
+test.each(['fresh', 'retained'])('checks the signed deadline at the %s transaction handoff', async kind => {
+  const {getTransaction} = require('../../api/channels/vrpc/callCreators');
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  const clock = jest.spyOn(Date, 'now');
+  const beforeSend = () => clock.mockReturnValue(mockJob.expiryTime * 1000);
+  try {
+    if (kind === 'retained') {
+      mockJob.transactions = {grant: {txid, rawTx, systemId: 'chain', status: 'prepared'}};
+      getTransaction.mockResolvedValue({error: {code: -5}});
+      broadcastPendingTransactions.mockImplementationOnce(async options => {
+        await options.beforeSend();
+        options.assertCanBroadcast();
+      });
+    }
+    await expect(submitAuthorizationIdentityUpdate('job', {
+      ...user, receiptKey: 'grant', beforeSend,
+    })).rejects.toThrow('expired');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+test.each([
+  [100, undefined, 'missing'],
+  [101, {result: {confirmations: 0}}, 'pending'],
+])('does not replace a removal on inconclusive expiry or absence (%s)', async (height, later, expected) => {
+  const {getAuthorizationTransactionStatus} = require('../../appAuthorization/transactions');
+  const {getTransaction} = require('../../api/channels/vrpc/callCreators');
+  const {getIdentityUpdateLockContext} = require('../../identityUpdate/verifiedSubmission');
+  getTransaction.mockResolvedValueOnce({error: {code: -5}});
+  if (later) getTransaction.mockResolvedValueOnce(later);
+  getIdentityUpdateLockContext.mockResolvedValue({nextBlockHeight: height});
+
+  await expect(getAuthorizationTransactionStatus(
+    {txid, rawTx, systemId: 'chain'}, mockScope, {checkExpiry: true},
+  )).resolves.toBe(expected);
 });
 
 test('does not accept a mined transaction in a replaced active-chain block', async () => {

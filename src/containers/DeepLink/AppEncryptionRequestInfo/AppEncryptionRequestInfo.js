@@ -362,7 +362,7 @@ const AppEncryptionRequestSession = (props) => {
 
     for (const chainId of Object.keys(linkedIds)) {
       const coin = getIdentityCoin(chainId);
-      if (!coin || !!coin.testnet !== requestIsTestnet) continue;
+      if (!coin || coin.system_id !== signerSystemID || !!coin.testnet !== requestIsTestnet) continue;
 
       sorted[chainId] = Object.keys(linkedIds[chainId] || {})
         .filter(identityID => appEncryptionIdentityMatchesConstraints(constraints, {
@@ -374,7 +374,7 @@ const AppEncryptionRequestSession = (props) => {
     }
 
     return sorted;
-  }, [linkedIds, linkedIdsLoaded, constraints, parentData, parentScope, requestIsTestnet]);
+  }, [linkedIds, linkedIdsLoaded, constraints, parentData, parentScope, requestIsTestnet, signerSystemID]);
   const selectedIdentityAllowed = selectedIdentity != null &&
     sortedIds[selectedIdentity.chainId]?.includes(selectedIdentity.iAddress);
   const review = useMemo(() => ({ request, requestHex, detailIndex, selectedIdentity, sortedIds }),
@@ -453,7 +453,7 @@ const AppEncryptionRequestSession = (props) => {
       const ids = {};
       await Promise.all(Object.keys(linkedIds).map(async chainId => {
         const coin = getIdentityCoin(chainId);
-        if (!coin?.vrpc_endpoints?.[0] || !!coin.testnet !== requestIsTestnet) return;
+        if (!coin?.vrpc_endpoints?.[0] || coin.system_id !== signerSystemID || !!coin.testnet !== requestIsTestnet) return;
 
         try {
           VrpcProvider.initEndpoint(coin.system_id, coin.vrpc_endpoints[0]);
@@ -479,7 +479,7 @@ const AppEncryptionRequestSession = (props) => {
     if (linkedIdsLoaded && constraints?.parentIDs.size > 0) loadParents();
 
     return () => { active = false; };
-  }, [parentScope, linkedIdsLoaded, requestIsTestnet]);
+  }, [parentScope, linkedIdsLoaded, requestIsTestnet, signerSystemID]);
 
   // ── Handle sign-in flow ──
   useEffect(() => {

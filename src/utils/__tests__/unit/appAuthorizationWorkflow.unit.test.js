@@ -9,6 +9,7 @@ let mockReviewedRevisions;
 const mockVerify = jest.fn();
 const mockProfile = jest.fn();
 const mockConfirm = jest.fn();
+const mockTransactionStatus = jest.fn();
 const mockDeliver = jest.fn();
 const mockEncrypt = jest.fn();
 const mockSubmit = jest.fn();
@@ -125,8 +126,7 @@ jest.mock('../../appAuthorization/credentials', () => ({
 }));
 jest.mock('../../appAuthorization/transactions', () => ({
   confirmAuthorizationTransaction: (...args) => mockConfirm(...args),
-  getAuthorizationTransactionStatus: async (...args) =>
-    (await mockConfirm(...args)) ? 'confirmed' : 'pending',
+  getAuthorizationTransactionStatus: (...args) => mockTransactionStatus(...args),
   submitAuthorizationIdentityUpdate: (...args) => mockSubmit(...args),
 }));
 jest.mock(
@@ -151,6 +151,7 @@ const {
 const {
   I_ADDR_VERSION,
   toBase58Check,
+  toIAddress,
   AuthorizationCredential,
   AuthorizationStorageBindingCredential,
   DEFAULT_VERUS_CHAINID,
@@ -189,7 +190,7 @@ const approveAuthorization = (id, selection, options) =>
   );
 const address = marker =>
   toBase58Check(Buffer.alloc(20, marker), I_ADDR_VERSION);
-const user = {identityID: address(5), systemID: address(3)};
+const user = {identityID: toIAddress('user', 'VRSC'), systemID: address(3)};
 const recordEntry = record => ({
   record,
   ...(record instanceof AuthorizationCredential
@@ -212,7 +213,7 @@ const receipt = () => ({
   submittedAt: Date.now(),
   status: 'submitted',
 });
-const begin = async (options = {}) => {
+const makeRequest = (options = {}) => {
   const request = createAppAuthorizationRequest({
     appID: address(1),
     delegate: {identityID: address(2), systemID: address(3)},
@@ -225,7 +226,10 @@ const begin = async (options = {}) => {
     ...options,
   });
   request.signature.signatureAsVch = Buffer.from('structural test fixture');
-  const job = await createAuthorizationJob(request);
+  return request;
+};
+const begin = async options => {
+  const job = await createAuthorizationJob(makeRequest(options));
   const review = await loadAuthorizationReview(job.id);
   mockReviewedRevisions.set(job.id, review.delegateRevision);
   return job;
@@ -296,6 +300,7 @@ beforeEach(() => {
   const originalDelegator = mockDelegator;
   mockLoadRevision.mockReset().mockResolvedValue(originalDelegator);
   mockLoadIdentity.mockReset().mockImplementation(async (_source, binding) =>
+    binding.identityID === user.identityID ? mockResponseSigner :
     binding.identityID === mockDelegate.identity.identityaddress
       ? mockDelegate
       : {
@@ -309,11 +314,14 @@ beforeEach(() => {
   mockSignerEvidence.mockReturnValue({valid: true});
   mockProfile.mockReset().mockImplementation(async () => mockDelegator);
   mockConfirm.mockResolvedValue(false);
+  mockTransactionStatus.mockReset().mockImplementation(async (...args) =>
+    (await mockConfirm(...args)) ? 'confirmed' : 'pending',
+  );
   mockResponseSigner = {
     fullyqualifiedname: 'user@',
     txid: '44'.repeat(32),
     vout: 0,
-    identity: {parent: address(3)},
+    identity: {parent: address(3), systemid: user.systemID},
   };
   mockIndependent.mockResolvedValue(mockResponseSigner);
   mockDeliver.mockReset().mockResolvedValue(undefined);
@@ -459,6 +467,39 @@ it('approves a two-detail request on the delegate chain and verifies the app on 
   expect(mockDeriveChannel).not.toHaveBeenCalled();
 });
 
+it('blocks a cross-system channel at grant review and when reopening an older response', async () => {
+  const request = makeRequest({delegatorSystemID: address(16)});
+  const job = await createAuthorizationJob(request);
+  await expect(loadAuthorizationReview(job.id)).rejects.toThrow('on the same system');
+  await expect(approveAuthorization(job.id, {selectedIdentity: user})).rejects.toThrow('on the same system');
+  expect(mockSubmit).not.toHaveBeenCalled();
+
+  await updateAuthorizationJob(job.id, {grantConfirmed: true, responseHex: 'aabb'});
+  await expect(prepareAuthorizationResponse(job.id)).rejects.toThrow('on the same system');
+  await expect(loadPreparedAuthorizationResponse(job.id)).rejects.toThrow('on the same system');
+  await expect(deliverAuthorizationResponse(job.id)).rejects.toThrow('on the same system');
+  expect(mockDeriveChannel).not.toHaveBeenCalled();
+  expect(mockDeliver).not.toHaveBeenCalled();
+});
+
+it('rejects an imported response identity before submitting its grant', async () => {
+  const job = await begin();
+  mockResponseSigner.identity.systemid = address(16);
+  await expect(approveAuthorization(job.id, {selectedIdentity: user})).rejects.toThrow('native');
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
+
+it('verifies the selected user before exporting an older frozen channel', async () => {
+  const job = await begin();
+  await approveAuthorization(job.id, {selectedIdentity: user});
+  mockConfirm.mockResolvedValue(true);
+  await prepareAuthorizationResponse(job.id);
+  mockResponseSigner.identity.systemid = address(16);
+  await expect(loadPreparedAuthorizationResponse(job.id)).rejects.toThrow('native');
+  await expect(deliverAuthorizationResponse(job.id)).rejects.toThrow('native');
+  expect(mockDeliver).not.toHaveBeenCalled();
+});
+
 it.each([false, undefined])(
   'the merged client verifies the wallet’s encrypted wire response (appEncryption=%p)',
   async appEncryption => {
@@ -480,7 +521,10 @@ it.each([false, undefined])(
       };
     });
 
-    const job = await begin({delegatorSystemID: address(16), appEncryption});
+    const job = await begin({
+      delegatorSystemID: appEncryption === false ? address(16) : undefined,
+      appEncryption,
+    });
     await approveAuthorization(job.id, {selectedIdentity: user});
     mockConfirm.mockResolvedValue(true);
     await prepareAuthorizationResponse(job.id);
@@ -611,6 +655,7 @@ it.each([DEFAULT_VERUS_CHAINID, address(3)])(
     }));
     const job = await begin({
       delegate: {identityID: address(2), systemID},
+      appEncryption: false,
       requiresSharedStorage: true,
     });
 
@@ -1015,6 +1060,7 @@ it('does not complete a removal when the final freshness check fails', async () 
 });
 
 it('preserves inherited nonroot storage in the same transaction that revokes its instance', async () => {
+  const nonrootUser = {...user, systemID: address(3)};
   const binding = new AuthorizationStorageBindingCredential({
     version: AuthorizationStorageBindingCredential.VERSION_CURRENT,
     grantID: '55'.repeat(32),
@@ -1025,12 +1071,13 @@ it('preserves inherited nonroot storage in the same transaction that revokes its
     version: AuthorizationCredential.VERSION_CURRENT,
     flags: AuthorizationCredential.FLAG_CONTAINS_STORAGE_BINDINGS,
     grantID: binding.data.grantID,
-    delegateSystemID: user.systemID,
+    delegateSystemID: nonrootUser.systemID,
+    delegatorSystemID: nonrootUser.systemID,
     delegateRevision: {txid: mockDelegate.txid, vout: mockDelegate.vout},
     delegatorRevision: {txid: mockDelegator.txid, vout: mockDelegator.vout},
     storageManifestHash: deriveAppAuthorizationStorageManifest(
       [binding],
-      user.systemID,
+      nonrootUser.systemID,
     ),
   });
   const entries = [grant, binding].map((record, index) => ({
@@ -1044,13 +1091,13 @@ it('preserves inherited nonroot storage in the same transaction that revokes its
   };
   mockLoadCredentials.mockResolvedValue(view);
 
-  await revokeAuthorization(user, address(1), address(2));
+  await revokeAuthorization(nonrootUser, address(1), address(2));
 
   const replacements = mockEncrypt.mock.calls[0][1];
   expect(replacements).toHaveLength(1);
   expect(replacements[0].toPayload()).toEqual({
     ...binding.toPayload(),
-    s: user.systemID,
+    s: nonrootUser.systemID,
   });
   expect(binding.toPayload()).not.toHaveProperty('s');
   const {buildAuthorizationRemovals} = require('../../appAuthorization/credentials');
@@ -1387,7 +1434,7 @@ it('saves only the final response and compact receipts in the response preparati
   expect(mockDeliver).not.toHaveBeenCalled();
 });
 
-it('finishes redirect bookkeeping before launch and retries the frozen response after launch failure', async () => {
+it('keeps the redirect ready until launch succeeds and retries the frozen response after failure', async () => {
   const job = await begin({
     responseURIs: [ResponseURI.fromUriString('https://example.com/response')],
   });
@@ -1396,12 +1443,9 @@ it('finishes redirect bookkeeping before launch and retries the frozen response 
   await prepareAuthorizationResponse(job.id);
   const prepared = await getAuthorizationJob(job.id);
   mockDeliver.mockImplementationOnce(async () => {
-    const completed = await getAuthorizationJob(job.id);
-    expect(completed.status).toBe('complete');
-    expect(completed.transactions.grant.rawTx).toBeUndefined();
-    expect(completed.authorizationPlan).toBeUndefined();
-    expect(completed.appEncryptionResponse).toBeUndefined();
-    expect(completed.responseHex).toBe(prepared.responseHex);
+    expect(await getAuthorizationJob(job.id)).toMatchObject({
+      status: 'response_ready', responseHex: prepared.responseHex,
+    });
     throw new Error('Could not open requester');
   });
 
@@ -1443,6 +1487,18 @@ it('reopens a completed removal without requesting deleted transaction payloads'
   });
   expect(mockConfirm).not.toHaveBeenCalled();
   expect(mockLoadCredentials).not.toHaveBeenCalled();
+});
+
+it('reopens an expired unmined removal for review and retains its receipt', async () => {
+  const job = await createAuthorizationMaintenanceJob(user, {users: [user], grantIDs: []});
+  const saved = receipt();
+  await updateAuthorizationJob(job.id, {
+    status: 'waiting_for_removal_confirmation', transactions: {'remove-grants': saved},
+  });
+  mockTransactionStatus.mockResolvedValueOnce('expired');
+  expect((await reconcileAuthorizationJob(job.id)).status).toBe('ready_for_authorization');
+  expect((await getAuthorizationJob(job.id)).transactions['remove-grants']).toEqual(saved);
+  expect(mockSubmit).not.toHaveBeenCalled();
 });
 
 it('notifies with real SDK shared-storage response codecs and retries the exact confirmed grant response', async () => {
@@ -1776,6 +1832,19 @@ it('preserves a frozen success response when stopped locally and never delivers 
   );
   expect(mockSubmit).not.toHaveBeenCalled();
   expect(mockDeliver).not.toHaveBeenCalled();
+});
+
+it('cancels a locked grant and prevents its interrupted operation from submitting', async () => {
+  const job = await begin();
+  mockSubmit.mockImplementationOnce(async (_id, options) => {
+    await cancelAuthorization(job.id, user);
+    await options.beforeSend();
+  });
+  await expect(approveAuthorization(job.id, {selectedIdentity: user})).rejects.toMatchObject({
+    code: 'SESSION_CHANGED',
+  });
+  expect(await getAuthorizationJob(job.id)).toMatchObject({status: 'cancelled'});
+  expect((await getAuthorizationJob(job.id)).transactions).toBeUndefined();
 });
 
 it('retains profile and storage guards for local cancellation', async () => {
@@ -2231,4 +2300,16 @@ it('recovers confirmed gifts after cancellation without sending an approval resp
   expect(mockSubmit).toHaveBeenCalledTimes(1);
   expect(mockDeriveChannel).not.toHaveBeenCalled();
   expect(mockDeliver).not.toHaveBeenCalled();
+});
+
+it('stops gift recovery after an expired cancelled grant is verified missing', async () => {
+  const {job, selection} = await beginApprovalWithStorage(true);
+  await approveAuthorization(job.id, selection);
+  await cancelAuthorization(job.id, user);
+  mockTransactionStatus.mockResolvedValueOnce('expired');
+  expect(await reconcileAuthorizationJob(job.id)).toMatchObject({
+    status: 'cancelled', giftRecoveryPending: false,
+  });
+  expect((await getAuthorizationJob(job.id)).transactions.grant.status).toBe('expired');
+  expect(mockRecoverGift).not.toHaveBeenCalled();
 });

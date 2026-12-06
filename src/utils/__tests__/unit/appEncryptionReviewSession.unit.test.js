@@ -170,6 +170,7 @@ it('shows an unregistered nested identity and its independent index', async () =
 
 it('uses the canonical PBaaS signer system for identity lookup and the decrypt command', async () => {
   props = {...props, signerSystemID: otherSystemID, signerSystemName: 'Other Chain'};
+  mockLoadIds.mockResolvedValue({linked_ids: {OTHER: {[userID]: 'user@'}}});
   const view = await mount();
   expect(text(view)).toContain('Other Chain');
   act(() => button(view, 'requester@').props.onPress());
@@ -184,7 +185,10 @@ it('uses the canonical PBaaS signer system for identity lookup and the decrypt c
 it.each(['VRSC', 'VRSCTEST'])('preserves the %s daemon command', async chain => {
   const testSystem = toIAddress('VRSCTEST', 'VRSCTEST');
   const signerSystemID = chain === 'VRSC' ? systemID : testSystem;
-  mockCoins[signerSystemID] = {id: chain, system_id: signerSystemID};
+  mockCoins[chain] = mockCoins[signerSystemID] = {id: chain, system_id: signerSystemID, testnet: chain === 'VRSCTEST'};
+  mockLoadIds.mockResolvedValue({linked_ids: {[chain]: {[userID]: 'user@'}}});
+  props.request.isTestnet = () => chain === 'VRSCTEST';
+  if (chain === 'VRSCTEST') mockState.authentication.activeAccount.testnetOverrides = {VRSC: chain};
   props = {...props, signerSystemID, signerSystemName: chain};
   const view = await mount();
   await act(async () => button(view, 'Approve').props.onPress());
@@ -214,6 +218,7 @@ it('filters the picker and auto-selects only the required identity', async () =>
 });
 
 it('auto-selects a required system outside the default chain and passes it through approval', async () => {
+  props.signerSystemID = otherSystemID;
   props.request = constrainedRequest([[RecipientConstraint.REQUIRED_SYSTEM, otherSystemID]]);
   mockLoadIds.mockResolvedValue({linked_ids: {
     VRSC: {[userID]: 'default-user@'}, OTHER: {[userID]: 'other-chain-user@'},
@@ -225,6 +230,16 @@ it('auto-selects a required system outside the default chain and passes it throu
   expect(mockProcess.mock.calls[0][0]).toMatchObject({
     responseSignerID: userID, responseSignerSystemID: otherSystemID,
   });
+});
+
+it('omits a linked copy of the same identity on a different system', async () => {
+  mockLoadIds.mockResolvedValue({linked_ids: {
+    VRSC: {[userID]: 'native-user@'}, OTHER: {[userID]: 'imported-user@'},
+  }});
+  const view = await mount();
+  act(() => button(view, 'Your selected identity').props.onPress());
+  expect(text(view)).toContain('native-user@');
+  expect(text(view)).not.toContain('imported-user@');
 });
 
 it('filters parent constraints using the current immediate parent on the selected system', async () => {

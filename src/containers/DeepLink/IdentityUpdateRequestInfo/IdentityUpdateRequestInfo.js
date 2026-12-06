@@ -962,6 +962,7 @@ const IdentityUpdateRequestInfo = props => {
       {currentStepId === STEP_CONFIRM_PAY && (
         <ConfirmPayStep
           request={request}
+          cmmDataKeys={cmmDataKeys}
           identityStateChange={identityStateChange}
           chainHeight={chainInfo?.blocks}
           details={details}

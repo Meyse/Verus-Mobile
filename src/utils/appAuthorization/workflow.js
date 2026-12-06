@@ -29,11 +29,12 @@ import {
 import store from '../../store';
 import {refreshLinkedIdentityWallet} from '../identityManagement/unlinkAfterUpdate';
 import {assertExperimentalGenericRequestAllowed} from '../deeplink/experimentalDeeplinks';
+import {assertAppEncryptionSystem, assertAppEncryptionUser} from './channelScope';
 import {encryptGenericResponseDetails} from '../deeplink/genericResponse/encryptGenericResponseDetails';
+import {getGenericResponseSigner} from '../deeplink/genericResponse/ensureGenericResponseSigner';
 import {
   deliverGenericResponse,
   getGenericResponseUri,
-  isRedirectResponseUri,
 } from '../deeplink/genericResponse/deliverGenericResponse';
 import {
   loadAuthorizationCredentials,
@@ -79,7 +80,7 @@ import {
 // receipt is only "prepared". Stopping locally must never claim it was revoked.
 const approvalMayRemain = job =>
   !!(
-    Object.keys(job.transactions || {}).length ||
+    Object.values(job.transactions || {}).some(receipt => receipt.status !== 'expired') ||
     job.grantConfirmed ||
     (job.responseHex && job.outcome !== AppAuthorizationOutcome.REJECTED)
   );
@@ -172,6 +173,7 @@ const checkAdmission = async (job, context) => {
   const request = requestFromAuthorizationJob(job);
   assertExperimentalGenericRequestAllowed(request, store.getState());
   validateAppAuthorizationRequest(request);
+  assertAppEncryptionSystem(request);
   // The final RPC batch can cross the signed deadline; check it again before
   // this admission is allowed to reach transaction submission.
   context.authorizationChecks?.add(() =>
@@ -392,9 +394,22 @@ const assertReviewedPlanCanSubmit = (jobId, context, pendingSystemID) =>
     await assertApprovedDelegatorCurrent(job, admitted.delegator, context);
   });
 
+// A gift may still belong to its donor. Its reviewed on-chain origin is
+// already known before the combined ownership and grant transaction.
+const assertPlannedChannelUser = (job, context) => {
+  const user = job.selectedIdentity;
+  const update = job.authorizationPlan?.updates?.find(
+    item => item.identityID === user?.identityID,
+  );
+  return assertAppEncryptionUser(
+    requestFromAuthorizationJob(job), user, context, update?.reviewedRevision,
+  );
+};
+
 const resumeGrantSubmission = async (job, context) => {
   const receipt = job.transactions?.[GRANT_RECEIPT_KEY];
   if (!receipt || job.grantConfirmed || receipt.status === 'submitted') return;
+  await assertPlannedChannelUser(job, context);
   await submitAuthorizationIdentityUpdate(
     job.id,
     {
@@ -542,6 +557,7 @@ const submitAuthorizationPlan = async (job, selection, admitted, context) => {
 // Persist the entire approved plan with the first signed transaction. A retry
 // reuses that plan and each chain's receipt, including after an app restart.
 const submitReviewedPlan = async (job, context, jobChanges) => {
+  await assertPlannedChannelUser(job, context);
   const plan = job.authorizationPlan;
   let changes = jobChanges;
   for (const batch of plan.foreignStorageUpdates || []) {
@@ -619,7 +635,7 @@ const registerConfirmedStorage = async (job, systemID, context) => {
 
 export const approveAuthorization = async (jobId, selection, options) => {
   const context = captureAuthorizationContext(options);
-  return withAuthorizationJob(jobId, context, async () => {
+  return withAuthorizationJob(jobId, context, async context => {
     const job = await getAuthorizationJob(jobId, context);
     if (job.outcome != null || job.status === STATUS.CANCELLED) {
       throw new Error(
@@ -777,12 +793,34 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
   const receipt = job.transactions?.[GRANT_RECEIPT_KEY];
   // A local stop or expiry can leave confirmed storage access on another chain.
   // Classify those identities for cleanup even when no grant was ever submitted.
+  const confirmed = async key => {
+    const saved = job.transactions[key];
+    if (job.status !== STATUS.CANCELLED)
+      return confirmAuthorizationTransaction(saved, context);
+    if (saved.status === 'expired') return false;
+    const status = await getAuthorizationTransactionStatus(saved, context, {
+      checkExpiry: true,
+    });
+    if (status === 'expired') {
+      // Keep the receipt, but release reservations and recovery notifications
+      // once the cancelled update can no longer reach the chain.
+      job = await updateAuthorizationJob(
+        jobId,
+        current => ({
+          ...current,
+          transactions: {...current.transactions, [key]: {...saved, status}},
+        }),
+        context,
+      );
+    }
+    return status === 'confirmed';
+  };
   for (const batch of job.authorizationPlan?.foreignStorageUpdates || []) {
-    const storageReceipt = job.transactions?.[`storage-${batch.systemID}`];
+    const key = `storage-${batch.systemID}`;
     if (
-      storageReceipt &&
+      job.transactions?.[key] &&
       !job.managedStorageSystems?.includes(batch.systemID) &&
-      (await confirmAuthorizationTransaction(storageReceipt, context))
+      (await confirmed(key))
     ) {
       job = await registerConfirmedStorage(job, batch.systemID, context);
     }
@@ -790,7 +828,7 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
   let receiptConfirmed;
   let recoveredGift = false;
   if (job.authorizationPlan && job.hasGift && !job.giftConfirmed && receipt) {
-    receiptConfirmed = await confirmAuthorizationTransaction(receipt, context);
+    receiptConfirmed = await confirmed(GRANT_RECEIPT_KEY);
     if (receiptConfirmed) {
       // Local cancellation cannot strand donated assets already transferred in
       // the saved batch. Recovery verifies final ownership without re-submitting.
@@ -806,7 +844,7 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
     !job.storageIdentitiesManaged &&
     receipt &&
     (receiptConfirmed ??
-      (await confirmAuthorizationTransaction(receipt, context)))
+      (await confirmed(GRANT_RECEIPT_KEY)))
   ) {
     // A local stop cannot undo an accepted transaction. Classify confirmed S
     // without reactivating the request or preparing an approval response.
@@ -860,14 +898,10 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
         return summarizeAuthorizationJob(job);
       job = await updateAuthorizationJob(
         jobId,
-        current => ({
-          ...current,
-          grantConfirmed: false,
-          status:
-            current.status === STATUS.CANCELLED
-              ? STATUS.CANCELLED
-              : STATUS.WAITING_FOR_GRANT,
-        }),
+        current =>
+          current.status === STATUS.CANCELLED || current.status === STATUS.COMPLETE
+            ? current
+            : {...current, grantConfirmed: false, status: STATUS.WAITING_FOR_GRANT},
         context,
       );
       return summarizeAuthorizationJob(job);
@@ -932,18 +966,32 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
   ) {
     job = await updateAuthorizationJob(
       jobId,
-      {status: STATUS.EXPIRED},
+      current =>
+        current.status === STATUS.CANCELLED || current.status === STATUS.COMPLETE ||
+        current.transactions?.[GRANT_RECEIPT_KEY]
+          ? current
+          : {...current, status: STATUS.EXPIRED},
       context,
     );
   }
   return summarizeAuthorizationJob(job);
 };
 
+// Apply the same key-release boundary to frozen responses from older versions.
+const requestForAuthorizationResponse = job => {
+  const request = requestFromAuthorizationJob(job);
+  if (job.outcome == null || job.outcome === AppAuthorizationOutcome.SUCCESS) {
+    assertAppEncryptionSystem(request, job.selectedIdentity);
+  }
+  return request;
+};
+
 export const prepareAuthorizationResponse = async (jobId, options) => {
   const context = captureAuthorizationContext(options);
-  return withAuthorizationJob(jobId, context, async () => {
+  return withAuthorizationJob(jobId, context, async context => {
     let job = await getAuthorizationJob(jobId, context);
     assertCancellationResponseSafe(job);
+    const request = requestForAuthorizationResponse(job);
     if (job.responseHex) return summarizeAuthorizationJob(job);
     if (job.status === STATUS.CANCELLED && !canNotifyCancellation(job)) {
       throw new Error(
@@ -962,7 +1010,6 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
       if (!job.grantConfirmed)
         throw new Error('Wait for the authorization transaction to confirm.');
     }
-    const request = requestFromAuthorizationJob(job);
     const userContext = responseIdentityControlContext(
       job,
       job.selectedIdentity,
@@ -978,6 +1025,7 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
       checkExpiry: false,
     });
     if (success && appEncryption) {
+      await assertAppEncryptionUser(request, job.selectedIdentity, context, user);
       const {
         deriveEncryptedAppEncryptionResponse,
         buildEncryptedAppEncryptionResponseDetail,
@@ -994,12 +1042,15 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
         );
       }
       if (!saved) {
-        const source = authorizationSource(job.systemId, context);
+        const source = authorizationSource(
+          request.signature.systemID.toIAddress(),
+          context,
+        );
         const result = await deriveEncryptedAppEncryptionResponse({
           encryptionRequest: appEncryption,
           responseSignerID: job.selectedIdentity.identityID,
           coinObj: source.coin,
-          appScopeID: job.appId,
+          appScopeID: request.appOrDelegatorID.toIAddress(),
           context: {
             ...context,
             assertActive: () => assertAuthorizationContext(context),
@@ -1154,31 +1205,35 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
 /** Stop locally first; notifying the app is a separate, optional operation. */
 export const cancelAuthorization = async (jobId, selectedIdentity, options) => {
   const context = captureAuthorizationContext(options);
-  return withAuthorizationJob(jobId, context, async () => {
-    const job = await getAuthorizationJob(jobId, context);
-    const committed = approvalMayRemain(job);
+  return withAuthorizationJob(jobId, context, async context => {
+    await getAuthorizationJob(jobId, context);
     const saved = await updateAuthorizationJob(
       jobId,
-      {
+      job => {
+        if (job.status === STATUS.COMPLETE) return job;
+        const committed = approvalMayRemain(job);
         // Frozen bytes and receipts remain associated with their original user.
-        selectedIdentity:
-          committed || job.responseHex
-            ? job.selectedIdentity
-            : selectedIdentity || job.selectedIdentity,
-        outcome: committed
-          ? job.outcome ?? AppAuthorizationOutcome.SUCCESS
-          : AppAuthorizationOutcome.REJECTED,
-        status: STATUS.CANCELLED,
-        cancellationResponseSent: job.cancellationResponseSent === true,
+        return {
+          ...job,
+          selectedIdentity:
+            committed || job.responseHex
+              ? job.selectedIdentity
+              : selectedIdentity || job.selectedIdentity,
+          outcome: committed
+            ? job.outcome ?? AppAuthorizationOutcome.SUCCESS
+            : AppAuthorizationOutcome.REJECTED,
+          status: STATUS.CANCELLED,
+          cancellationResponseSent: job.cancellationResponseSent === true,
+        };
       },
       context,
     );
     await completePendingRequest(saved);
     return localAuthorizationReview(saved);
-  });
+  }, {cancel: true});
 };
 
-const preparedResponseFromJob = (job, request) => {
+const preparedResponseFromJob = async (job, request, context) => {
   assertCancellationResponseSafe(job);
   if (!job.responseHex)
     throw new Error('Prepare the authorization response first.');
@@ -1197,6 +1252,17 @@ const preparedResponseFromJob = (job, request) => {
   ) {
     throw new Error('The saved response is invalid.');
   }
+  if (
+    (job.outcome == null || job.outcome === AppAuthorizationOutcome.SUCCESS) &&
+    assertAppEncryptionSystem(request, job.selectedIdentity)
+  ) {
+    const signer = getGenericResponseSigner(response);
+    if (!signer || signer.identityID !== job.selectedIdentity?.identityID ||
+        signer.systemID !== job.selectedIdentity.systemID) {
+      throw new Error('The saved encryption response does not match its selected user identity.');
+    }
+    await assertAppEncryptionUser(request, signer, context);
+  }
   return response;
 };
 
@@ -1204,9 +1270,10 @@ const preparedResponseFromJob = (job, request) => {
 export const loadPreparedAuthorizationResponse = async (jobId, options) => {
   const context = captureAuthorizationContext(options);
   const job = await getAuthorizationJob(jobId, context);
-  const response = preparedResponseFromJob(
+  const response = await preparedResponseFromJob(
     job,
-    requestFromAuthorizationJob(job),
+    requestForAuthorizationResponse(job),
+    context,
   );
   assertAuthorizationContext(context);
   return response;
@@ -1215,49 +1282,25 @@ export const loadPreparedAuthorizationResponse = async (jobId, options) => {
 export const deliverAuthorizationResponse = async (jobId, options) => {
   const context = captureAuthorizationContext(options);
   await prepareAuthorizationResponse(jobId, context);
-  return withAuthorizationJob(jobId, context, async () => {
+  return withAuthorizationJob(jobId, context, async context => {
     const job = await getAuthorizationJob(jobId, context);
     // Cancellation can occur after preparation releases its lock. Check again
     // before delivering frozen bytes or changing the durable completion state.
-    const request = requestFromAuthorizationJob(job);
-    const response = preparedResponseFromJob(job, request);
-    const redirects = isRedirectResponseUri(
-      getGenericResponseUri(request.responseURIs),
-    );
-    const complete = async () => {
-      const completed = await updateAuthorizationJob(
-        jobId,
-        job.outcome === AppAuthorizationOutcome.REJECTED
-          ? {status: STATUS.CANCELLED, cancellationResponseSent: true}
-          : {status: STATUS.COMPLETE},
-        context,
-      );
-      await completePendingRequest(completed);
-      return completed;
-    };
-    // Opening another app can suspend JavaScript immediately. Finish local
-    // bookkeeping first for redirects; the frozen response remains available
-    // for an explicit retry if the process stops before the handoff.
-    let completed = redirects ? await complete() : null;
-    try {
-      await deliverGenericResponse(request, response);
-    } catch (error) {
-      if (redirects) {
-        await updateAuthorizationJob(
-          jobId,
-          {
-            status: job.status,
-            cancellationResponseSent: job.cancellationResponseSent === true,
-          },
-          context,
-        );
-      }
-      throw error;
-    }
+    const request = requestForAuthorizationResponse(job);
+    const response = await preparedResponseFromJob(job, request, context);
+    // Frozen bytes remain available if a redirect suspends the wallet. A
+    // cancellation before handoff must never be recorded as completed delivery.
     assertAuthorizationContext(context);
-    // A POST completes only after acknowledgement. Without a destination, the
-    // caller has explicitly copied/exported the frozen response before here.
-    if (!completed) completed = await complete();
+    await deliverGenericResponse(request, response);
+    assertAuthorizationContext(context);
+    const completed = await updateAuthorizationJob(
+      jobId,
+      job.outcome === AppAuthorizationOutcome.REJECTED
+        ? {status: STATUS.CANCELLED, cancellationResponseSent: true}
+        : {status: STATUS.COMPLETE},
+      context,
+    );
+    await completePendingRequest(completed);
     return summarizeAuthorizationJob(completed);
   });
 };
@@ -1266,9 +1309,9 @@ const REMOVAL_RECEIPT_KEY = 'remove-grants';
 
 const reconcileAuthorizationRemoval = async (job, context) => {
   if (job.status === STATUS.COMPLETE) return summarizeAuthorizationJob(job);
-  const receipt = job.transactions?.[REMOVAL_RECEIPT_KEY];
-  if (!receipt || !(await confirmAuthorizationTransaction(receipt, context)))
-    return summarizeAuthorizationJob(job);
+  const {pendingRemovalReview} = require('./storageManagement');
+  const pending = await pendingRemovalReview(job, [REMOVAL_RECEIPT_KEY], context);
+  if (pending) return pending;
   invalidateAuthorizationCredentials();
   await withAuthorizationReadScope(context, async scoped => {
     for (const user of job.targets.users) {

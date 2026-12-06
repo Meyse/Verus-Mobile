@@ -1,12 +1,12 @@
-import { DefinedKey, IdentityUpdateRequestOrdinalVDXFObject, GenericRequest, GenericResponse, DATA_TYPE_DEFINEDKEY, IDENTITY_CREDENTIAL, fqnToAddress, toIAddress, getDataKey } from "verus-typescript-primitives";
+import { IdentityUpdateRequestOrdinalVDXFObject, GenericRequest, GenericResponse, IDENTITY_CREDENTIAL } from "verus-typescript-primitives";
 import VrpcProvider from '../../vrpc/vrpcInterface';
 import { getFriendlyNameMap, getIdentity } from "../../api/channels/verusid/callCreators";
 import { getIdentityContent } from "../../api/channels/verusid/requests/getIdentityContent";
 import { getInfo } from "../../api/channels/vrpc/callCreators";
 import { CoinDirectory } from "../../CoinData/CoinDirectory";
 import { createUpdateIdentityTx, getUpdatableIdentity } from "../../api/channels/verusid/requests/updateIdentity";
-import { capitalizeString } from "../../stringUtils";
-import { getKnownVDXFKeyName } from "../../vdxf/vdxfTypeLabels";
+import {getGenericResponseSigner} from "../genericResponse/ensureGenericResponseSigner";
+import {reviewIdentityUpdateNamespaces} from "./identityUpdateNamespaces";
 import {createLocalIdentityUploadCrypto} from '../../identityUpdate/localUploadCrypto';
 import {identityToDisplayJson} from '../../identityUpdate/identityDisplay';
 import {cloneIdentityUpdateRequest} from '../../identityUpdate/cloneRequest';
@@ -110,85 +110,9 @@ export const handleIdentityUpdateRequestDetailsVDXFObject = async (request, resp
     };
   }
 
-  let cmmDataKeys = {};
-
-  try {
-    const signingIAddr = request.signature.identityID.toIAddress();
-    const contentRes = await getIdentityContent(coinObj.system_id, signingIAddr);
-
-    if (contentRes.error) throw new Error(contentRes.error.message);
-    else {
-      const signerIdentity = contentRes.result.identity;
-
-      if (signerIdentity.contentmultimap && signerIdentity.contentmultimap[DATA_TYPE_DEFINEDKEY.vdxfid]) {
-        const definedKeyContent = signerIdentity.contentmultimap[DATA_TYPE_DEFINEDKEY.vdxfid];
-
-        let definedKeyBufs = [];
-
-        if (Array.isArray(definedKeyContent)) definedKeyBufs = definedKeyContent;
-        else definedKeyBufs = [definedKeyContent];
-
-        for (const definedKeyHex of definedKeyBufs) {
-          try {
-            const definedKey = new DefinedKey();
-            definedKey.fromBuffer(Buffer.from(definedKeyHex, 'hex'));
-
-            const iAddr = definedKey.getIAddr();
-            const ns = definedKey.getNameSpaceID();
-
-            if (ns !== signerIdentity.identityaddress) {
-              throw new Error(`Found defined key ${definedKey.vdxfuri} with namespace ${ns} not matching signer ID.`);
-            } else {
-              const splitUri = definedKey.vdxfuri.split("::");
-              const label = splitUri.length > 1 ? splitUri[1] : splitUri[0];
-
-              cmmDataKeys[iAddr] = {
-                vdxfuri: definedKey.vdxfuri,
-                nsid: ns,
-                label: capitalizeString(label.split('.').join(' ')),
-              };
-            }
-          } catch (e) {
-            console.warn(e);
-          }
-        }
-      }
-    }
-  } catch (e) {
-    console.warn(e);
-  }
-
-  if (requestDetails.identity != null) {
-    const cmmKeys = requestDetails.getContentMultiMapKeys();
-    const reqSigner = request.signature.identityID.toAddress();
-
-    for (const key of cmmKeys) {
-      if (key.includes("::")) {
-        const fqnSplit = key.split("::");
-        const fqnNamespace = toIAddress(fqnSplit[0], rootSystem);
-        const dataKey = getDataKey(key, fqnNamespace, toIAddress(rootSystem)).id;
-        const knownVDXFKey = getKnownVDXFKeyName(dataKey);
-
-        if (knownVDXFKey != null) continue;
-
-        if (fqnNamespace !== reqSigner) {
-          throw new Error(`Cannot update with key not in signer namespace (key namespace is ${fqnSplit[0]}@)`);
-        }
-
-        cmmDataKeys[dataKey] = {
-          vdxfuri: key,
-          nsid: fqnNamespace,
-          label: capitalizeString(fqnSplit[1].split('.').join(' ')),
-        };
-      } else {
-        const knownKeyName = getKnownVDXFKeyName(key);
-
-        if (!knownKeyName) {
-          throw new Error("Cannot update with unknown key " + key);
-        }
-      }
-    }
-  }
+  const {cmmDataKeys} = await reviewIdentityUpdateNamespaces(
+    request, requestDetails, {systemID: coinObj.system_id, identityID: identityAddress}, getGenericResponseSigner(response),
+  );
 
   // Detect encrypted credential keys in contentMultiMap
   const partialIdentity = requestDetails.identity;

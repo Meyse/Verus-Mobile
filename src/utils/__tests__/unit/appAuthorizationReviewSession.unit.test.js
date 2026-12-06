@@ -4,6 +4,7 @@ const mockReconcile = jest.fn();
 const mockApprove = jest.fn();
 const mockLoadGift = jest.fn();
 const mockLoadStorageSelection = jest.fn();
+const mockCheckStorageBalance = jest.fn();
 const mockDispatch = jest.fn();
 const mockScrollTo = jest.fn();
 const mockPrepareResponse = jest.fn();
@@ -98,6 +99,7 @@ jest.mock('../../appAuthorization/gift', () => ({
   loadAuthorizationGift: (...args) => mockLoadGift(...args),
 }));
 jest.mock('../../appAuthorization/plan', () => ({
+  assertStorageIdentityEmpty: (...args) => mockCheckStorageBalance(...args),
   loadAuthorizationStorageSelection: (...args) =>
     mockLoadStorageSelection(...args),
 }));
@@ -203,6 +205,7 @@ const refreshReview = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockCheckStorageBalance.mockReset().mockResolvedValue(undefined);
   mockIdentities = [
     {
       key: 'system:user',
@@ -227,7 +230,7 @@ beforeEach(() => {
     },
   };
   mockReconcile.mockResolvedValue({});
-  mockLoadStorageSelection.mockReset().mockResolvedValue([]);
+  mockLoadStorageSelection.mockReset().mockResolvedValue({bindings: [], unavailable: new Set()});
   mockLoadReview.mockReset().mockResolvedValue(initialReview);
   mockApprove.mockReset().mockResolvedValue({});
   mockPrepareResponse.mockReset().mockResolvedValue({});
@@ -446,6 +449,26 @@ it('rechecks the experimental setting at the asynchronous execution boundary', a
     submitted.resolve({});
     await operation;
   });
+});
+
+it('allows immediate cancellation while the grant is being submitted', async () => {
+  const pending = deferred();
+  mockApprove.mockReturnValue(pending.promise);
+  await mount();
+  let operation;
+  act(() => {
+    operation = button('Review fees').props.onPress();
+  });
+  const context = mockApprove.mock.calls[0][2];
+  expect(button('Cancel request').props.disabled).toBe(false);
+  await cancelRequest();
+  expect(button('Done')).toBeDefined();
+  expect(() => context.assertActive()).toThrow('stopped');
+  await act(async () => {
+    pending.resolve({});
+    await operation;
+  });
+  expect(button('Done')).toBeDefined();
 });
 
 it('reveals registration-style errors at the top after every failed attempt', async () => {
@@ -729,8 +752,9 @@ it('shows required storage and prevents approval until every role is selected', 
         .props.onSelect({identityID: field, systemID: 'system'}),
     );
   }
+  await act(async () => {});
   expect(button('Review fees').props.disabled).toBe(false);
-  expect(textContent(view.root)).toContain('without asking each time');
+  expect(textContent(view.root)).toContain('spending funds sent to it');
   await act(async () => button('Review fees').props.onPress());
   expect(mockApprove).toHaveBeenCalledWith(
     'saved-job',
@@ -780,6 +804,45 @@ it('submits a complete optional storage selection only after the user opts in', 
   }]);
 });
 
+it('excludes occupied storage from both signed offers and wallet picker choices', async () => {
+  mockIdentities.push(
+    {key: 'system:occupied', identityID: 'occupied', systemID: 'system', isStorage: true},
+    {key: 'system:available', identityID: 'available', systemID: 'system'},
+  );
+  mockLoadStorageSelection.mockResolvedValue({bindings: [], unavailable: new Set(['system:occupied'])});
+  mockLoadReview.mockResolvedValue({
+    ...initialReview,
+    requiresSharedStorage: true,
+    offers: [{role: AppAuthorizationOfferRole.STORAGE, identityID: 'occupied'}],
+  });
+  await mount();
+  expect(button('Review fees').props.disabled).toBe(true);
+  expect(textContent(view.root)).toContain('Reclaim it in Connected apps');
+  const storage = view.root.findAllByType('ListItem').find(item => item.props.title === 'Storage identity');
+  act(() => storage.props.onPress());
+  const choices = view.root.findByType('IdentityPicker').props.data.map(item => item.identityID);
+  expect(choices).toContain('available');
+  expect(choices).not.toContain('occupied');
+});
+
+it('blocks a funded storage offer and enables fee review after choosing an empty wallet ID', async () => {
+  mockIdentities.push({key: 'system:empty', identityID: 'empty', systemID: 'system'});
+  mockLoadReview.mockResolvedValue({
+    ...initialReview,
+    requiresSharedStorage: true,
+    offers: [{role: AppAuthorizationOfferRole.STORAGE, identityID: 'funded'}],
+  });
+  mockCheckStorageBalance.mockImplementation(async (_system, id) => {
+    if (id === 'funded') throw new Error('Choose an empty storage identity.');
+  });
+  await mount();
+  expect(textContent(view.root)).toContain('Choose an empty storage identity.');
+  expect(button('Review fees').props.disabled).toBe(true);
+  selectIdentity('Storage identity', 'empty');
+  await act(async () => {});
+  expect(button('Review fees').props.disabled).toBe(false);
+});
+
 it('requires complete roles after opting in and permits opting back out', async () => {
   mockLoadReview.mockResolvedValue({
     ...initialReview,
@@ -803,7 +866,7 @@ it('uses the existing app storage instead of a new offer and locks only the stor
       recoveryIdentity: 'existing-recovery',
     },
   ];
-  mockLoadStorageSelection.mockResolvedValue(existing);
+  mockLoadStorageSelection.mockResolvedValue({bindings: existing, unavailable: new Set()});
   mockLoadReview.mockResolvedValue({
     ...initialReview,
     requiresSharedStorage: true,
@@ -817,6 +880,7 @@ it('uses the existing app storage instead of a new offer and locks only the stor
     initialReview.appId,
     expect.any(Object),
     initialReview.systemId,
+    false,
   );
   expect(textContent(view.root)).toContain(
     'same shared storage as your existing app connection',
@@ -857,7 +921,7 @@ it('waits for saved storage before reviewing fees even when all requested roles 
   expect(textContent(view.root)).toContain(
     'Checking this identity’s existing app storage',
   );
-  await act(async () => pending.resolve([]));
+  await act(async () => pending.resolve({bindings: [], unavailable: new Set()}));
   expect(button('Review fees').props.disabled).toBe(false);
   expect(button('Add storage')).toBeDefined();
 });
@@ -866,13 +930,13 @@ it('ignores a previous account’s pending storage lookup', async () => {
   const pending = deferred();
   mockLoadStorageSelection
     .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue([
+    .mockResolvedValue({unavailable: new Set(), bindings: [
       {
         storageIdentity: 'second-storage',
         revocationIdentity: 'second-user',
         recoveryIdentity: 'second-user',
       },
-    ]);
+    ]});
   mockLoadReview.mockResolvedValue({
     ...initialReview,
     requiresSharedStorage: true,
@@ -881,13 +945,13 @@ it('ignores a previous account’s pending storage lookup', async () => {
   selectIdentity('Your identity', 'second-user');
   await act(async () => {});
   await act(async () =>
-    pending.resolve([
+    pending.resolve({unavailable: new Set(), bindings: [
       {
         storageIdentity: 'first-storage',
         revocationIdentity: 'user',
         recoveryIdentity: 'user',
       },
-    ]),
+    ]}),
   );
   expect(textContent(view.root)).toContain('second-storage');
   expect(textContent(view.root)).not.toContain('first-storage');

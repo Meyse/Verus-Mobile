@@ -14,6 +14,8 @@ const mockDecode = jest.fn();
 const mockPasswordRequired = jest.fn();
 const mockIndependent = jest.fn();
 const mockLoadIdentity = jest.fn();
+const mockStorageUtxos = jest.fn();
+const mockStorageMempool = jest.fn();
 const mockLink = jest.fn();
 const mockMarkStorage = jest.fn();
 const mockServiceData = jest.fn();
@@ -49,6 +51,8 @@ jest.mock('../../appAuthorization/jobs', () => ({
     COMPLETE: 'complete',
     EXPIRED: 'expired',
   },
+  readAuthorizationJobs: (...args) =>
+    jest.requireActual('../../appAuthorization/jobs').readAuthorizationJobs(...args),
   captureAuthorizationContext: options => options || mockContext,
   assertAuthorizationContext: jest.fn(),
   getAuthorizationJob: jest.fn(async () => mockJob),
@@ -86,6 +90,10 @@ jest.mock('../../appAuthorization/controls', () => ({
   authorizationSource: systemID => ({
     systemID,
     coin: {id: 'VRSC', testnet: false},
+    rpc: {
+      getAddressUtxos: params => mockStorageUtxos(systemID, params),
+      getAddressMempool: params => mockStorageMempool(systemID, params),
+    },
   }),
   authorizationRelatedSource: systemID => ({
     systemID, rpc: {getInfo: async () => ({result: {chainid: systemID}})},
@@ -191,10 +199,13 @@ const giftPlan = () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockStorageUtxos.mockReset().mockResolvedValue({result: []});
+  mockStorageMempool.mockReset().mockResolvedValue({result: []});
   mockStoredServices = {};
   mockExpired = false;
   mockJob = {
     id: 'job',
+    appId: 'example-app',
     systemId: 'system',
     delegateId: 'delegate',
     hasGift: true,
@@ -263,6 +274,16 @@ test('rejects an unlisted gift identity on another signing system', async () => 
     'Every gifted identity',
   );
   expect(mockUpdateJob).not.toHaveBeenCalled();
+});
+
+test('preserves cancellation while gift discovery is running', async () => {
+  mockDiscover.mockImplementationOnce(async () => {
+    mockJob = {...mockJob, status: 'cancelled', outcome: 1};
+    return giftPlan();
+  });
+  await expect(loadAuthorizationGift('job')).rejects.toThrow('reached its outcome');
+  expect(mockJob.status).toBe('cancelled');
+  expect(mockJob.giftDiscovery).toBeUndefined();
 });
 
 test('does not claim when discovery is incomplete', async () => {
@@ -532,7 +553,7 @@ test.each([false, true])(
       } : {}),
     });
     const oldGrant = entry('old-grant', grant(binding.record.data.grantID, [binding.record]),
-      'another-app', 'another-instance');
+      mockJob.appId, 'another-instance');
     const sameInstance = entry('same-instance', grant('22'.repeat(32)),
       mockJob.appId, mockJob.delegateId);
     const unrelated = entry('unrelated', grant(otherBinding.record.data.grantID, [otherBinding.record]),
@@ -655,13 +676,13 @@ test('enforces a saved app storage selection in the transaction planner and uses
       mockJob.appId,
       mockContext,
     ),
-  ).resolves.toEqual([
+  ).resolves.toEqual({unavailable: new Set(), bindings: [
     {
       storageIdentity: f.ids[1],
       revocationIdentity: f.ids[0],
       recoveryIdentity: f.ids[0],
     },
-  ]);
+  ]});
   const changed = {
     ...f.selection,
     storageBindings: [{...f.selection.storageBindings[0], storageID: f.ids[2]}],
@@ -688,6 +709,98 @@ test('enforces a saved app storage selection in the transaction planner and uses
   await expect(
     assertAuthorizationPlanCurrent(mockJob, mockContext),
   ).rejects.toThrow('identity or authority changed');
+});
+
+test('a different delegator cannot claim a second linked user’s portable storage, including during gift signup or submission', async () => {
+  const {
+    AuthorizationCredential,
+    AuthorizationStorageBindingCredential,
+    deriveAppAuthorizationStorageManifest,
+  } = require('verus-typescript-primitives');
+  const f = authorizationFixture();
+  const [user, storageID, otherUser] = f.ids;
+  const systemID = mockJob.systemId;
+  const grantID = 'ad'.repeat(32);
+  const binding = new AuthorizationStorageBindingCredential({
+    version: AuthorizationStorageBindingCredential.VERSION_CURRENT,
+    grantID, relationshipIndex: 0, storageID,
+  });
+  const reference = {txid: '48'.repeat(32), vout: 0};
+  const grant = new AuthorizationCredential({
+    version: AuthorizationCredential.VERSION_CURRENT,
+    flags: AuthorizationCredential.FLAG_CONTAINS_STORAGE_BINDINGS,
+    grantID, delegateRevision: reference, delegatorRevision: reference,
+    storageManifestHash: deriveAppAuthorizationStorageManifest([binding], systemID),
+  });
+  let appID = 'original-app';
+  let retained = true;
+  const ownerView = identityID => ({
+    identity: f.original.get(identityID), rootSystemID: systemID,
+    grants: identityID === otherUser && retained
+      ? [{record: grant, identities: {appID, delegateID: 'first-instance'}}] : [],
+    storageBindings: identityID === otherUser ? [{record: binding}] : [],
+  });
+  mockLoadCredentials.mockImplementation(async ({identityID}) => ownerView(identityID));
+  mockServiceData.mockResolvedValue({linked_ids: {VRSC: {[user]: 'user', [otherUser]: 'other'}}});
+  mockJob.appId = 'new-app';
+
+  const selection = () => loadAuthorizationStorageSelection(f.selection.selectedIdentity, mockJob.appId, mockContext, systemID, true);
+  await expect(selection()).resolves.toEqual({
+    bindings: [], unavailable: new Set([`${systemID}:${storageID}`]),
+  });
+  expect(mockLoadCredentials).not.toHaveBeenCalledWith(f.selection.selectedIdentity, expect.anything());
+  await expect(prepareAuthorizationPlan(mockJob, f.selection, f.delegate, mockContext))
+    .rejects.toThrow('reserved for another or unidentified app');
+
+  appID = mockJob.appId;
+  const plan = await prepareAuthorizationPlan(mockJob, f.selection, f.delegate, mockContext);
+  mockJob.authorizationPlan = plan;
+  mockJob.storageBindings = plan.storageBindings;
+  // The same i-address on a different delegator system represents a different app.
+  mockJob.appSystemId = otherUser;
+  await expect(assertAuthorizationPlanCurrent(mockJob, mockContext)).rejects.toThrow('reserved for another');
+  mockJob.appSystemId = systemID;
+  await expect(assertAuthorizationPlanCurrent(mockJob, mockContext)).resolves.toBeUndefined();
+
+  // Removing the grant can leave S writable. Retained orphan records whose
+  // delegator cannot be established are still unavailable.
+  retained = false;
+  await expect(assertAuthorizationPlanCurrent(mockJob, mockContext)).rejects.toThrow('reserved for another');
+});
+
+test('a confirmed partial storage handoff remains exclusive until the wallet reclaims it', async () => {
+  const f = authorizationFixture();
+  const storageSystemID = mockJob.systemId;
+  const [userID, storageID, userSystemID] = f.ids;
+  const id = '51'.repeat(32);
+  const partial = {
+    id, approved: true, accountHash: 'alice', appId: 'original-app', appSystemId: storageSystemID,
+    systemId: userSystemID, selectedIdentity: {identityID: userID, systemID: userSystemID},
+    status: 'cancelled', storageBindings: [{storageID, storageSystemID}],
+    managedStorageSystems: [storageSystemID],
+    authorizationPlan: {foreignStorageUpdates: [{systemID: storageSystemID, updates: [{identityID: storageID}]}]},
+    transactions: {[`storage-${storageSystemID}`]: {submitted: true}},
+  };
+  const registry = {VRSC: {[storageID]: {name: 'shared-storage', userIdentityIDs: [`${userSystemID}:${userID}`]}}};
+  const journal = {version: 1, accountHash: 'alice', jobs: {[id]: partial}};
+  const unavailableFor = async appID => (await loadAuthorizationStorageSelection(
+    f.selection.selectedIdentity, appID, mockContext, storageSystemID, true,
+  )).unavailable;
+  mockServiceData.mockResolvedValue({storage_ids: registry, authorizationJobs: journal});
+  await expect(unavailableFor('original-app')).resolves.toEqual(new Set());
+  await expect(unavailableFor('other-app')).resolves.toEqual(new Set([`${storageSystemID}:${storageID}`]));
+  mockServiceData.mockResolvedValue({storage_ids: registry});
+  await expect(unavailableFor('original-app')).resolves.toEqual(new Set([`${storageSystemID}:${storageID}`]));
+  mockServiceData.mockResolvedValue({authorizationJobs: journal});
+  await expect(unavailableFor('other-app')).resolves.toEqual(new Set());
+  // The same owner can later acquire S for a different app. The latest
+  // classification prevents a reclaimed partial job from reserving S again.
+  registry.VRSC[storageID].delegators = {
+    [`${userSystemID}:${userID}`]: {identityID: 'other-app', systemID: storageSystemID},
+  };
+  mockServiceData.mockResolvedValue({storage_ids: registry, authorizationJobs: journal});
+  await expect(unavailableFor('other-app')).resolves.toEqual(new Set());
+  await expect(unavailableFor('original-app')).resolves.toEqual(new Set([`${storageSystemID}:${storageID}`]));
 });
 
 test('adding an app preserves existing storage keys and upgrades U control checks when U is also a recovery authority', async () => {
@@ -857,6 +970,7 @@ test('gift reconciliation keeps storage out of linked IDs and links other gifts 
     expect.anything(),
     'VRSC',
     f.ids[0],
+    {identityID: mockJob.appId, systemID: mockJob.systemId},
   );
   expect(recovered.storageIdentitiesManaged).toBe(true);
   expect(mockServiceWrite).toHaveBeenCalledTimes(1);
@@ -999,6 +1113,10 @@ test('plans and rechecks independent updates for the same storage address on two
   mockJob.authorizationPlan = plan;
   mockJob.storageBindings = plan.storageBindings;
   const batch = plan.foreignStorageUpdates[0];
+  mockStorageMempool.mockImplementationOnce(async () => ({
+    result: [{satoshis: 0, currencyvalues: {[remote]: '0.00000001'}}],
+  }));
+  await expect(assertAuthorizationPlanCurrent(mockJob, mockContext, remote)).rejects.toThrow('empty storage');
   await expect(assertAuthorizationPlanCurrent(mockJob, mockContext, remote)).resolves.toBeUndefined();
   await expect(assertAuthorizationPlanCurrent(mockJob, mockContext)).rejects.toThrow('changed');
   mockJob.transactions = {[`storage-${remote}`]: {txid: 'remote-update'}};
@@ -1007,4 +1125,32 @@ test('plans and rechecks independent updates for the same storage address on two
   Object.assign(remoteIdentity.identity, batch.updates[0].changes);
   remoteIdentity.txid = 'later-app-content-write';
   await expect(assertAuthorizationPlanCurrent(mockJob, mockContext)).resolves.toBeUndefined();
+});
+
+test('only a storage ID verified as part of this gift skips the wallet balance check', async () => {
+  const f = authorizationFixture();
+  const prepare = () => prepareAuthorizationPlan(mockJob, f.selection, f.delegate, mockContext);
+  mockStorageUtxos.mockResolvedValue({result: [{satoshis: 1}]});
+  await expect(prepare()).resolves.toBeDefined();
+  expect(mockStorageUtxos).not.toHaveBeenCalled();
+
+  // The same address on a second system was never donated.
+  const foreign = {...f.selection.storageBindings[0], storageSystemID: f.ids[2]};
+  await expect(prepareAuthorizationPlan(mockJob, {
+    ...f.selection, storageBindings: [foreign],
+  }, f.delegate, mockContext)).rejects.toThrow('empty storage');
+
+  mockJob.hasGift = false;
+  for (const current of f.original.values()) current.identity.primaryaddresses = [userAddress];
+  await expect(prepare()).rejects.toThrow('empty storage');
+  expect(mockStorageUtxos).toHaveBeenCalledWith(
+    mockJob.systemId, expect.objectContaining({addresses: [f.ids[1]]}),
+  );
+  mockStorageUtxos.mockResolvedValue({result: [{satoshis: 0, currencyvalues: {reserve: '0.00000001'}}]});
+  await expect(prepare()).rejects.toThrow('empty storage');
+  mockStorageUtxos.mockResolvedValue({result: [{satoshis: 0}]});
+  mockStorageMempool.mockResolvedValue({error: {message: 'unavailable'}});
+  await expect(prepare()).rejects.toThrow('Unable to verify');
+  mockStorageMempool.mockResolvedValue({result: []});
+  await expect(prepare()).resolves.toBeDefined();
 });

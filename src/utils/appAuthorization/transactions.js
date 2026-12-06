@@ -12,6 +12,7 @@ import {getSpendableUtxos} from '../api/channels/vrpc/requests/getAddressUtxos';
 import {buildModifiedIdentity} from '../identityManagement/identityDefinition';
 import {
   captureIdentityUpdateContext,
+  getIdentityUpdateLockContext,
   submitReviewedIdentityUpdate,
 } from '../identityUpdate/verifiedSubmission';
 import {
@@ -99,7 +100,11 @@ const rpcResult = response => {
 
 // Confirm inclusion in the endpoint's active chain, not just an RPC broadcast
 // acknowledgement or a transaction that happens to be in its mempool.
-export const getAuthorizationTransactionStatus = async (receipt, options) => {
+export const getAuthorizationTransactionStatus = async (
+  receipt,
+  options,
+  {checkExpiry = false} = {},
+) => {
   const context = captureAuthorizationContext(options);
   assertAuthorizationContext(context);
   if (!receipt?.systemId || !receipt.txid)
@@ -113,7 +118,23 @@ export const getAuthorizationTransactionStatus = async (receipt, options) => {
   VrpcProvider.initEndpoint(receipt.systemId, coin.vrpc_endpoints[0]);
   const response = await getTransaction(receipt.systemId, receipt.txid, 1);
   assertAuthorizationContext(context);
-  if (response?.error?.code === -5) return 'missing';
+  if (response?.error?.code === -5) {
+    if (checkExpiry && receipt.rawTx) {
+      const signed = Transaction.fromHex(receipt.rawTx, networks.verus);
+      if (signed.getId() !== receipt.txid)
+        throw new Error('The saved transaction does not match its receipt.');
+      const tip = await getIdentityUpdateLockContext(
+        captureIdentityUpdateContext({...context, systemId: receipt.systemId}),
+      );
+      if (signed.expiryHeight > 0 && tip.nextBlockHeight > signed.expiryHeight) {
+        // Check absence again after reading the tip. The transaction could
+        // have been mined in its last valid block between the two reads.
+        const status = await getAuthorizationTransactionStatus(receipt, context);
+        return status === 'missing' ? 'expired' : status;
+      }
+    }
+    return 'missing';
+  }
   const transaction = rpcResult(response);
   if (
     !Number.isSafeInteger(transaction.confirmations) ||
@@ -190,15 +211,31 @@ export const submitAuthorizationIdentityUpdate = async (
   }
   const identityContext = captureIdentityUpdateContext({
     sessionScope: context.sessionScope,
+    signal: context.signal,
     systemId: systemID,
     assertActive: () => assertAuthorizationContext(context),
   });
 
+  // Chain and policy reads can outlast the signed deadline. Both submission
+  // paths call this synchronously after their final read, just before the RPC.
+  const assertCanBroadcast = () => {
+    assertAuthorizationContext(context);
+    if (
+      job.kind !== 'removal' &&
+      (!Number.isSafeInteger(job.expiryTime) ||
+        Date.now() >= job.expiryTime * 1000)
+    )
+      throw new Error('The authorization request has expired.');
+  };
+
+  const saved = job.transactions?.[receiptKey];
+  let expiredRemoval;
   const persist = async receipt => {
     // The first attempted handoff is the admission deadline evidence. A later
     // retry/acknowledgement must not replace it with a post-expiry timestamp.
     const admittedAt =
-      job.transactions?.[receiptKey]?.admittedAt ||
+      (job.transactions?.[receiptKey]?.txid === receipt.txid &&
+        job.transactions[receiptKey].admittedAt) ||
       receipt.admittedAt ||
       (receipt.broadcastAttempted ? Date.now() : undefined);
     const savedReceipt = {...receipt, ...(admittedAt ? {admittedAt} : {})};
@@ -212,6 +249,11 @@ export const submitAuthorizationIdentityUpdate = async (
         ...(!current.transactions?.[receiptKey] ? options.jobChanges : {}),
         transactions: {
           ...current.transactions,
+          // Keep the expired receipt until the replacement has been reviewed,
+          // signed and durably recorded in the same write.
+          ...(expiredRemoval
+            ? {[`expired-${expiredRemoval.txid}`]: expiredRemoval}
+            : {}),
           [receiptKey]: savedReceipt,
         },
         ...(receiptKey === GRANT_RECEIPT_KEY && receipt.status === 'submitted'
@@ -228,9 +270,12 @@ export const submitAuthorizationIdentityUpdate = async (
       context,
     );
   };
-  const saved = job.transactions?.[receiptKey];
   if (saved) {
-    const status = await getAuthorizationTransactionStatus(saved, context);
+    if (saved.systemId !== systemID)
+      throw new Error('The saved transaction belongs to a different system.');
+    const status = await getAuthorizationTransactionStatus(saved, context, {
+      checkExpiry: job.kind === 'removal',
+    });
     if (status === 'confirmed') return saved;
     if (!saved.rawTx) {
       throw new Error(
@@ -238,6 +283,9 @@ export const submitAuthorizationIdentityUpdate = async (
       );
     }
     if (saved.status === 'submitted' && status === 'pending') return saved;
+    if (status === 'expired') expiredRemoval = saved;
+  }
+  if (saved && !expiredRemoval) {
     // A transaction can disappear after a successful handoff. Its exact bytes
     // must pass the durable writer's lookup and admission checks before retry.
     const retained =
@@ -251,6 +299,7 @@ export const submitAuthorizationIdentityUpdate = async (
       }),
       persistPendingBroadcast: batch => persist(batch.transactions[0]),
       beforeSend,
+      assertCanBroadcast,
       assertCurrent: () => assertAuthorizationContext(context),
       identityContext,
       resumeSavedTransactions: true,
@@ -452,6 +501,7 @@ export const submitAuthorizationIdentityUpdate = async (
     const result = await submitReviewedIdentityUpdate({
       built,
       context: identityContext,
+      assertCanBroadcast,
       getKeys: () => Promise.resolve(built.utxos.map(() => keys)),
       persistSignedTransaction: async receipt => {
         const transaction = Transaction.fromHex(receipt.rawTx, networks.verus);

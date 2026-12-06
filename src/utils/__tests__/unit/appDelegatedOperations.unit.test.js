@@ -15,6 +15,7 @@ jest.mock('../../asyncStore/passwordProtectedStorageQueue', () => ({
   },
 }));
 jest.mock('../../appAuthorization/controls', () => ({
+  authorizationSource: () => ({}),
   authorizationContext: (context = {}) => ({
     ...context,
     sessionScope: {
@@ -23,6 +24,13 @@ jest.mock('../../appAuthorization/controls', () => ({
       sessionEpoch: mockState.authentication.sessionEpoch,
     },
     assertActive: context.assertActive || (() => {}),
+  }),
+}));
+jest.mock('verusid-ts-client', () => ({
+  ...jest.requireActual('verusid-ts-client'),
+  loadIdentityRevision: async (_source, user) => ({
+    fullyqualifiedname: 'user.VRSC@',
+    identity: {systemid: user.systemID},
   }),
 }));
 jest.mock('../../../actions/actions/services/dispatchers/services', () => ({
@@ -92,8 +100,8 @@ const makeRequest = delegatorSystemID => {
   request.setSigned();
   return request;
 };
-const encryptionRequest = () => {
-  const request = makeRequest();
+const encryptionRequest = delegatorSystemID => {
+  const request = makeRequest(delegatorSystemID);
   request.details.push(
     new AppEncryptionRequestOrdinalVDXFObject({
       data: new AppEncryptionRequestDetails({
@@ -140,7 +148,7 @@ const signedResponse = (request, details) => {
 beforeEach(() => {
   mockData = {};
   mockQueue = Promise.resolve();
-  mockReadData.mockImplementation(async () => mockData);
+  mockReadData.mockReset().mockImplementation(async () => mockData);
   mockState = {authentication: {sessionEpoch: 1}, deeplink: {requestId: 1}};
 });
 
@@ -179,6 +187,22 @@ it('retains the remote delegator chain in a response and rejects the same app ad
   const restored = await loadDelegatedResponse(request, user);
   expect(restored.getDelegatorSystemID()).toBe(remoteSystem);
   expect(restored.toBuffer()).toEqual(response.toBuffer());
+});
+
+it('blocks resuming a saved channel response for a remote app', async () => {
+  const request = encryptionRequest(toIAddress('app-chain', 'VRSC'));
+  const id = delegatedOperationID(request);
+  const detail = encryptedResult().responseDetail;
+  mockData.delegatedOperations = {
+    version: 1,
+    accountHash: 'profile',
+    operations: {
+      [id]: {id, user, responseHex: signedResponse(request, [detail]).toBuffer().toString('hex')},
+    },
+  };
+  await expect(findPreparedDelegatedResponse(request)).rejects.toThrow('on the same system');
+  await expect(loadDelegatedEncryptionResult(request, user, 1)).rejects.toThrow('on the same system');
+  expect(mockReadData).not.toHaveBeenCalled();
 });
 
 it('rejects a newly scanned copy and a changed selected user even for another step', async () => {

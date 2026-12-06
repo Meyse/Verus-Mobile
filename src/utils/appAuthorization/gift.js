@@ -12,7 +12,6 @@ import {
 } from '../spendableKey/spendableKey';
 import {assertSignedRequestAuthorization} from '../deeplink/validator/appEncryptionAuthorization';
 import {
-  AUTHORIZATION_STATUS,
   assertAuthorizationContext,
   captureAuthorizationContext,
   getAuthorizationJob,
@@ -133,11 +132,11 @@ export const loadAuthorizationGift = async (
 
   await updateAuthorizationJob(
     jobId,
-    previous => ({
-      ...previous,
-      giftDiscovery: plan,
-      status: AUTHORIZATION_STATUS.GIFT_REVIEW,
-    }),
+    previous => {
+      // Discovery can finish after the request was cancelled on another screen.
+      assertCanSubmit(previous, context);
+      return {...previous, giftDiscovery: plan};
+    },
     context,
   );
   return summarizeGift(plan);

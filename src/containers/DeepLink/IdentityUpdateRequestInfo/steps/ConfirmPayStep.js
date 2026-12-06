@@ -47,6 +47,7 @@ import { processEncryptedKeys } from '../../../../utils/crypto/encryptCredential
 import { confirmPayStepStyles as localStyles } from '../../../../styles';
 import {ensureGenericResponseSigner, getGenericResponseSigner} from '../../../../utils/deeplink/genericResponse/ensureGenericResponseSigner';
 import {assertAppEncryptionAuthorization, scopedRequestContext} from '../../../../utils/deeplink/validator/appEncryptionAuthorization';
+import {signedUpdateNeedsDelegatorGrant} from '../../../../utils/deeplink/handlers/identityUpdateNamespaces';
 import {assertNoDirectAuthorizationBucketUpdates} from '../../../../utils/appAuthorization/requestPolicy';
 import {showFundRawTransactionErrorAlert} from '../../../../utils/vrpc/fundRawTransactionError';
 import IdentityStateChangeCard from '../components/IdentityStateChangeCard';
@@ -54,6 +55,7 @@ import {buildIdentityStateChange} from '../utils/buildIdentityStateChange';
 
 const ConfirmPayStep = ({
   request,
+  cmmDataKeys,
   details,
   requestIsTestnet,
   subjectIdentity,
@@ -112,9 +114,9 @@ const ConfirmPayStep = ({
   // outpoint). Bind the displayed approval and every pending callback to the
   // inputs the user actually reviewed, including before effect cleanup runs.
   const reviewInputs = useMemo(() => ({
-    details, requestIsTestnet, subjectIdentity, subjectIdTxHex, hasEncryptedKeys,
+    request, details, requestIsTestnet, subjectIdentity, subjectIdTxHex, hasEncryptedKeys,
     systemId: coinObj.system_id,
-  }), [details, requestIsTestnet, subjectIdentity, subjectIdTxHex, hasEncryptedKeys, coinObj.system_id]);
+  }), [request, details, requestIsTestnet, subjectIdentity, subjectIdTxHex, hasEncryptedKeys, coinObj.system_id]);
   const currentReviewInputs = useRef(reviewInputs);
   currentReviewInputs.current = reviewInputs;
   const preparedIdentity = useMemo(() => preparedUpdate
@@ -245,7 +247,9 @@ const ConfirmPayStep = ({
       };
       const activeHeight = await validateIdentityUpdateContext(context);
       assertActive();
-      await assertNoDirectAuthorizationBucketUpdates(details, subjectIdentity, coinObj, {...context, assertActive});
+      await assertNoDirectAuthorizationBucketUpdates(details, subjectIdentity, coinObj, {
+        ...context, assertActive, cmmDataKeys,
+      });
 
       // If request contains encrypted credential keys, encrypt them before
       // creating the tx so plaintext credentials are never sent to the server.
@@ -343,6 +347,18 @@ const ConfirmPayStep = ({
         ? scopedRequestContext(request, selectedUser, preparedUpdate.context)
         : null;
       let signedReceipt;
+      const checkScope = async beforeSend => {
+        const requireDelegatorGrant = await signedUpdateNeedsDelegatorGrant(
+          request, detailIndex, details, authorization || preparedUpdate.context,
+        );
+        if (authorization && (requireDelegatorGrant || beforeSend)) {
+          await assertAppEncryptionAuthorization(request, selectedUser, {
+            ...authorization,
+            ...(requireDelegatorGrant ? {requireDelegatorGrant: true} : {}),
+            ...(beforeSend ? {executionStep: `identity-update:${detailIndex}`, executionReceipt: signedReceipt} : {}),
+          });
+        }
+      };
 
       const { wallet, coinObj: sourceCoinObj } = selectedSource;
       const [channelName, , systemId] = wallet.api_channels[API_SEND].split('.');
@@ -354,16 +370,11 @@ const ConfirmPayStep = ({
         ...preparedUpdate,
         getKeys: async () => {
           const spendingKey = await requestPrivKey(sourceCoinObj.id, channelName, preparedUpdate.context);
+          if (request) await checkScope(false);
           return preparedUpdate.built.utxos.map(() => [spendingKey]);
         },
         persistSignedTransaction: authorization ? receipt => { signedReceipt = receipt; } : undefined,
-        beforeSend: authorization
-          ? () => assertAppEncryptionAuthorization(request, selectedUser, {
-            ...authorization,
-            executionStep: `identity-update:${detailIndex}`,
-            executionReceipt: signedReceipt,
-          })
-          : undefined,
+        beforeSend: request ? () => checkScope(true) : undefined,
       });
       broadcastTxid = result.txid;
       if (preparedUpdate.context.signal?.aborted || currentReviewInputs.current !== preparedUpdate.reviewInputs) return;
