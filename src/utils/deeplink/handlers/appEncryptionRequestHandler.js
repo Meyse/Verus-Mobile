@@ -324,7 +324,7 @@ export const processAppEncryptionRequest = async ({
   responseSignerSystemID,
   assertActive,
 }) => {
-  // Bootstrap channels belong to the dedicated authorization job. Its final
+  // Handshake channels belong to the dedicated authorization job. Its final
   // confirmed grant gates disclosure, including completion after request expiry.
   if (hasAppAuthorizationRequest(request)) {
     throw new Error(

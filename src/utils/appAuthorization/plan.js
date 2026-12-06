@@ -11,6 +11,7 @@ import {
   MAX_IDENTITY_PRIMARY_AUTHORITIES,
   normalizeIdentityKeyID,
 } from 'verusid-ts-client';
+
 import store from '../../store';
 import {requestServiceStoredData} from '../auth/authBox';
 import {VERUSID_SERVICE_ID} from '../constants/services';
@@ -29,8 +30,14 @@ import {
   withAuthorizationReadScope,
 } from './controls';
 import {assertAuthorizationContext} from './jobs';
-import {loadStorageOwnerView, loadUnavailableAppStorage} from './storageAvailability';
-import {assertAvailableAppStorage, storageBindingKey} from './storageExclusivity';
+import {
+  loadStorageOwnerView,
+  loadUnavailableAppStorage,
+} from './storageAvailability';
+import {
+  assertAvailableAppStorage,
+  storageBindingKey,
+} from './storageExclusivity';
 import {
   assertGiftAuthorityClosure,
   assertStorageRoles,
@@ -51,13 +58,16 @@ import {
 } from './reviewSelections';
 
 const SINGLE_SIGNATURE = 1;
+
 const sameRevision = (left, right) =>
   left.txid === right.txid && left.vout === right.vout;
+
 const asAddress = keyID =>
   toBase58Check(Buffer.from(keyID, 'hex'), R_ADDR_VERSION);
 
 const checkStorageSource = async (systemID, source, context) => {
   if (systemID === source.systemID) return source;
+
   const remote = authorizationRelatedSource(systemID, source, context);
   const info = await remote.rpc.getInfo();
   assertAuthorizationContext(context);
@@ -66,11 +76,16 @@ const checkStorageSource = async (systemID, source, context) => {
       'Unable to verify the storage identity on its specified system.',
     );
   }
+
   return remote;
 };
 
 // An app's new signing key could spend every currency held by this identity.
-export const assertStorageIdentityEmpty = async (systemID, identityID, context) => {
+export const assertStorageIdentityEmpty = async (
+  systemID,
+  identityID,
+  context,
+) => {
   const {rpc} = authorizationSource(systemID, context);
   const params = {addresses: [identityID], friendlynames: false};
 
@@ -80,8 +95,11 @@ export const assertStorageIdentityEmpty = async (systemID, identityID, context) 
     const response = await rpc[read](params);
     assertAuthorizationContext(context);
     if (response?.error || !Array.isArray(response?.result)) {
-      throw new Error('Unable to verify the storage identity balance. Try again.');
+      throw new Error(
+        'Unable to verify the storage identity balance. Try again.',
+      );
     }
+
     for (const output of response.result) {
       const amounts = [
         output.satoshis,
@@ -102,6 +120,7 @@ const confirmedStorageUpdate = (current, update, receipt) => {
       .map(address => normalizeIdentityKeyID(address))
       .sort()
       .join(',');
+
   // The caller confirms the saved receipt. App data writes may advance S while
   // preserving its reviewed authority arrangement.
   return (
@@ -129,13 +148,27 @@ export const loadAuthorizationStorageSelection = (
 ) =>
   withAuthorizationReadScope(context, async scoped => {
     const source = authorizationSource(user.systemID, scoped);
+
+    // A donated user identity has no approvals encrypted for this wallet yet.
     const view = giftedUser ? null : await loadStorageOwnerView(user, scoped);
+
     const unavailable = await loadUnavailableAppStorage(
-      {appId: appID, appSystemId: appSystemID}, user, view, scoped,
+      {appId: appID, appSystemId: appSystemID},
+      user,
+      view,
+      scoped,
     );
-    const bindings = view ? getExistingAuthorizationStorageBindings(
-      view, appID, user.systemID, appSystemID,
-    ) : [];
+    const bindings = view
+      ? getExistingAuthorizationStorageBindings(
+          view,
+          appID,
+          user.systemID,
+          appSystemID,
+        )
+      : [];
+
+    // The credentials identify storage. The current storage revision supplies
+    // its revocation and recovery authorities for the review screen.
     const resolved = await Promise.all(
       bindings.map(async binding => {
         const storage = await loadIdentityRevision(
@@ -156,6 +189,7 @@ export const loadAuthorizationStorageSelection = (
         };
       }),
     );
+
     return {bindings: resolved, unavailable};
   });
 
@@ -167,6 +201,7 @@ const assertUserNotStorage = async (user, source, context) => {
       'Select a user identity, not an identity managed as app storage.',
     );
   }
+
   return serviceData;
 };
 
@@ -177,6 +212,7 @@ const giftSystemForAuthorization = job => {
       'Discover the complete gift before reviewing authorization.',
     );
   }
+
   const systems = job.giftDiscovery.systems;
   const system = systems.find(item => item.systemId === job.systemId);
   const hasReserve = utxo =>
@@ -197,6 +233,7 @@ const giftSystemForAuthorization = job => {
       'App authorization supports gifts on one network with native funds only. Request a compatible gift.',
     );
   }
+
   // Spend the complete donor funding set in the authorization transaction.
   // Extra asset outputs must never be silently left on a donor-controlled key.
   if (
@@ -210,6 +247,9 @@ const giftSystemForAuthorization = job => {
       'App authorization requires native gift funding outputs and no separate identity balances. Request a compatible gift.',
     );
   }
+
+  // Discovery also records outputs the donor cannot spend yet. Every observed
+  // asset must be accounted for before the wallet can accept the gift.
   const fundingOutpoints = new Set(
     system.utxos.map(utxo => `${utxo.txid}:${utxo.outputIndex}`),
   );
@@ -229,6 +269,7 @@ const giftSystemForAuthorization = job => {
       'App authorization cannot leave unavailable gift funds behind. Wait until every gift funding output is spendable.',
     );
   }
+
   return system;
 };
 
@@ -245,11 +286,17 @@ export const prepareAuthorizationPlan = async (
   }
   assertStorageRoles(storageBindings, selectedIdentity);
   const source = authorizationSource(job.systemId, context);
-  const serviceData = await assertUserNotStorage(selectedIdentity, source, context);
+  const serviceData = await assertUserNotStorage(
+    selectedIdentity,
+    source,
+    context,
+  );
+
   const giftSystem = giftSystemForAuthorization(job);
   const donated = new Set(
     (giftSystem?.identities || []).map(item => item.identityAddress),
   );
+
   const account = store.getState().authentication.activeAccount;
   const walletKeys = walletAuthorizationKeys(account, !!source.coin.testnet);
   const walletBinding = giftSystem
@@ -282,6 +329,7 @@ export const prepareAuthorizationPlan = async (
   const checkedAuthorities = new Set();
   const signingKeyIDs = new Set();
   if (giftKey) signingKeyIDs.add(giftKey.keyID);
+
   const read = async (identityID, systemID = job.systemId) => {
     const key = `${systemID}:${identityID}`;
     if (!revisions.has(key)) {
@@ -308,6 +356,9 @@ export const prepareAuthorizationPlan = async (
     }
     return revisions.get(key);
   };
+
+  // Signing for an identity and controlling its authorities are separate checks.
+  // An earlier signing check cannot satisfy a later authority requirement.
   const requireWalletIdentity = async (
     identityID,
     requireAuthorityControl = true,
@@ -320,6 +371,7 @@ export const prepareAuthorizationPlan = async (
       (!requireAuthorityControl || checkedAuthorities.has(key))
     )
       return;
+
     const user = {identityID, systemID};
     const current = await assertIndependentIdentityControl(user, {
       ...context,
@@ -333,8 +385,9 @@ export const prepareAuthorizationPlan = async (
 
   await requireWalletIdentity(selectedIdentity.identityID, false);
   const currentUser = await read(selectedIdentity.identityID);
-  // Read the same current bucket used by management. A donated U cannot have
-  // wallet-encrypted approvals yet; local job history is never authority here.
+
+  // Use the same on-chain approvals as app management. A donated user identity
+  // has no approvals encrypted for this wallet yet.
   const existingView =
     !donated.has(selectedIdentity.identityID) &&
     (storageBindings.length || giftSystem) &&
@@ -346,6 +399,7 @@ export const prepareAuthorizationPlan = async (
       'The user identity changed while reviewing its app approvals. Review authorization again.',
     );
   }
+
   if (existingView && storageBindings.length) {
     const existing = getExistingAuthorizationStorageBindings(
       existingView,
@@ -366,17 +420,28 @@ export const prepareAuthorizationPlan = async (
       );
     }
   }
+
   if (storageBindings.length) {
-    assertAvailableAppStorage(storageBindings, job.systemId, await loadUnavailableAppStorage(
-      job, selectedIdentity, existingView, context, serviceData,
-    ));
+    assertAvailableAppStorage(
+      storageBindings,
+      job.systemId,
+      await loadUnavailableAppStorage(
+        job,
+        selectedIdentity,
+        existingView,
+        context,
+        serviceData,
+      ),
+    );
   }
+
   const appKeyIDs = [
     ...getIdentityPrimaryKeyIDs(
       delegate.identity.primaryaddresses,
       delegate.identity.minimumsignatures,
     ),
   ];
+
   const updates = new Map();
   for (const offered of giftSystem?.identities || []) {
     const current = await read(offered.identityAddress);
@@ -385,14 +450,16 @@ export const prepareAuthorizationPlan = async (
         'A gifted identity changed. Discover and review the gift again.',
       );
     }
-    // Old authority keys authorize this transfer. The final independent gift
-    // identities use self authorities, so no retained donor dependency survives.
+
+    // The current authorities authorize the transfer. Each independent gift
+    // identity becomes its own revocation and recovery authority.
     for (const identityID of [
       current.identity.revocationauthority,
       current.identity.recoveryauthority,
     ]) {
       await requireWalletIdentity(identityID);
     }
+
     updates.set(offered.identityAddress, {
       identityID: offered.identityAddress,
       reviewedRevision: current,
@@ -419,8 +486,10 @@ export const prepareAuthorizationPlan = async (
         current.identity.minimumsignatures,
       ),
     ];
+
     const gifted = !foreign && donated.has(selected.storageID);
-    if (!gifted) await assertStorageIdentityEmpty(systemID, selected.storageID, context);
+    if (!gifted)
+      await assertStorageIdentityEmpty(systemID, selected.storageID, context);
     const userKey = gifted
       ? giftKey
       : walletKeys.find(
@@ -436,6 +505,9 @@ export const prepareAuthorizationPlan = async (
         'Shared storage needs an independent wallet key and single-signature control.',
       );
     }
+
+    // Verify both the authorities approving this change and the ones that
+    // will let the wallet reclaim storage after it shares control.
     for (const identityID of new Set([
       selected.revocationID,
       selected.recoveryID,
@@ -443,6 +515,7 @@ export const prepareAuthorizationPlan = async (
       current.identity.recoveryauthority,
     ]))
       await requireWalletIdentity(identityID, true, systemID);
+
     const primaryKeyIDs = [
       ...new Set([
         ...(gifted ? [] : existingKeys),
@@ -455,6 +528,7 @@ export const prepareAuthorizationPlan = async (
         'The shared storage arrangement has too many primary authorities.',
       );
     }
+
     if (!foreign) signingKeyIDs.add(userKey.keyID);
     preparedBindings.push({
       ...selected,
@@ -462,12 +536,14 @@ export const prepareAuthorizationPlan = async (
       appKeyIDs,
       reused: !gifted,
     });
+
     if (
       gifted ||
       appKeyIDs.some(key => !existingKeys.includes(key)) ||
       current.identity.revocationauthority !== selected.revocationID ||
       current.identity.recoveryauthority !== selected.recoveryID
     ) {
+      // Gifted storage must change ownership and gain app keys in one update.
       const previous = foreign ? undefined : updates.get(selected.storageID);
       const update = {
         ...previous,
@@ -481,6 +557,8 @@ export const prepareAuthorizationPlan = async (
           recoveryauthority: selected.recoveryID,
         },
       };
+
+      // Each storage network needs its own transaction and signing keys.
       if (foreign) {
         let batch = foreignBatches.get(systemID);
         if (!batch) {
@@ -500,12 +578,15 @@ export const prepareAuthorizationPlan = async (
       }
     }
   }
+
   if (!updates.has(selectedIdentity.identityID)) {
     updates.set(selectedIdentity.identityID, {
       identityID: selectedIdentity.identityID,
       reviewedRevision: currentUser,
     });
   }
+
+  // Check the user keys as they will be after any gift transfer.
   const userUpdate = updates.get(selectedIdentity.identityID);
   const projectedUser = {...currentUser.identity, ...userUpdate.changes};
   const userKeys = getIdentityPrimaryKeyIDs(
@@ -532,6 +613,7 @@ export const prepareAuthorizationPlan = async (
         'The user identity changed while reviewing its app approvals. Review authorization again.',
       );
     }
+
     const storageIDs = new Set(
       preparedBindings.map(
         binding => `${binding.storageSystemID}:${binding.storageID}`,
@@ -558,6 +640,7 @@ export const prepareAuthorizationPlan = async (
         )
         .map(({record}) => record.data.grantID),
     ]);
+
     const removal = preserveInheritedStorageSystems(
       view,
       removedCredentialEntries(view, {
@@ -580,6 +663,7 @@ export const prepareAuthorizationPlan = async (
       };
     }
   }
+
   assertAuthorizationContext(context);
   return {
     updates: [...updates.values()],
@@ -629,7 +713,11 @@ export const assertAuthorizationPlanCurrent = async (
   const plan = job.authorizationPlan;
   const source = authorizationSource(job.systemId, context);
   if (!plan) throw new Error('The reviewed authorization plan is missing.');
-  const serviceData = await assertUserNotStorage(job.selectedIdentity, source, context);
+  const serviceData = await assertUserNotStorage(
+    job.selectedIdentity,
+    source,
+    context,
+  );
   if (
     plan.ownerWalletBinding &&
     JSON.stringify(plan.ownerWalletBinding) !==
@@ -643,6 +731,7 @@ export const assertAuthorizationPlanCurrent = async (
     throw new Error(
       'The gift destination changed. Review authorization again.',
     );
+
   for (const reviewed of plan.reviewedIdentities) {
     const systemID = reviewed.systemID;
     const identityID = reviewed.identity.identityaddress;
@@ -651,6 +740,9 @@ export const assertAuthorizationPlanCurrent = async (
       {identityID, systemID},
     );
     assertAuthorizationContext(context);
+
+    // A confirmed storage setup has already advanced the reviewed revision.
+    // Verify its resulting authorities before continuing with the grant.
     const batch = plan.foreignStorageUpdates.find(
       item => item.systemID === systemID,
     );
@@ -667,25 +759,40 @@ export const assertAuthorizationPlanCurrent = async (
         'An identity or authority changed after authorization review.',
       );
     }
+
     // Confirmed foreign handoffs were reconciled above. Check every other
     // wallet-owned storage ID again in case a deposit arrived after review.
-    const gifted = systemID === job.systemId && plan.giftIdentityIDs.includes(identityID);
-    if (!gifted && job.storageBindings.some(binding =>
-      storageBindingKey(binding, job.systemId) === `${systemID}:${identityID}`,
-    )) {
+    const gifted =
+      systemID === job.systemId && plan.giftIdentityIDs.includes(identityID);
+    if (
+      !gifted &&
+      job.storageBindings.some(
+        binding =>
+          storageBindingKey(binding, job.systemId) ===
+          `${systemID}:${identityID}`,
+      )
+    ) {
       await assertStorageIdentityEmpty(systemID, identityID, context);
     }
   }
+
   if (job.storageBindings?.length) {
     const user = job.selectedIdentity;
     const view = plan.giftIdentityIDs.includes(user.identityID)
-      ? null : await loadStorageOwnerView(user, context);
-    assertAvailableAppStorage(job.storageBindings, job.systemId, await loadUnavailableAppStorage(
-      job, user, view, context, serviceData,
-    ));
+      ? null
+      : await loadStorageOwnerView(user, context);
+    assertAvailableAppStorage(
+      job.storageBindings,
+      job.systemId,
+      await loadUnavailableAppStorage(job, user, view, context, serviceData),
+    );
   }
+
   if (plan.giftIdentityIDs.length)
     await assertGiftAuthorityClosure(job, context);
+
+  // Gift authority verification covers donated identities on the signing chain.
+  // Independently verify the remaining revocation and recovery authorities.
   const authorities = new Map();
   for (const binding of job.storageBindings) {
     const systemID = binding.storageSystemID || job.systemId;
@@ -704,6 +811,7 @@ export const assertAuthorizationPlanCurrent = async (
       requireAuthorityControl: true,
     });
   }
+
   assertAuthorizationContext(context);
 };
 
@@ -745,6 +853,7 @@ export const recordAuthorizationStorageIdentities = async (
     return job.storageBindings?.length && !storageSystemID
       ? {...job, storageIdentitiesManaged: true}
       : job;
+
   const source = authorizationSource(job.systemId, context);
   const storageIdentities = [];
   const refreshChains = new Set();
@@ -762,6 +871,7 @@ export const recordAuthorizationStorageIdentities = async (
         systemID,
       }));
     assertAuthorizationContext(context);
+
     if (batch) {
       const update = batch.updates.find(
         item => item.identityID === binding.storageID,
@@ -776,9 +886,11 @@ export const recordAuthorizationStorageIdentities = async (
       )
         continue;
     }
+
     storageIdentities.push({current, coinID: storageSource.coin.id, systemID});
     if (systemID !== job.systemId) refreshChains.add(storageSource.coin.id);
   }
+
   // Classification and linking affect the same encrypted service document.
   // Apply them together to its latest value inside the existing write queue.
   await modifyServiceStoredDataForUser(
@@ -795,6 +907,7 @@ export const recordAuthorizationStorageIdentities = async (
           {identityID: job.appId, systemID: job.appSystemId || job.systemId},
         );
       }
+
       for (const identity of linkedIdentities) {
         const identityID = identity.identity.identityaddress;
         if (
@@ -819,9 +932,11 @@ export const recordAuthorizationStorageIdentities = async (
     context,
   );
   assertAuthorizationContext(context);
+
   for (const chain of refreshChains)
     await refreshLinkedIdentityWallet(chain, context);
   assertAuthorizationContext(context);
+
   // The caller persists this marker after rebuilding wallet cards. A failed
   // refresh remains retryable even though the registry writes succeeded.
   return {
@@ -832,10 +947,11 @@ export const recordAuthorizationStorageIdentities = async (
   };
 };
 
-/** A confirmed shared S is intentionally co-owned; every other gift is exclusive. */
+/** Verify final ownership of every gifted identity before updating the wallet. */
 export const reconcileAuthorizationGift = async (job, context) => {
   const plan = job.authorizationPlan;
   if (!plan?.ownerWalletBinding || job.giftConfirmed) return job;
+
   const confirmed = await withAuthorizationReadScope(context, async context => {
     const source = authorizationSource(job.systemId, context);
     const confirmed = [];
@@ -877,11 +993,14 @@ export const reconcileAuthorizationGift = async (job, context) => {
           'The confirmed gift differs from the reviewed final ownership.',
         );
       }
+
       const storage = job.storageBindings.find(
         binding =>
           (binding.storageSystemID || job.systemId) === job.systemId &&
           binding.storageID === identityID,
       );
+      // The wallet controls ordinary gifts outright. Shared storage also has app
+      // signing keys, so verify the wallet can still revoke and recover it.
       if (!storage) {
         await assertIndependentIdentityControl(
           {identityID, systemID: job.systemId},
@@ -900,8 +1019,10 @@ export const reconcileAuthorizationGift = async (job, context) => {
       }
       confirmed.push(current);
     }
+
     return confirmed;
   });
+
   const source = authorizationSource(job.systemId, context);
   // Do not publish any gift as acquired until the whole final arrangement is
   // verified, including hidden private addresses on every gifted identity.
@@ -921,6 +1042,7 @@ export const reconcileAuthorizationGift = async (job, context) => {
   );
   await refreshLinkedIdentityWallet(source.coin.id, context);
   assertAuthorizationContext(context);
+
   // The caller persists these markers with grant confirmation. If subsequent
   // verification fails, repeating the registry update is safe and unchanged.
   return {

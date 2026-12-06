@@ -430,54 +430,81 @@ export const publishAuthorizationJobs = async options => {
   return publish(await loadJobs(context), context);
 };
 
-// Foreground service refresh performs bounded reconciliation only. It never
-// approves an update, unlocks a new signing key, or submits another transaction.
+/** Check a limited number of saved jobs for on-chain confirmations. */
 export const refreshAuthorizationJobs = async options => {
   const context = captureAuthorizationContext(options);
-  const scope = `${context.sessionScope.accountHash}:${context.sessionScope.sessionEpoch}`;
+  const {accountHash, sessionEpoch} = context.sessionScope;
+  const scope = `${accountHash}:${sessionEpoch}`;
   const jobs = await loadJobs(context);
   publish(jobs, context);
+
+  // Several services can request a refresh for the same wallet session.
   if (activeRefreshes.has(scope)) return;
   activeRefreshes.add(scope);
+
   try {
     const candidates = Object.values(jobs)
-      .filter(
-        job =>
-          job.network === context.network &&
-          !activeOperations.has(
-            `${context.sessionScope.accountHash}:${job.id}`,
-          ) &&
-          ((job.status !== AUTHORIZATION_STATUS.COMPLETE &&
-            job.status !== AUTHORIZATION_STATUS.RESPONSE_READY &&
-            job.status !== AUTHORIZATION_STATUS.CANCELLED) ||
-            job.authorizationPlan?.foreignStorageUpdates?.some(
-              batch =>
-                recoverableReceipt(job.transactions?.[`storage-${batch.systemID}`]) &&
-                !job.managedStorageSystems?.includes(batch.systemID),
-            ) ||
-            (job.authorizationPlan &&
-              recoverableReceipt(job.transactions?.grant) &&
-              ((job.hasGift && !job.giftConfirmed) ||
-                (job.status === AUTHORIZATION_STATUS.CANCELLED &&
-                  job.storageBindings?.length &&
-                  !job.storageIdentitiesManaged)))) &&
-          Date.now() - (lastRefreshes.get(`${scope}:${job.id}`) || 0) >=
-            REFRESH_INTERVAL_MS,
-      )
+      .filter(job => {
+        if (
+          job.network !== context.network ||
+          activeOperations.has(`${accountHash}:${job.id}`)
+        ) {
+          return false;
+        }
+
+        const cancelled = job.status === AUTHORIZATION_STATUS.CANCELLED;
+        const closedOrReady =
+          cancelled ||
+          job.status === AUTHORIZATION_STATUS.COMPLETE ||
+          job.status === AUTHORIZATION_STATUS.RESPONSE_READY;
+
+        // Gift or storage transactions can confirm after the review closes.
+        // Keep polling until the wallet records the assets it now controls.
+        if (closedOrReady) {
+          const pendingForeignStorage =
+            job.authorizationPlan?.foreignStorageUpdates?.some(batch => {
+              const receipt = job.transactions?.[`storage-${batch.systemID}`];
+
+              return (
+                recoverableReceipt(receipt) &&
+                !job.managedStorageSystems?.includes(batch.systemID)
+              );
+            });
+
+          const pendingGift = job.hasGift && !job.giftConfirmed;
+          const pendingStorage =
+            cancelled &&
+            job.storageBindings?.length &&
+            !job.storageIdentitiesManaged;
+          const pendingGrant =
+            job.authorizationPlan &&
+            recoverableReceipt(job.transactions?.grant) &&
+            (pendingGift || pendingStorage);
+
+          if (!pendingForeignStorage && !pendingGrant) return false;
+        }
+
+        const lastRefresh = lastRefreshes.get(`${scope}:${job.id}`) || 0;
+        return Date.now() - lastRefresh >= REFRESH_INTERVAL_MS;
+      })
       .slice(0, MAX_REFRESH_JOBS);
+
     for (const job of candidates) {
       lastRefreshes.set(`${scope}:${job.id}`, Date.now());
+
       try {
         const {reconcileAuthorizationJob} = require('./workflow');
         await reconcileAuthorizationJob(job.id, context);
       } catch (_) {
+        // Keep the receipt on RPC failure. A session change stops the whole poll.
         assertAuthorizationContext(context);
-        // RPC failure is not evidence of transaction failure. Keep the receipt.
       }
     }
   } finally {
     activeRefreshes.delete(scope);
-    for (const key of lastRefreshes.keys())
+
+    for (const key of lastRefreshes.keys()) {
       if (!key.startsWith(`${scope}:`)) lastRefreshes.delete(key);
+    }
   }
 };

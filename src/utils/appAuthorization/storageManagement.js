@@ -52,10 +52,12 @@ import {GRANT_RECEIPT_KEY, STORAGE_ACCESS_STATE} from './constants';
 const STORAGE_REMOVAL_KIND = 'storage-keys';
 const MANAGEMENT_RECEIPT_KEY = 'storage-management';
 const SINGLE_SIGNATURE = 1;
+
 const removalReceiptKey = (user, systemID) =>
   systemID === user.systemID
     ? MANAGEMENT_RECEIPT_KEY
     : `${MANAGEMENT_RECEIPT_KEY}-${systemID}`;
+
 const checkStorageChain = async (source, systemID, context) => {
   const info = await source.rpc.getInfo();
   assertAuthorizationContext(context);
@@ -63,6 +65,7 @@ const checkStorageChain = async (source, systemID, context) => {
     throw new Error('Unable to verify the configured storage network.');
   }
 };
+
 const relationshipID = data => `${data.grantID}:${data.relationshipIndex}`;
 const storageIdentityID = binding =>
   `${binding.storageSystemID}:${binding.storageID}`;
@@ -72,6 +75,7 @@ const storageIdentityID = binding =>
 // possible even when an approval's complete storage set is unavailable.
 export const resolveAuthorizationStorageSystem = (view, record) => {
   if (record.data.storageSystemID !== undefined) return record.getSystemID();
+
   const systems = new Set(
     view.grants
       .filter(entry => entry.record.data.grantID === record.data.grantID)
@@ -82,6 +86,7 @@ export const resolveAuthorizationStorageSystem = (view, record) => {
       'The storage record has conflicting inherited networks. Review the app’s approvals before removing access.',
     );
   }
+
   return record.getSystemID(
     systems.size ? systems.values().next().value : view.rootSystemID,
   );
@@ -96,10 +101,12 @@ export const readStorageRelationships = view => {
       ...record.data,
       storageSystemID: resolveAuthorizationStorageSystem(view, record),
     }).toPayload();
+
   for (const {record} of view.storageBindings) {
     if (!(record instanceof AuthorizationStorageBindingCredential)) {
       throw new Error('Invalid storage-management binding.');
     }
+
     const payload = payloadFor(record);
     const id = `${record.data.grantID}:${record.recordID}`;
     const previous = bindings.get(id);
@@ -111,6 +118,7 @@ export const readStorageRelationships = view => {
         'Conflicting storage-management records require review before removing any signing key.',
       );
     }
+
     bindings.set(id, record);
   }
 
@@ -127,6 +135,7 @@ export const readStorageRelationships = view => {
       view.rootSystemID,
     );
     const storageSystemID = resolveAuthorizationStorageSystem(view, record);
+
     if (grant && !checkedGrants.has(binding.grantID)) {
       const payload = JSON.stringify(
         new AuthorizationCredential({
@@ -137,6 +146,7 @@ export const readStorageRelationships = view => {
       const relationships = [...bindings.values()].filter(
         item => item.data.grantID === binding.grantID,
       );
+
       if (
         grants.some(
           entry =>
@@ -161,6 +171,7 @@ export const readStorageRelationships = view => {
       }
       checkedGrants.add(binding.grantID);
     }
+
     return {
       ...binding,
       storageSystemID,
@@ -189,9 +200,8 @@ export const listAuthorizationStorageAccess = async (
   assertAuthorizationContext(context);
   let relationships = readStorageRelationships(view);
 
-  // A restored wallet can discover storage from U's portable records before it
-  // has any local classification. Accept only complete records from this U and
-  // this chain, including records whose app approval has already been removed.
+  // After a restore, the user's portable records may be the only evidence of
+  // storage ownership. Verify their source before adjusting local wallet links.
   if (
     view.source?.identityID !== user.identityID ||
     view.source?.systemID !== user.systemID ||
@@ -212,23 +222,28 @@ export const listAuthorizationStorageAccess = async (
   }
 
   const ownerSource = authorizationSource(user.systemID, context);
+
   for (const systemID of new Set(
     relationships.map(binding => binding.storageSystemID),
   )) {
     let source;
+
     try {
       source = authorizationSource(systemID, context);
       if (!!source.coin.testnet !== !!ownerSource.coin.testnet) continue;
-      if (systemID !== user.systemID)
+      if (systemID !== user.systemID) {
         await checkStorageChain(source, systemID, context);
+      }
     } catch (error) {
       assertAuthorizationContext(context);
       // The portable record remains visible when this wallet has no matching
       // endpoint; inspection reports the unavailable chain on its own row.
-      if (systemID !== user.systemID && error.code !== 'SESSION_CHANGED')
+      if (systemID !== user.systemID && error.code !== 'SESSION_CHANGED') {
         continue;
+      }
       throw error;
     }
+
     const ownerKey = authorizationStorageOwnerKey(user, systemID);
     const localRelationships = relationships.filter(
       binding => binding.storageSystemID === systemID,
@@ -236,6 +251,7 @@ export const listAuthorizationStorageAccess = async (
     const {coin} = source;
     const data = await requestServiceStoredData(VERUSID_SERVICE_ID);
     assertAuthorizationContext(context);
+
     const storageIDs = new Set(
       localRelationships.map(binding => binding.storageID),
     );
@@ -248,9 +264,8 @@ export const listAuthorizationStorageAccess = async (
       ).map(key => key.keyID),
     );
 
-    // A confirmed take-back links S as an ordinary wallet identity. Old maps
-    // held by another U cannot classify it as storage again; a later handshake
-    // must first add an app key on chain before discovery may unlink it.
+    // A reclaimed identity stays in the wallet while all its primary keys
+    // belong to this profile, even if another user still has an old binding.
     for (const identityID of storageIDs) {
       if (!Object.prototype.hasOwnProperty.call(linked, identityID)) continue;
       const current = await loadIdentityRevision(source, {
@@ -258,6 +273,7 @@ export const listAuthorizationStorageAccess = async (
         systemID,
       });
       assertAuthorizationContext(context);
+
       const primary = current.identity.primaryaddresses;
       if (
         current.status === 'active' &&
@@ -274,6 +290,7 @@ export const listAuthorizationStorageAccess = async (
         storageIDs.delete(identityID);
       }
     }
+
     relationships = relationships.filter(
       binding =>
         binding.storageSystemID !== systemID ||
@@ -285,8 +302,8 @@ export const listAuthorizationStorageAccess = async (
         !knownStorage[identityID]?.userIdentityIDs?.includes(ownerKey),
     );
 
-    // Retry a failed presentation refresh even if classification was already
-    // saved. Otherwise repeated discovery leaves both storage and wallet alone.
+    // Classification can commit before the wallet refresh finishes. On retry,
+    // look for a stale wallet row even when the storage record already exists.
     const state = store.getState();
     const watched =
       state.channelStore_verusid?.watchedVerusIds?.[coin.id] || {};
@@ -316,6 +333,7 @@ export const listAuthorizationStorageAccess = async (
     if (unclassified.length || needsRefresh) {
       await assertAuthorizationCredentialsCurrent(view, context);
       assertAuthorizationContext(context);
+
       for (const identityID of unclassified) {
         await markVerusIdAsStorage(
           identityID,
@@ -326,6 +344,7 @@ export const listAuthorizationStorageAccess = async (
         );
         assertAuthorizationContext(context);
       }
+
       if (needsRefresh) {
         await refreshLinkedIdentityWallet(coin.id, context);
         assertAuthorizationContext(context);
@@ -357,6 +376,7 @@ const loadStorageControl = async (binding, context) => {
     checkStorageChain(source, binding.storageSystemID, context),
   ]);
   assertAuthorizationContext(context);
+
   const walletKeys = new Set(
     walletAuthorizationKeys(
       store.getState().authentication.activeAccount,
@@ -377,6 +397,8 @@ const loadStorageControl = async (binding, context) => {
       primaryaddresses.map(primary => normalizeIdentityKeyID(primary)),
     ),
   ];
+
+  // A repeated address contributes only one key toward the signing threshold.
   const threshold = current.identity.minimumsignatures;
   const controlled =
     current.status === 'active' &&
@@ -407,9 +429,11 @@ export const inspectAuthorizationStorageAccess = async (binding, options) => {
       {identityID, systemID: binding.storageSystemID},
       {...context, requireAuthorityControl: true},
     );
-    if (!authorityControlled)
+    if (!authorityControlled) {
       return {status: STORAGE_ACCESS_STATE.NEEDS_RECOVERY};
+    }
   }
+
   return {
     status:
       primaryaddresses.length === current.identity.primaryaddresses.length
@@ -425,6 +449,7 @@ const assertStorageRemovable = async (binding, context) => {
       'Wallet signing keys cannot satisfy the current storage threshold. Use the identity’s revoke/recover controls to restore it.',
     );
   }
+
   for (const identityID of new Set([
     control.current.identity.revocationauthority,
     control.current.identity.recoveryauthority,
@@ -434,11 +459,12 @@ const assertStorageRemovable = async (binding, context) => {
       {...context, requireAuthorityControl: true},
     );
   }
+
   return control;
 };
 
-// Removing access to S invalidates every grant that depends on S. Keep portable
-// maps for other storage identities, even when their grant is now orphaned.
+// Remove every grant that depends on the selected storage. Other storage
+// bindings stay available for cleanup after they lose their parent grant.
 export const removedCredentialEntries = (view, targets) => {
   const storage = new Set(targets.storage.map(storageIdentityID));
   const relationships = new Set(
@@ -453,6 +479,7 @@ export const removedCredentialEntries = (view, targets) => {
       )
       .map(({record}) => relationshipID(record.data)),
   );
+
   return [
     ...view.grants.filter(({record}) =>
       targets.grantIDs.includes(record.data.grantID),
@@ -479,8 +506,9 @@ export const preserveInheritedStorageSystems = (view, removedEntries) => {
       entries.has(entry) ||
       record.data.storageSystemID !== undefined ||
       !grantIDs.has(record.data.grantID)
-    )
+    ) {
       continue;
+    }
 
     const storageSystemID = resolveAuthorizationStorageSystem(view, record);
     if (storageSystemID === view.rootSystemID) continue;
@@ -489,8 +517,8 @@ export const preserveInheritedStorageSystems = (view, removedEntries) => {
       ...record.data,
       storageSystemID,
     });
-    // Every original ciphertext copy is removed; one equivalent replacement is
-    // enough to keep the relationship discoverable after the grant disappears.
+    // Remove every ciphertext copy. One replacement with the explicit system
+    // keeps this relationship discoverable after its grant disappears.
     entries.add(entry);
     records.set(JSON.stringify(replacement.toPayload()), replacement);
   }
@@ -501,10 +529,12 @@ export const preserveInheritedStorageSystems = (view, removedEntries) => {
 /** Apply verified ownership locally through the existing encrypted write queue. */
 const linkReclaimedStorage = async (reclaimed, context, beforeLink) => {
   const chains = new Set();
+
   await modifyServiceStoredDataForUser(
     async data => {
       assertAuthorizationContext(context);
       await beforeLink?.(data);
+
       let updated = data;
       for (const {binding, current} of reclaimed) {
         const {coin} = authorizationSource(binding.storageSystemID, context);
@@ -526,6 +556,7 @@ const linkReclaimedStorage = async (reclaimed, context, beforeLink) => {
     context,
   );
   assertAuthorizationContext(context);
+
   for (const chain of chains) {
     await refreshLinkedIdentityWallet(chain, context);
     assertAuthorizationContext(context);
@@ -535,12 +566,17 @@ const linkReclaimedStorage = async (reclaimed, context, beforeLink) => {
 // Only an expired, missing receipt can reopen a pending removal for fee review.
 export const pendingRemovalReview = async (job, receiptKeys, context) => {
   let pending = false;
+
   for (const key of receiptKeys) {
     const receipt = job.transactions?.[key];
-    const status = receipt && await getAuthorizationTransactionStatus(
-      receipt, context, {checkExpiry: true},
-    );
+    const status =
+      receipt &&
+      await getAuthorizationTransactionStatus(receipt, context, {
+        checkExpiry: true,
+      });
+
     if (status === 'expired') {
+      // Another review may have replaced this receipt during the chain read.
       const saved = await updateAuthorizationJob(
         job.id,
         current =>
@@ -552,18 +588,24 @@ export const pendingRemovalReview = async (job, receiptKeys, context) => {
       );
       return summarizeAuthorizationJob(saved);
     }
+
     if (status !== 'confirmed') pending = true;
   }
+
   return pending ? summarizeAuthorizationJob(job) : null;
 };
 
 /** Reconcile every removal receipt without submitting new work. */
 export const reconcileStorageRemoval = async (job, options) => {
   const context = captureAuthorizationContext(options);
-  if (job.status === AUTHORIZATION_STATUS.COMPLETE)
+  if (job.status === AUTHORIZATION_STATUS.COMPLETE) {
     return summarizeAuthorizationJob(job);
+  }
+
   const pending = await pendingRemovalReview(
-    job, job.removalReceiptKeys || [MANAGEMENT_RECEIPT_KEY], context,
+    job,
+    job.removalReceiptKeys || [MANAGEMENT_RECEIPT_KEY],
+    context,
   );
   if (pending) return pending;
 
@@ -580,6 +622,7 @@ export const reconcileStorageRemoval = async (job, options) => {
     }
     reclaimed.push({binding, current});
   }
+
   invalidateAuthorizationCredentials();
   for (const user of job.targets.users) {
     const view = await loadAuthorizationCredentials(user, context);
@@ -590,10 +633,10 @@ export const reconcileStorageRemoval = async (job, options) => {
     }
   }
 
-  // Reclaim only after both halves of the confirmed transaction are verified:
-  // S has wallet-only signing keys and U no longer contains its app records.
-  // Use the existing queue so all links and classifications change together.
+  // Relink only once the chain shows wallet-only signing keys on storage and
+  // removal of the affected records from each user's identity.
   await linkReclaimedStorage(reclaimed, context);
+
   // Mark completion after the wallet refresh, so an interrupted local update
   // retries this bookkeeping without signing or broadcasting another removal.
   return summarizeAuthorizationJob(
@@ -608,18 +651,22 @@ export const reconcileStorageRemoval = async (job, options) => {
 // Current portable maps and this profile's storage classification establish the
 // selection. A journal can explain an old relationship, but never authorize it.
 const selectedStorageIdentities = (user, storageIDs) => {
-  if (!Array.isArray(storageIDs) || !storageIDs.length)
+  if (!Array.isArray(storageIDs) || !storageIDs.length) {
     throw new Error('Select the storage identities to remove app access from.');
+  }
+
   const storageByKey = new Map();
   for (const item of storageIDs) {
     const binding =
       typeof item === 'string'
         ? {storageID: item, storageSystemID: user.systemID}
         : {storageID: item.storageID, storageSystemID: item.storageSystemID};
-    if (!binding.storageID || !binding.storageSystemID)
+    if (!binding.storageID || !binding.storageSystemID) {
       throw new Error('Select a storage identity and its system.');
+    }
     storageByKey.set(storageIdentityID(binding), binding);
   }
+
   return [...storageByKey.values()].sort((a, b) =>
     storageIdentityID(a).localeCompare(storageIdentityID(b)),
   );
@@ -636,12 +683,15 @@ const prepareStorageRemoval = async (
   const source = authorizationSource(user.systemID, context);
   const localCoin = systemID => {
     const {coin} = authorizationSource(systemID, context);
-    if (!!coin.testnet !== !!source.coin.testnet)
+    if (!!coin.testnet !== !!source.coin.testnet) {
       throw new Error('Storage access must remain on the same network.');
+    }
     return coin.id;
   };
+
   const data = await requestServiceStoredData(VERUSID_SERVICE_ID);
   assertAuthorizationContext(context);
+
   const owners = binding =>
     data.storage_ids?.[localCoin(binding.storageSystemID)]?.[binding.storageID]
       ?.userIdentityIDs || [];
@@ -653,11 +703,15 @@ const prepareStorageRemoval = async (
       systemID: item.systemID,
     });
   };
+
+  // An interrupted cross-chain removal can outlive an owner’s portable record.
+  // Include owners recorded in the existing job as well as current wallet links.
   [
     user,
     ...(options?.relatedUsers || []),
     ...(pendingJob?.targets.users || []),
   ].forEach(addUser);
+
   for (const binding of storage) {
     for (const owner of owners(binding)) {
       const [first, second] = owner.split(':');
@@ -668,32 +722,40 @@ const prepareStorageRemoval = async (
       );
     }
   }
-  const users = [...usersByKey.keys()].sort().map(key => usersByKey.get(key));
-  // A donated U remains controlled by its donor until the grant transaction.
-  // Its authority never permits us to open its credentials during partial setup.
+
+  const users = [...usersByKey.keys()]
+    .sort()
+    .map(key => usersByKey.get(key));
+
+  // Storage on another chain can transfer before the donated owner identity.
+  // Open the owner's credentials only after its transfer confirms.
   const unacquiredOwners = new Set();
   const partialJobs = options?.partialAuthorizationJobIds || [];
   const validatePartialOwners = async (stop = false) => {
     for (const id of partialJobs) {
       let job = await getAuthorizationJob(id, context);
       const owner = job.selectedIdentity;
+
       if (!owner || !usersByKey.has(`${owner.systemID}:${owner.identityID}`)) {
         throw new Error(
           'The saved storage owner differs from the selected wallet identity.',
         );
       }
+
       const relevant = storage.filter(binding =>
         owners(binding).includes(
           authorizationStorageOwnerKey(owner, binding.storageSystemID),
         ),
       );
       if (!relevant.length) continue;
+
       for (const binding of relevant) {
         const batch = job.authorizationPlan?.foreignStorageUpdates?.find(
           item => item.systemID === binding.storageSystemID,
         );
         const receipt =
           job.transactions?.[`storage-${binding.storageSystemID}`];
+
         if (
           !batch?.updates.some(item => item.identityID === binding.storageID) ||
           !job.managedStorageSystems?.includes(binding.storageSystemID) ||
@@ -705,6 +767,7 @@ const prepareStorageRemoval = async (
           );
         }
       }
+
       if (stop && job.status !== AUTHORIZATION_STATUS.CANCELLED) {
         // This runs only after fee consent or an explicit wallet reclaim.
         // Cancellation serializes with grant signing and its network handoff.
@@ -712,25 +775,31 @@ const prepareStorageRemoval = async (
         await cancelAuthorization(id, owner, context);
         job = await getAuthorizationJob(id, context);
       }
+
       const ownerID = `${owner.systemID}:${owner.identityID}`;
       const grantReceipt = job.transactions?.[GRANT_RECEIPT_KEY];
       const acquired =
         job.giftConfirmed ||
         (grantReceipt &&
           (await confirmAuthorizationTransaction(grantReceipt, context)));
+
       if (acquired && unacquiredOwners.has(ownerID)) {
         throw new Error(
           'Gift ownership changed. Refresh Connected Apps before removing access.',
         );
       }
+
       if (
         !acquired &&
         job.authorizationPlan?.giftIdentityIDs?.includes(owner.identityID)
-      )
+      ) {
         unacquiredOwners.add(ownerID);
+      }
     }
   };
+
   await validatePartialOwners();
+
   const credentialOwners = users.filter(
     owner => !unacquiredOwners.has(`${owner.systemID}:${owner.identityID}`),
   );
@@ -741,6 +810,7 @@ const prepareStorageRemoval = async (
       view: await loadAuthorizationCredentials(selectedUser, context),
     });
   }
+
   const relationships = views.flatMap(({view}) =>
     readStorageRelationships(view),
   );
@@ -748,6 +818,7 @@ const prepareStorageRemoval = async (
   const selected = relationships.filter(binding =>
     selectedKeys.has(storageIdentityID(binding)),
   );
+
   for (const binding of storage) {
     const key = storageIdentityID(binding);
     const recorded = selected.some(record => storageIdentityID(record) === key);
@@ -755,9 +826,8 @@ const prepareStorageRemoval = async (
       authorizationStorageOwnerKey(user, binding.storageSystemID),
     );
     const submitted =
-      pendingJob?.transactions?.[
-        removalReceiptKey(user, binding.storageSystemID)
-      ];
+      pendingJob?.transactions?.[removalReceiptKey(user, binding.storageSystemID)];
+
     if (
       usersByKey.has(key) ||
       (!recorded && !locallyAssociated && !submitted) ||
@@ -776,8 +846,9 @@ const prepareStorageRemoval = async (
         selected.some(
           record => storageIdentityID(record) === storageIdentityID(binding),
         )
-      )
+      ) {
         continue;
+      }
 
       const current = await loadIdentityRevision(
         authorizationSource(binding.storageSystemID, context),
@@ -790,6 +861,7 @@ const prepareStorageRemoval = async (
       });
     }
   }
+
   const targets = {
     kind: STORAGE_REMOVAL_KIND,
     users: credentialOwners,
@@ -801,10 +873,11 @@ const prepareStorageRemoval = async (
       ),
     ].sort(),
     storage,
-    // With no grant IDs, the current S revision distinguishes this operation
-    // from a completed removal before another app key was added to S.
+    // Without a grant ID, the storage revision distinguishes a fresh removal
+    // from an earlier removal performed before new app keys were added.
     ...(retainedRevisions.length ? {retainedRevisions} : {}),
   };
+
   return {targets, views, validatePartialOwners};
 };
 
@@ -824,6 +897,7 @@ export const addAuthorizationStorageToWallet = async (
     context,
     true,
   );
+
   for (const {view} of views) {
     if (removedCredentialEntries(view, targets).length) {
       throw new Error(
@@ -845,6 +919,7 @@ export const addAuthorizationStorageToWallet = async (
         'Storage access changed. Refresh Connected apps and review its current access before adding it to your wallet.',
       );
     }
+
     // Prove usable keys, including the storage identity's own keys. Display
     // inspection and a saved job are insufficient to reclaim an identity.
     const current = await assertIndependentIdentityControl(
@@ -861,9 +936,11 @@ export const addAuthorizationStorageToWallet = async (
     }
     reclaimed.push({binding, current: control.current});
   }
+
   await validatePartialOwners(true);
   await linkReclaimedStorage(reclaimed, context, async data => {
     await validatePartialOwners();
+
     // The queued writer may have waited for an unlock. Recheck both the local
     // selection and the reviewed on-chain state immediately before linking.
     for (const {binding, current: reviewed} of reclaimed) {
@@ -879,6 +956,7 @@ export const addAuthorizationStorageToWallet = async (
           'This storage identity changed in this wallet. Refresh Connected apps before trying again.',
         );
       }
+
       const current = await loadIdentityRevision(source, {
         identityID: binding.storageID,
         systemID: binding.storageSystemID,
@@ -888,6 +966,7 @@ export const addAuthorizationStorageToWallet = async (
           'Storage access changed. Refresh Connected apps and review its current access before adding it to your wallet.',
         );
       }
+
       const {status} = await inspectAuthorizationStorageAccess(
         binding,
         context,
@@ -898,13 +977,16 @@ export const addAuthorizationStorageToWallet = async (
         );
       }
     }
-    for (const {view} of views)
+
+    for (const {view} of views) {
       await assertAuthorizationCredentialsCurrent(view, context);
+    }
   });
+
   return {pending: false};
 };
 
-/** Remove every non-wallet primary key from selected S, plus affected approvals. */
+/** Remove non-wallet primary keys from the selected storage and revoke affected approvals. */
 export const removeAuthorizationStorageAccess = async (
   user,
   {storageIDs},
@@ -915,14 +997,17 @@ export const removeAuthorizationStorageAccess = async (
   );
   const storage = selectedStorageIdentities(user, storageIDs);
   const pending = await findPendingStorageRemoval(user, storage, context);
+
   if (
     pending &&
     pending.removalReceiptKeys.every(key => pending.transactions?.[key])
   ) {
     const reconciled = await reconcileStorageRemoval(pending, context);
-    if (reconciled.status === AUTHORIZATION_STATUS.COMPLETE)
+    if (reconciled.status === AUTHORIZATION_STATUS.COMPLETE) {
       return {jobId: pending.id, pending: false};
+    }
   }
+
   const {targets, views, validatePartialOwners} = await prepareStorageRemoval(
     user,
     storage,
@@ -934,11 +1019,14 @@ export const removeAuthorizationStorageAccess = async (
   const created =
     pending ||
     (await createAuthorizationMaintenanceJob(user, targets, context));
+
   return withAuthorizationJob(created.id, context, async () => {
     let job = await getAuthorizationJob(created.id, context);
-    if (job.status === AUTHORIZATION_STATUS.COMPLETE)
+    if (job.status === AUTHORIZATION_STATUS.COMPLETE) {
       return {jobId: job.id, pending: false};
+    }
 
+    // Retrying a removal cannot extend the approved set of users or grants.
     const frozen = job.targets;
     if (
       targets.grantIDs.some(id => !frozen.grantIDs.includes(id)) ||
@@ -955,9 +1043,12 @@ export const removeAuthorizationStorageAccess = async (
         'The affected approvals changed during storage removal. Review the current app access.',
       );
     }
+
+    // Each chain needs its own transaction and signing keys. Combine storage
+    // key changes with any credential removals that belong on the same chain.
     const batches = new Map();
     const batchFor = systemID => {
-      if (!batches.has(systemID))
+      if (!batches.has(systemID)) {
         batches.set(systemID, {
           systemID,
           updates: [],
@@ -966,15 +1057,19 @@ export const removeAuthorizationStorageAccess = async (
           reviewed: [],
           credentialViews: [],
         });
+      }
       return batches.get(systemID);
     };
+
     for (const binding of storage) {
       const control = await assertStorageRemovable(binding, context);
       const batch = batchFor(binding.storageSystemID);
       batch.reviewed.push({binding, current: control.current});
       control.signingKeyIDs.forEach(keyID => batch.signingKeyIDs.add(keyID));
-      if (!batch.changeAddress)
+      if (!batch.changeAddress) {
         batch.changeAddress = control.primaryaddresses[0];
+      }
+
       if (
         control.primaryaddresses.length !==
         control.current.identity.primaryaddresses.length
@@ -986,12 +1081,14 @@ export const removeAuthorizationStorageAccess = async (
         });
       }
     }
+
     for (const {user: selectedUser, view} of views) {
       const {entries, records} = preserveInheritedStorageSystems(
         view,
         removedCredentialEntries(view, frozen),
       );
       if (!entries.length) continue;
+
       const removals = buildAuthorizationRemovals(entries);
       const additions = records.length
         ? await encryptAuthorizationCredentials(selectedUser, records, context)
@@ -1010,21 +1107,27 @@ export const removeAuthorizationStorageAccess = async (
         },
       });
     }
+
+    // Keep earlier receipts in the batch list. Their changes may already be
+    // visible on chain and therefore absent from this review's updates.
     const batchKeys = [...batches.values()]
       .filter(batch => batch.updates.length)
       .map(batch => removalReceiptKey(user, batch.systemID));
     const receiptKeys = [
       ...new Set([...(job.removalReceiptKeys || []), ...batchKeys]),
     ];
+
     if (!receiptKeys.length) {
       throw new Error(
         'App access has already been removed. Refresh Connected apps and choose Add to wallet.',
       );
     }
+
     let receipt;
     for (const batch of batches.values()) {
       const receiptKey = removalReceiptKey(user, batch.systemID);
       if (!batch.updates.length && !job.transactions?.[receiptKey]) continue;
+
       const owner = batch.signingIdentities[0];
       receipt = await submitAuthorizationIdentityUpdate(
         job.id,
@@ -1048,10 +1151,12 @@ export const removeAuthorizationStorageAccess = async (
           feeType: 'removal',
           beforeSend: async () => {
             await validatePartialOwners(true);
+
             for (const {user: selectedUser, view} of batch.credentialViews) {
               await assertIndependentIdentityControl(selectedUser, context);
               await assertAuthorizationCredentialsCurrent(view, context);
             }
+
             for (const {binding, current: original} of batch.reviewed) {
               const {current} = await assertStorageRemovable(binding, context);
               if (
@@ -1068,6 +1173,7 @@ export const removeAuthorizationStorageAccess = async (
         context,
       );
     }
+
     job = await updateAuthorizationJob(
       job.id,
       {
@@ -1077,6 +1183,7 @@ export const removeAuthorizationStorageAccess = async (
       context,
     );
     const result = await reconcileStorageRemoval(job, context);
+
     return {
       jobId: job.id,
       txid: receipt?.txid,

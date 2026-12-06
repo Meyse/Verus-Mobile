@@ -26,10 +26,10 @@ const REMOVAL_FEE_MARGIN = '1.25';
 const AUTHENTICATION_TAG_BYTES = 16;
 const EPHEMERAL_PUBLIC_KEY_BYTES = 32;
 
-/** Match encrypted credential sizes for this unsigned fee template, without encryption. */
+/** Match the serialized size of a replacement credential in the removal fee estimate. */
 const storageReplacementPlaceholder = payload => {
-  const credential = AuthorizationStorageBindingCredential.fromPayload(payload)
-    .toCredential();
+  const credential =
+    AuthorizationStorageBindingCredential.fromPayload(payload).toCredential();
   const innerDescriptor = new DataDescriptor({
     objectdata: new VdxfUniValue({
       values: [{[CredentialKey.vdxfid]: credential}],
@@ -39,8 +39,8 @@ const storageReplacementPlaceholder = payload => {
     values: [{[DataDescriptorKey.vdxfid]: innerDescriptor}],
   }).getByteLength();
 
-  // Reuse the descriptor serializers so CompactSize boundary changes are included.
-  // These zero bytes never leave the local fee template.
+  // The tag, public key and CompactSize length prefixes count toward the fee.
+  // Zero-filled fields are sufficient for this unsigned template.
   const descriptor = new DataDescriptor({
     flags: DataDescriptor.FLAG_ENCRYPTED_DATA,
     objectdata: Buffer.alloc(plaintextLength + AUTHENTICATION_TAG_BYTES),
@@ -48,7 +48,9 @@ const storageReplacementPlaceholder = payload => {
   });
   return new VdxfUniValue({
     values: [{[DataDescriptorKey.vdxfid]: descriptor}],
-  }).toBuffer().toString('hex');
+  })
+    .toBuffer()
+    .toString('hex');
 };
 
 /** Allocate a gift using the existing size-aware fee policy, without an RPC quote. */
@@ -79,14 +81,15 @@ export const prepareAuthorizationGiftFunding = (
     throw new Error('Gift funding needs distinct user and storage identities.');
   }
 
-  // Include existing approvals affected by removing this instance or its
-  // storage access, along with the credentials this transaction will write.
-  // Retaining S's full key list makes this conservative: actual removal reduces
-  // it to wallet-controlled keys. Future unrelated changes can change the fee.
+  // Estimate cleanup for existing approvals and the credentials being added.
+  // Keeping every storage signing key in the template allows for a larger
+  // output than the wallet-only key list used during removal.
   const userRemoval = new Identity();
   userRemoval.fromBuffer(userUpdate.identity.toBuffer());
-  const newRemovals = [...userRemoval.contentMultiMap.kvContent.entries()].flatMap(
-    ([key, values]) => values.map(value =>
+  const newRemovals = [
+    ...userRemoval.contentMultiMap.kvContent.entries(),
+  ].flatMap(([key, values]) =>
+    values.map(value =>
       ContentMultiMapRemove.removeStoredValue(
         key.toString(),
         Buffer.isBuffer(value) ? value : value.toBuffer(),
@@ -94,27 +97,31 @@ export const prepareAuthorizationGiftFunding = (
     ),
   );
   userRemoval.clearContentMultiMap();
+
   const removals = [
     ...existingRemovals,
     ...newRemovals.map(removal => removal.toJson()),
   ];
   const removalContent = {};
+
   if (removals.length) {
     removalContent[ContentMultiMapRemoveKey.vdxfid] = removals.map(removal => ({
       [ContentMultiMapRemoveKey.vdxfid]: removal,
     }));
   }
+
   if (storageSystemReplacements?.payloads.length) {
     // A surviving binding must retain its inherited non-root system after its
     // grant is deleted. Reserve both its removal marker and replacement value.
     removalContent[storageSystemReplacements.outerKey] =
       storageSystemReplacements.payloads.map(storageReplacementPlaceholder);
   }
+
   userRemoval.contentMultiMap = ContentMultiMap.fromJson(removalContent);
   storage.forEach(identity => identity.clearContentMultiMap());
 
-  // Only outputs affect this fee allowance. Reuse the transaction's network
-  // header; this template is never signed or submitted.
+  // The fee policy sizes the outputs. Reuse the network header and leave the
+  // template unsigned. Round the removal allowance up to a whole atomic unit.
   const template = Transaction.fromHex(
     userUpdate.rawIdentityTransaction,
     networks.verus,
@@ -124,15 +131,18 @@ export const prepareAuthorizationGiftFunding = (
     value: 0,
     script: IdentityScript.fromIdentity(identity).toBuffer(),
   }));
-  const reserve = new BigNumber(identityUpdateFeeCap(
-    defaultIdentityUpdateFeeCap(template.toHex()),
-  )).times(REMOVAL_FEE_MARGIN).integerValue(BigNumber.ROUND_CEIL);
+  const reserve = new BigNumber(
+    identityUpdateFeeCap(defaultIdentityUpdateFeeCap(template.toHex())),
+  )
+    .times(REMOVAL_FEE_MARGIN)
+    .integerValue(BigNumber.ROUND_CEIL);
 
   const recipients = [userIdentityID, ...storageIDs];
   template.outs = updates.map(({identity}) => ({
     value: 0,
     script: IdentityScript.fromIdentity(identity).toBuffer(),
   }));
+
   // Payment amounts do not change their scripts. Include every destination in
   // the fee allowance before dividing the remaining balance in atomic units.
   for (const recipient of recipients) {
@@ -142,8 +152,12 @@ export const prepareAuthorizationGiftFunding = (
       systemID,
       'change',
     );
-    template.outs.push({value: 1, script: Buffer.from(output.scriptHex, 'hex')});
+    template.outs.push({
+      value: 1,
+      script: Buffer.from(output.scriptHex, 'hex'),
+    });
   }
+
   const nativeFee = identityUpdateFeeCap(
     defaultIdentityUpdateFeeCap(template.toHex()),
   );
@@ -152,6 +166,7 @@ export const prepareAuthorizationGiftFunding = (
     new BigNumber(0),
   );
   nativeAmount(total.toNumber());
+
   const available = total.minus(nativeFee);
   if (available.lt(reserve.plus(storageIDs.length))) {
     throw new Error(
@@ -159,16 +174,21 @@ export const prepareAuthorizationGiftFunding = (
     );
   }
 
+  // The user keeps the removal allowance, or the whole balance for a gift
+  // without storage. The last storage recipient receives any division remainder.
   const userAmount = storageIDs.length ? reserve : available;
   const remaining = available.minus(userAmount);
   const share = storageIDs.length
     ? remaining.dividedToIntegerBy(storageIDs.length)
     : new BigNumber(0);
-  const allocations = [userAmount, ...storageIDs.map((_, index) =>
-    index === storageIDs.length - 1
-      ? remaining.minus(share.times(index))
-      : share,
-  )].map((value, index) => ({
+  const allocations = [
+    userAmount,
+    ...storageIDs.map((_, index) =>
+      index === storageIDs.length - 1
+        ? remaining.minus(share.times(index))
+        : share,
+    ),
+  ].map((value, index) => ({
     identityID: recipients[index],
     atomic: value.toFixed(0),
     coins: value.dividedBy(ATOMIC_UNITS_PER_COIN).toFixed(),

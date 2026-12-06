@@ -132,7 +132,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-it('routes bootstrap to its durable job without selecting an authentication signer first', async () => {
+it('routes the handshake to its durable job without selecting an authentication signer first', async () => {
   mockState.deeplink.data = {authorizationPendingId: 'saved-authorization'};
   await mount();
   expect(mockValidate).toHaveBeenCalledTimes(1);

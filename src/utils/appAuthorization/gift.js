@@ -25,11 +25,13 @@ import {
 
 const assertCanSubmit = (job, context) => {
   assertAuthorizationContext(context);
+
   if (job.outcome != null || job.responseHex || job.transactions?.grant) {
     throw new Error(
       'This authorization has already reached its outcome. Its saved transaction can still be reconciled.',
     );
   }
+
   validateAppAuthorizationRequest(requestFromAuthorizationJob(job));
 };
 
@@ -64,6 +66,7 @@ export const loadAuthorizationGift = async (
 ) => {
   const context = captureAuthorizationContext(options);
   const job = await getAuthorizationJob(jobId, context);
+
   if (!job.hasGift) return summarizeGift(null);
   if (job.giftDiscovery) return summarizeGift(job.giftDiscovery);
 
@@ -71,6 +74,7 @@ export const loadAuthorizationGift = async (
   const request = requestFromAuthorizationJob(job);
   await assertSignedRequestAuthorization(request, context);
   assertAuthorizationContext(context);
+
   const {authorization} = validateAppAuthorizationRequest(request);
   const ordinal = new SpendableKeyDetailsOrdinalVDXFObject({
     data: authorization.gift,
@@ -78,6 +82,7 @@ export const loadAuthorizationGift = async (
   const requiresPassword = spendableKeyDetailsRequiresPassword(ordinal);
   if (requiresPassword && !password) return summarizeGift(null, true);
 
+  // A donor key can control funds and identities on inactive networks too.
   const mnemonic = spendableKeyDetailsOrdinalToMnemonic({
     spendableKeyOrdinal: ordinal,
     password,
@@ -95,6 +100,7 @@ export const loadAuthorizationGift = async (
       'The complete gift could not be checked. Retry when all supported identity networks are available.',
     );
   }
+
   if (
     plan.systems.some(
       system => system.systemId !== job.systemId && system.identities.length,
@@ -104,6 +110,7 @@ export const loadAuthorizationGift = async (
       'Every gifted identity must be on the authorization request’s signing network.',
     );
   }
+
   if (
     plan.systems.some(system =>
       system.identities.some(identity => identity.unsupportedReason),
@@ -114,9 +121,8 @@ export const loadAuthorizationGift = async (
     );
   }
 
-  // Empty scanned systems are evidence of discovery, not wallets the user must
-  // fund or configure. Retain unavailable balances too, so authorization
-  // can refuse a partial gift rather than silently leave donor assets behind.
+  // Keep networks with observed funds, even when those outputs cannot be
+  // spent. A partial claim could otherwise leave assets under the donor key.
   plan.systems = plan.systems.filter(
     system =>
       system.identities.length ||
@@ -139,6 +145,7 @@ export const loadAuthorizationGift = async (
     },
     context,
   );
+
   return summarizeGift(plan);
 };
 
@@ -161,6 +168,7 @@ export const assertGiftAuthorityClosure = async (job, context) => {
       systemID: job.systemId,
     });
     assertAuthorizationContext(context);
+
     if (
       current.status !== 'active' ||
       current.blockheight < 1 ||
@@ -171,11 +179,13 @@ export const assertGiftAuthorityClosure = async (job, context) => {
         'A gifted identity changed. Review the gift again before claiming.',
       );
     }
+
     for (const authority of [
       current.identity.revocationauthority,
       current.identity.recoveryauthority,
     ]) {
       if (donated.has(authority) || checked.has(authority)) continue;
+
       await assertIndependentIdentityControl(
         {identityID: authority, systemID: job.systemId},
         {...context, requireAuthorityControl: true},
@@ -186,6 +196,7 @@ export const assertGiftAuthorityClosure = async (job, context) => {
   }
 };
 
+// The saved destinations bind the reviewed gift to this profile's wallet keys.
 export const giftWalletBinding = (plan, account) => {
   const destinationBySystem = {};
   const privateAddressBySystem = {};
@@ -195,6 +206,7 @@ export const giftWalletBinding = (plan, account) => {
     const keys = account.keys?.[system.coinObj.id];
     const destinationAddress = keys?.[VRPC]?.addresses?.[0];
     const privateAddress = keys?.[DLIGHT_PRIVATE]?.addresses?.[0];
+
     if (!destinationAddress) {
       throw new Error(
         `Set up this profile’s ${
@@ -202,28 +214,35 @@ export const giftWalletBinding = (plan, account) => {
         } wallet before claiming the gift.`,
       );
     }
+
     if (system.identities.length && !privateAddress) {
       throw new Error(
         'Set up this profile’s private wallet before claiming identities. The donor’s seed cannot become your permanent wallet.',
       );
     }
+
     destinationBySystem[system.systemId] = destinationAddress;
-    if (privateAddress)
+    if (privateAddress) {
       privateAddressBySystem[system.systemId] = privateAddress;
+    }
+
     ownerWalletBinding[system.systemId] = {
       coinId: system.coinObj.id,
       destinationAddress,
       ...(privateAddress ? {privateAddress} : {}),
     };
   }
+
   return {destinationBySystem, privateAddressBySystem, ownerWalletBinding};
 };
 
 export const assertStorageRoles = (storageBindings, selectedIdentity) => {
   const seen = new Set();
+
   for (const binding of storageBindings) {
     const systemID = binding.storageSystemID || selectedIdentity.systemID;
     const key = `${systemID}:${binding.storageID}`;
+
     if (
       !binding.storageID ||
       !binding.revocationID ||
@@ -239,6 +258,9 @@ export const assertStorageRoles = (storageBindings, selectedIdentity) => {
     }
     seen.add(key);
   }
+
+  // Check across bindings too. An app's signing key on one storage identity
+  // would otherwise give it authority over another.
   for (const binding of storageBindings) {
     const systemID = binding.storageSystemID || selectedIdentity.systemID;
     if (

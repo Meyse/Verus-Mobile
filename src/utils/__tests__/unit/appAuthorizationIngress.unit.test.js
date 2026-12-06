@@ -127,7 +127,7 @@ it('does not decode direct binary generic requests before protecting their paylo
   expect(JSON.stringify(action)).not.toContain(malformed);
 });
 
-it('admits a supported nested gift and rejects reordered bootstrap details', () => {
+it('admits a supported nested gift and rejects reordered handshake details', () => {
   const valid = request();
   expect(() =>
     validateAppAuthorizationRequestVDXFObject(valid, 1),

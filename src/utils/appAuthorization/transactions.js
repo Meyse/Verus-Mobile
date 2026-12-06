@@ -1,6 +1,7 @@
 import {ContentMultiMap} from 'verus-typescript-primitives';
 import {ECPair, Transaction, networks} from '@bitgo/utxo-lib';
 import {normalizeIdentityKeyID} from 'verusid-ts-client';
+
 import store from '../../store';
 import {getIdentity} from '../api/channels/verusid/requests/getIdentity';
 import {getBlock, getTransaction} from '../api/channels/vrpc/callCreators';
@@ -48,6 +49,7 @@ export const confirmAuthorizationFees = async (
   context,
 ) => {
   assertAuthorizationContext(context);
+
   const currencyName = currency => {
     try {
       const coin = CoinDirectory.getBasicCoinObj(currency);
@@ -56,15 +58,23 @@ export const confirmAuthorizationFees = async (
       return currency;
     }
   };
+
   const allocation = details.giftAllocation;
   const fundingDescription = allocation
-    ? '\n\nGift funds after fees:\n' + [
-        `${allocation.reserve.coins} ${currencyName(allocation.currency)} reserved at ${allocation.reserve.identityID} for removing access.`,
-        ...allocation.storage.map(item =>
-          `${item.coins} ${currencyName(allocation.currency)} to ${item.identityID} for app storage.`,
+    ? '\n\nGift funds after fees:\n' +
+      [
+        `${allocation.reserve.coins} ${currencyName(
+          allocation.currency,
+        )} reserved at ${allocation.reserve.identityID} for removing access.`,
+        ...allocation.storage.map(
+          item =>
+            `${item.coins} ${currencyName(allocation.currency)} to ${
+              item.identityID
+            } for app storage.`,
         ),
       ].join('\n')
     : '';
+
   const approved = context.confirmFees
     ? await context.confirmFees({
         type: details.type,
@@ -72,7 +82,9 @@ export const confirmAuthorizationFees = async (
         systemID: details.systemID,
         transactionCount: transactions.length,
         ...(details.paidFromGift ? {paidFromGift: true} : {}),
-        ...(details.giftAllocation ? {giftAllocation: details.giftAllocation} : {}),
+        ...(details.giftAllocation
+          ? {giftAllocation: details.giftAllocation}
+          : {}),
         fees: verifiedClaimFees(transactions).map(fee => ({
           ...fee,
           ticker: currencyName(fee.currency),
@@ -81,10 +93,13 @@ export const confirmAuthorizationFees = async (
     : await confirmVerifiedClaimFees({transactions}, currencyName, {
         title: 'Confirm network fee',
         actionLabel: 'Continue',
-        description: (details.paidFromGift
-          ? 'This single transaction transfers the gift, sets up shared storage, and records app access. Its network fee is paid from the gift funds.'
-          : 'This verified network fee will be paid from your wallet or selected identity funds.') + fundingDescription,
+        description:
+          (details.paidFromGift
+            ? 'This single transaction transfers the gift, sets up shared storage, and records app access. Its network fee is paid from the gift funds.'
+            : 'This verified network fee will be paid from your wallet or selected identity funds.') +
+          fundingDescription,
       });
+
   // A screen can disappear or switch wallets while its fee review is open.
   assertAuthorizationContext(context);
   return approved === true;
@@ -95,11 +110,12 @@ const rpcResult = response => {
     throw new Error(
       response?.error?.message || 'Unable to verify chain state.',
     );
+
   return response.result;
 };
 
-// Confirm inclusion in the endpoint's active chain, not just an RPC broadcast
-// acknowledgement or a transaction that happens to be in its mempool.
+// Confirm the exact saved transaction in the endpoint's active chain.
+// A mempool acknowledgement alone cannot establish inclusion.
 export const getAuthorizationTransactionStatus = async (
   receipt,
   options,
@@ -109,38 +125,50 @@ export const getAuthorizationTransactionStatus = async (
   assertAuthorizationContext(context);
   if (!receipt?.systemId || !receipt.txid)
     throw new Error('The saved authorization transaction is incomplete.');
+
   const coin = CoinDirectory.getBasicCoinObj(receipt.systemId);
   if (coin?.system_id !== receipt.systemId || !coin.vrpc_endpoints?.[0]) {
     throw new Error(
       'The saved authorization transaction belongs to an unsupported network.',
     );
   }
+
   VrpcProvider.initEndpoint(receipt.systemId, coin.vrpc_endpoints[0]);
   const response = await getTransaction(receipt.systemId, receipt.txid, 1);
   assertAuthorizationContext(context);
+
   if (response?.error?.code === -5) {
     if (checkExpiry && receipt.rawTx) {
       const signed = Transaction.fromHex(receipt.rawTx, networks.verus);
       if (signed.getId() !== receipt.txid)
         throw new Error('The saved transaction does not match its receipt.');
+
       const tip = await getIdentityUpdateLockContext(
         captureIdentityUpdateContext({...context, systemId: receipt.systemId}),
       );
-      if (signed.expiryHeight > 0 && tip.nextBlockHeight > signed.expiryHeight) {
+      if (
+        signed.expiryHeight > 0 &&
+        tip.nextBlockHeight > signed.expiryHeight
+      ) {
         // Check absence again after reading the tip. The transaction could
         // have been mined in its last valid block between the two reads.
-        const status = await getAuthorizationTransactionStatus(receipt, context);
+        const status = await getAuthorizationTransactionStatus(
+          receipt,
+          context,
+        );
         return status === 'missing' ? 'expired' : status;
       }
     }
     return 'missing';
   }
+
   const transaction = rpcResult(response);
   if (
     !Number.isSafeInteger(transaction.confirmations) ||
     transaction.confirmations < AUTHORIZATION_MIN_CONFIRMATIONS
   )
     return 'pending';
+
   if (
     transaction.txid !== receipt.txid ||
     Transaction.fromHex(transaction.hex, networks.verus).getId() !==
@@ -152,6 +180,7 @@ export const getAuthorizationTransactionStatus = async (
       'The confirmed transaction does not match the saved authorization update.',
     );
   }
+
   const block = rpcResult(
     await getBlock(receipt.systemId, transaction.blockhash, 1),
   );
@@ -165,6 +194,9 @@ export const getAuthorizationTransactionStatus = async (
     !block.tx?.includes(receipt.txid)
   )
     return 'pending';
+
+  // A reorganization can leave the block available by hash. Look up its
+  // height independently to confirm that the block is still active.
   const active = rpcResult(
     await getBlock(receipt.systemId, String(block.height), 1),
   );
@@ -197,6 +229,7 @@ export const submitAuthorizationIdentityUpdate = async (
   } = options;
   if (!receiptKey)
     throw new Error('An authorization update needs a stable receipt key.');
+
   let job = await getAuthorizationJob(jobId, context);
   const coin = CoinDirectory.getBasicCoinObj(systemID);
   if (!coin?.vrpc_endpoints?.[0])
@@ -209,6 +242,7 @@ export const submitAuthorizationIdentityUpdate = async (
     if (info.chainid !== systemID)
       throw new Error('The endpoint is on a different storage system.');
   }
+
   const identityContext = captureIdentityUpdateContext({
     sessionScope: context.sessionScope,
     signal: context.signal,
@@ -231,14 +265,15 @@ export const submitAuthorizationIdentityUpdate = async (
   const saved = job.transactions?.[receiptKey];
   let expiredRemoval;
   const persist = async receipt => {
-    // The first attempted handoff is the admission deadline evidence. A later
-    // retry/acknowledgement must not replace it with a post-expiry timestamp.
+    // Keep the first attempted handoff time. A later acknowledgement can
+    // arrive after the signed request expires.
     const admittedAt =
       (job.transactions?.[receiptKey]?.txid === receipt.txid &&
         job.transactions[receiptKey].admittedAt) ||
       receipt.admittedAt ||
       (receipt.broadcastAttempted ? Date.now() : undefined);
     const savedReceipt = {...receipt, ...(admittedAt ? {admittedAt} : {})};
+
     job = await updateAuthorizationJob(
       jobId,
       current => ({
@@ -270,6 +305,9 @@ export const submitAuthorizationIdentityUpdate = async (
       context,
     );
   };
+
+  // Build a replacement removal only after the old transaction has expired
+  // and a second lookup has confirmed its absence.
   if (saved) {
     if (saved.systemId !== systemID)
       throw new Error('The saved transaction belongs to a different system.');
@@ -285,13 +323,15 @@ export const submitAuthorizationIdentityUpdate = async (
     if (saved.status === 'submitted' && status === 'pending') return saved;
     if (status === 'expired') expiredRemoval = saved;
   }
+
   if (saved && !expiredRemoval) {
     // A transaction can disappear after a successful handoff. Its exact bytes
     // must pass the durable writer's lookup and admission checks before retry.
     const retained =
       saved.status === 'submitted' ? {...saved, status: 'prepared'} : saved;
-    // Existing receipt reconciliation occurs even after the request expires;
-    // beforeSend still prohibits a fresh handoff after its signed deadline.
+
+    // Reconcile receipts even after request expiry. The handoff checks still
+    // enforce the signed deadline before resending any bytes.
     await broadcastPendingTransactions({
       pendingBroadcast: createPendingBroadcast({
         kind: 'app-authorization',
@@ -325,29 +365,34 @@ export const submitAuthorizationIdentityUpdate = async (
         'An identity changed after authorization review. Review it again.',
       );
     }
+
     const {tx, identity} = await getUpdatableIdentity(systemID, current);
     assertAuthorizationContext(context);
     const updated = definition.changes
       ? buildModifiedIdentity(identity, definition.changes)
       : identity;
-    // A gift transfers every private receiving address; retaining hidden
-    // additional donor addresses would leave part of the gift under donor control.
+
+    // Keep only the reviewed receiving address. Additional private addresses
+    // would leave part of the gift under donor control.
     if (definition.replacePrivateAddresses) {
       updated.privateAddresses = updated.privateAddresses.slice(0, 1);
     }
-    // CMM entries are transaction-local operations, never aggregate history.
+
+    // This transaction carries only the content operations approved in review.
     updated.clearContentMultiMap();
     if (definition.contentmultimap) {
       updated.contentMultiMap = ContentMultiMap.fromJson(
         definition.contentmultimap,
       );
     }
+
     updates.push({
       identity: updated,
       rawIdentityTransaction: tx,
       identityTransactionHeight: current.blockheight,
     });
   }
+
   const keyMap = new Map();
   const keys = [];
   try {
@@ -375,8 +420,8 @@ export const submitAuthorizationIdentityUpdate = async (
       assertAuthorizationContext(context);
     }
 
-    // Shared S can use a wallet key different from U's primary key. Prove the
-    // specifically selected key rather than assuming linkage means ownership.
+    // Shared storage can use a different wallet key from the user identity.
+    // Match the private key to the storage key approved during review.
     const candidates = walletAuthorizationKeys(
       store.getState().authentication.activeAccount,
       !!coin.testnet,
@@ -405,6 +450,7 @@ export const submitAuthorizationIdentityUpdate = async (
       }
       keyMap.set(keyID, pair.toWIF());
     }
+
     for (const wif of options.donorKeys || []) {
       const pair = ECPair.fromWIF(wif, networks.verus);
       keyMap.set(
@@ -412,10 +458,12 @@ export const submitAuthorizationIdentityUpdate = async (
         pair.toWIF(),
       );
     }
+
     keys.push(...keyMap.values());
     if (!keys.length)
       throw new Error('No usable signing keys for this identity.');
-    // Keep unused removal funds on U so later management can use the reserve.
+
+    // Default to the user identity so removal change is available for future fees.
     let changeAddress = options.changeAddress || identityID;
 
     // Existing identities may hold native funds alongside the wallet's keys.
@@ -430,10 +478,17 @@ export const submitAuthorizationIdentityUpdate = async (
       options.fundingUtxos ||
       (await getSpendableUtxos(systemID, systemID, [...fundingAddresses]));
     assertAuthorizationContext(context);
+
     const giftFunding = options.sweepFunding
-      ? prepareAuthorizationGiftFunding(updates, options.giftFunding, utxos, systemID)
+      ? prepareAuthorizationGiftFunding(
+          updates,
+          options.giftFunding,
+          utxos,
+          systemID,
+        )
       : null;
     if (giftFunding) changeAddress = giftFunding.changeAddress;
+
     const built = options.updates
       ? await VrpcProvider.getVerusIdInterface(
           systemID,
@@ -442,10 +497,12 @@ export const submitAuthorizationIdentityUpdate = async (
           parseVdxfObjects: true,
           isTestnet: !!coin.testnet,
           useAllFundingInputs: options.sweepFunding === true,
-          ...(giftFunding ? {
-            currencyTransferOutputs: giftFunding.currencyTransferOutputs,
-            nativeFee: giftFunding.nativeFee,
-          } : {}),
+          ...(giftFunding
+            ? {
+                currencyTransferOutputs: giftFunding.currencyTransferOutputs,
+                nativeFee: giftFunding.nativeFee,
+              }
+            : {}),
         })
       : await createUpdateIdentityTxWithUtxos({
           systemId: systemID,
@@ -457,9 +514,10 @@ export const submitAuthorizationIdentityUpdate = async (
           isTestnet: !!coin.testnet,
         });
     assertAuthorizationContext(context);
+
     if (giftFunding) {
-      // The SDK verifies real prevouts. A reported gift amount must also match
-      // the reviewed split exactly; unexpected change requires a fresh review.
+      // The builder verifies the source outputs. Check the total paid and fee
+      // against the planned gift allocation before showing the fee review.
       const paid = Transaction.fromHex(built.hex, networks.verus).outs.reduce(
         (sum, output) => sum + output.value,
         0,
@@ -469,9 +527,12 @@ export const submitAuthorizationIdentityUpdate = async (
         String(paid) !== giftFunding.allocatedAtomic ||
         built.fundingApproval.nativeFee !== giftFunding.nativeFee
       ) {
-        throw new Error('The verified gift balance changed. Review the gift funding again.');
+        throw new Error(
+          'The verified gift balance changed. Review the gift funding again.',
+        );
       }
     }
+
     const approved = await confirmAuthorizationFees(
       [
         {
@@ -498,6 +559,7 @@ export const submitAuthorizationIdentityUpdate = async (
         new Error('Authorization update cancelled before signing.'),
         {code: 'AUTHORIZATION_FEES_DECLINED'},
       );
+
     const result = await submitReviewedIdentityUpdate({
       built,
       context: identityContext,
@@ -511,8 +573,8 @@ export const submitAuthorizationIdentityUpdate = async (
       },
       beforeSend: async () => {
         assertAuthorizationContext(context);
-        // Record intent before the network call: a crash here is reconciled by
-        // txid, including a grant mined after the request's expiry.
+        // Record the attempt before handoff so reconciliation can find the
+        // transaction by ID even if the wallet exits before acknowledgement.
         await persist({
           ...job.transactions[receiptKey],
           broadcastAttempted: true,
@@ -520,6 +582,7 @@ export const submitAuthorizationIdentityUpdate = async (
         await beforeSend?.();
       },
     });
+
     await persist({
       ...job.transactions[receiptKey],
       status: 'submitted',

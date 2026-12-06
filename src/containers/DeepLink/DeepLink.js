@@ -147,7 +147,7 @@ const DeepLink = (props) => {
       assertRequestNetworkMatchesAccount(activeAccount, request.isTestnet());
     }
 
-    // Bootstrap authorization verifies the delegate before choosing a user ID.
+    // The authorization handshake verifies the delegate before choosing a user ID.
     // In particular, a nested gift may provide the user's first identity.
     if (isAuthorization && signedIn) {
       const existing = await findAuthorizationJob(request, {assertActive: operation.assertActive});

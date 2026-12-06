@@ -829,7 +829,7 @@ it.each(['discovery', 'selected user'])(
 );
 
 it.each([false, true])(
-  'verifies supported bootstrap without a prior grant, with selected profile: %s',
+  'verifies the authorization handshake without a prior grant, with selected profile: %s',
   async profileSelected => {
     const request = createAppAuthorizationRequest({
       appID,
@@ -855,7 +855,7 @@ it.each([false, true])(
     if (!profileSelected) mockState.authentication.activeAccount = null;
     await expect(
       assertSignedRequestAuthorization(request),
-    ).resolves.toMatchObject({bootstrap: true});
+    ).resolves.toMatchObject({handshake: true});
     expect(mockLoadCredentials).not.toHaveBeenCalled();
     expect(mockIndependent).not.toHaveBeenCalled();
     expect(mockReadServiceData).not.toHaveBeenCalled();

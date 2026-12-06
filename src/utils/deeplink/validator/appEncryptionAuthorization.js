@@ -162,11 +162,17 @@ const authorize = async (
     initialState.authentication.activeAccount?.keys || {},
   );
   const reviewedRequest = request.toBuffer?.().toString('hex');
-  const bootstrap = hasAppAuthorizationRequest(request);
-  if (context.requireDelegatorGrant && (bootstrap || !request.hasAppOrDelegatorID() || !selectedIdentity))
+  const isHandshake = hasAppAuthorizationRequest(request);
+
+  if (
+    context.requireDelegatorGrant &&
+    (isHandshake || !request.hasAppOrDelegatorID() || !selectedIdentity)
+  ) {
     throw new Error(NO_CURRENT_APP_APPROVAL);
+  }
+
   const needsProfile =
-    selectedIdentity != null || (!bootstrap && request.hasAppOrDelegatorID());
+    selectedIdentity != null || (!isHandshake && request.hasAppOrDelegatorID());
   const assertActive = () => {
     context.assertActive?.();
 
@@ -227,10 +233,9 @@ const authorize = async (
     authorizationRelatedSource(systemID, source, context);
   const resolveSystem = systemID => sourceForSystem(systemID).client;
 
-  // Bootstrap is the only scoped request admitted without an existing grant.
-  // The SDK enforces exact detail ordering, expiry, current D signers and A's
-  // effective profile guard before the wallet opens keys or claims a gift.
-  if (bootstrap) {
+  // The handshake establishes the first grant. The SDK checks the signed
+  // request, delegate signers and app policy before the wallet opens any keys.
+  if (isHandshake) {
     if (
       !(await client.verifyGenericRequest(
         request,
@@ -283,7 +288,7 @@ const authorize = async (
     return {
       coinObj,
       appScopeID: identityAddress(request.appOrDelegatorID.toIAddress()),
-      bootstrap: true,
+      handshake: true,
     };
   }
 
