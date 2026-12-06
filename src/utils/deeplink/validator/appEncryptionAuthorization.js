@@ -11,6 +11,8 @@ import {
   inspectAuthorizationSigners,
   loadIdentityRevision,
   validateAuthenticationExpiry,
+  verifyAppDelegatorState,
+  verifyDelegatedAppAuthorization,
 } from 'verusid-ts-client';
 import store from '../../../store';
 import {
@@ -138,6 +140,102 @@ const requiredAuthorities = (result, keys, exclusive = false) => {
   // the identity's ordinary signing threshold is lower.
   return {addresses, threshold: exclusive ? addresses.size : threshold};
 };
+
+const signedDelegateHeight = async (source, request) => {
+  const {height} = await source.client.getSignatureInfo(
+    request.signature.identityID.toIAddress(),
+    request.signature.signatureAsVch.toString('base64'),
+    source.systemID,
+  );
+
+  // Height zero means "current" to getidentity and cannot prove past authority.
+  if (!Number.isSafeInteger(height) || height <= 0 || height > 2147483647) {
+    throw new Error('Invalid request signature height.');
+  }
+
+  return height;
+};
+
+const grantControlChecks = (view, constraints, context, systemID) => ({
+  verifyUserControl: async user => {
+    const current = await assertIndependentIdentityControl(user, context);
+    await assertAuthorizationCredentialsCurrent(view, context);
+    return appEncryptionIdentityMatchesConstraints(constraints, {
+      ...user,
+      parentID: current.identity.parent,
+    });
+  },
+  verifyStorageControl: async (binding, appKeyIDs) => {
+    await assertAuthorizationStorageControl(binding, appKeyIDs, context, systemID);
+    return true;
+  },
+});
+
+// A frozen response can be delivered after its request deadline. Recheck the
+// effective approval before releasing the bytes the user already signed.
+export const assertPreparedAppEncryptionGrant = (request, user, context, grantID) =>
+  withAuthorizationReadScope({...context, authorizationSources: undefined}, async scoped => {
+    const delegate = {
+      identityID: request.signature.identityID.toIAddress(),
+      systemID: request.signature.systemID.toIAddress(),
+    };
+    const app = {
+      identityID: request.appOrDelegatorID.toIAddress(),
+      systemID: request.getDelegatorSystemID(),
+    };
+
+    const source = authorizationSource(delegate.systemID, scoped);
+    const appSource = authorizationRelatedSource(app.systemID, source, scoped);
+    const height = await signedDelegateHeight(source, request);
+    const [signed, current, delegator] = await Promise.all([
+      loadIdentityRevision(source, delegate, height),
+      loadIdentityRevision(source, delegate),
+      assertAppDelegatorProfileSupportedV1(appSource, app),
+    ]);
+
+    const view = await loadAuthorizationCredentials(user, scoped);
+    await assertAppEncryptionUser(request, user, scoped, view.identity);
+
+    const valid = await verifyDelegatedAppAuthorization({
+      user,
+      delegate,
+      appID: app.identityID,
+      delegatorSystemID: app.systemID,
+      rootSystemID: source.rootSystemID,
+      records: grantID == null
+        ? view.records
+        : view.records.filter(entry => entry.record.data.grantID === grantID),
+      ...grantControlChecks(
+        view,
+        getAppEncryptionIdentityConstraints(request),
+        scoped,
+        delegate.systemID,
+      ),
+      // The enclosing read scope checks this profile again at handoff.
+      verifyDelegatorProfile: () => delegator,
+      verifyAuthority: credential => {
+        // Credential loading already resolved the original grant revisions.
+        const original = view.grants.find(entry =>
+          entry.record.data.grantID === credential.data.grantID &&
+          entry.identities?.delegateID === delegate.identityID &&
+          entry.identities?.appID === app.identityID,
+        )?.identities;
+
+        if (
+          original &&
+          verifyAppDelegatorState(original.delegator, delegator) &&
+          inspectAuthorizationSigners(request, signed, current, original.delegate).valid
+        ) {
+          return original;
+        }
+      },
+    });
+
+    scoped.assertActive();
+    if (!valid) throw new Error(NO_CURRENT_APP_APPROVAL);
+
+    return valid.record;
+  });
 
 const authorize = async (
   request,
@@ -298,18 +396,8 @@ const authorize = async (
   let signingIdentity = signer;
 
   if (request.hasAppOrDelegatorID()) {
-    const {height} = await client.getSignatureInfo(
-      signerID,
-      request.signature.signatureAsVch.toString('base64'),
-      coinObj.system_id,
-    );
+    const height = await signedDelegateHeight(source, request);
     assertActive();
-
-    // Height zero means "current" to getidentity; it cannot prove past authority.
-    if (!Number.isSafeInteger(height) || height <= 0 || height > 2147483647) {
-      throw new Error('Invalid request signature height.');
-    }
-
     signingIdentity = identityResult(
       await source.rpc.getIdentity(signerID, height),
     );
@@ -516,27 +604,7 @@ const authorize = async (
           rootSystemID: source.rootSystemID,
           records: view.records,
           verifyFreshness: context.verifyFreshness,
-          verifyUserControl: async currentUser => {
-            guardedContext.assertActive();
-            const current = await assertIndependentIdentityControl(
-              currentUser,
-              guardedContext,
-            );
-            await assertAuthorizationCredentialsCurrent(view, guardedContext);
-            return appEncryptionIdentityMatchesConstraints(constraints, {
-              ...currentUser,
-              parentID: current.identity.parent,
-            });
-          },
-          verifyStorageControl: async (binding, appKeyIDs) => {
-            await assertAuthorizationStorageControl(
-              binding,
-              appKeyIDs,
-              guardedContext,
-              coinObj.system_id,
-            );
-            return true;
-          },
+          ...grantControlChecks(view, constraints, guardedContext, coinObj.system_id),
         });
         guardedContext.assertActive();
         if (!valid) throw new Error(NO_CURRENT_APP_APPROVAL);

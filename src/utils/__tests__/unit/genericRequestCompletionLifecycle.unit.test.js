@@ -3,6 +3,7 @@ let mockSignerSystemID;
 let mockScopedRequest;
 let mockResponseUris;
 const mockLoadDelegatedResponse = jest.fn();
+const mockGrantCheck = jest.fn();
 const mockExperimentalGate = jest.fn();
 const mockDispatch = jest.fn();
 const mockEncrypt = jest.fn();
@@ -53,6 +54,11 @@ jest.mock('../../deeplink/genericResponse/encryptGenericResponseDetails', () => 
 jest.mock('../../deeplink/genericResponse/prepareGenericResponseForSigning', () => ({prepareGenericResponseForSigning: jest.fn()}));
 jest.mock('verusid-ts-client', () => ({hasAppAuthorizationRequest: () => false}));
 jest.mock('../../appAuthorization/delegatedOperations', () => ({loadDelegatedResponse: (...args) => mockLoadDelegatedResponse(...args)}));
+jest.mock('../../appAuthorization/channelScope', () => ({assertAppEncryptionSystem: () => true}));
+jest.mock('../../deeplink/validator/appEncryptionAuthorization', () => ({
+  assertPreparedAppEncryptionGrant: (...args) => mockGrantCheck(...args),
+  assertAppEncryptionAuthorization: jest.fn(),
+}));
 jest.mock('../../deeplink/experimentalDeeplinks', () => ({assertExperimentalGenericRequestAllowed: (...args) => mockExperimentalGate(...args)}));
 jest.mock('../../deeplink/genericResponse/responseDeliverySecurity', () => ({assertNoPlaintextAppEncryptionResponse: jest.fn(), assertSecurePostResponseUri: value => value}));
 jest.mock('../../deeplink/validator/authenticationRequestValidator', () => ({performAfterAuthenticationExpiryCheck: (_, operation) => operation(), signAfterAuthenticationExpiryCheck: (_, operation) => operation()}));
@@ -103,6 +109,7 @@ beforeEach(() => {
   mockResponseUris = [{type: 1, getUriString: () => 'https://example.invalid/response'}];
   mockLoadDelegatedResponse.mockReset().mockResolvedValue(null);
   mockExperimentalGate.mockReset();
+  mockGrantCheck.mockReset().mockResolvedValue(undefined);
   mockCoinLookup.mockReturnValue({id: 'VRSC', system_id: mockSignerSystemID});
   mockState = {authentication: {signedIn: true, activeAccount: {accountHash: 'account'}, sessionEpoch: 1},
     deeplink: {id: 'generic', data: 'aa', requestId: 1, passthrough: {pendingDeeplinkId: 'saved-gift'}}};
@@ -174,14 +181,14 @@ it.each([false, true])('retains the final signed response for manual export with
   expect(mockPost).not.toHaveBeenCalled();
   expect(mockMarkComplete).not.toHaveBeenCalled();
   expect(navigation.dispatch).not.toHaveBeenCalled();
-  const copy = view.root.findByProps({accessibilityLabel: 'Copy signed response'});
-  act(() => copy.props.onPress());
+  const copy = () => view.root.findByProps({accessibilityLabel: 'Copy signed response'}).props.onPress();
+  await act(async () => copy());
   expect(require('react-native').Clipboard.setString).toHaveBeenCalledWith(bytes.toString('hex'));
   require('react-native').Clipboard.setString.mockClear();
   mockExperimentalGate.mockImplementation(() => {
     throw new Error('Experimental requests disabled.');
   });
-  act(() => copy.props.onPress());
+  await act(async () => copy());
   expect(require('react-native').Clipboard.setString).not.toHaveBeenCalled();
   expect(mockAlert).toHaveBeenCalledWith('Error', 'Experimental requests disabled.');
   const done = view.root.findByType('GradientButton');
@@ -191,6 +198,34 @@ it.each([false, true])('retains the final signed response for manual export with
   expect(mockVerify).toHaveBeenCalledTimes(1);
   expect(mockMarkComplete).toHaveBeenCalledWith('saved-gift');
   expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['callback', true], ['clipboard', true], ['callback', false], ['clipboard', false],
+])('blocks a revoked grant at %s handoff (restored=%s)', async (handoff, restored) => {
+  const clipboard = require('react-native').Clipboard;
+  mockScopedRequest = true;
+  if (handoff === 'clipboard') mockResponseUris = [];
+  // A freshly signed delegated response first becomes durable during signing.
+  mockLoadDelegatedResponse.mockResolvedValue(new GenericResponse());
+  if (!restored) mockLoadDelegatedResponse.mockResolvedValueOnce(null);
+  const {view, complete} = mount();
+
+  if (handoff === 'clipboard') {
+    await act(async () => complete());
+  }
+  mockGrantCheck.mockRejectedValue(new Error('Grant revoked'));
+  const submit = handoff === 'clipboard'
+    ? view.root.findByProps({accessibilityLabel: 'Copy signed response'}).props.onPress
+    : complete;
+  await act(async () => submit());
+
+  expect(mockGrantCheck).toHaveBeenCalledTimes(1);
+  expect(mockAlert).toHaveBeenCalledWith('Error', 'Grant revoked');
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(clipboard.setString).not.toHaveBeenCalled();
+  expect(mockSign).toHaveBeenCalledTimes(restored ? 0 : 1);
+  expect(mockMarkComplete).not.toHaveBeenCalled();
 });
 
 it('does not deliver a restored response after experimental requests are disabled during verification', async () => {

@@ -27,8 +27,10 @@ import {
   verifyAppDelegatorState,
 } from 'verusid-ts-client';
 import store from '../../store';
+import {assertShieldedSeedConfigured} from '../crypto/getKeyMaterial';
 import {refreshLinkedIdentityWallet} from '../identityManagement/unlinkAfterUpdate';
 import {assertExperimentalGenericRequestAllowed} from '../deeplink/experimentalDeeplinks';
+import {assertPreparedAppEncryptionGrant} from '../deeplink/validator/appEncryptionAuthorization';
 import {
   assertAppEncryptionSystem,
   assertAppEncryptionUser,
@@ -416,9 +418,16 @@ const assertReviewedPlanCanSubmit = (jobId, context, pendingSystemID) =>
     await assertApprovedDelegatorCurrent(job, admitted.delegator, context);
   });
 
-// A gift may still belong to its donor. Its reviewed on-chain origin is
-// already known before the combined ownership and grant transaction.
-const assertPlannedChannelUser = (job, context) => {
+const assertGrantWalletReady = (job, context) => {
+  // A resumed plan may already contain encrypted credentials. Require the
+  // profile's own Z seed before submitting that plan too.
+  const {coin} = authorizationSource(job.systemId, context);
+  assertShieldedSeedConfigured(
+    store.getState().authentication.activeAccount,
+    coin.id,
+  );
+
+  // A gift may still belong to its donor. Check its reviewed on-chain origin.
   const user = job.selectedIdentity;
   const update = job.authorizationPlan?.updates?.find(
     item => item.identityID === user?.identityID,
@@ -435,7 +444,7 @@ const resumeGrantSubmission = async (job, context) => {
   const receipt = job.transactions?.[GRANT_RECEIPT_KEY];
   if (!receipt || job.grantConfirmed || receipt.status === 'submitted') return;
 
-  await assertPlannedChannelUser(job, context);
+  await assertGrantWalletReady(job, context);
   await submitAuthorizationIdentityUpdate(
     job.id,
     {
@@ -594,7 +603,7 @@ const submitAuthorizationPlan = async (job, selection, admitted, context) => {
 // Persist the entire approved plan with the first signed transaction. A retry
 // reuses that plan and each chain's receipt, including after an app restart.
 const submitReviewedPlan = async (job, context, jobChanges) => {
-  await assertPlannedChannelUser(job, context);
+  await assertGrantWalletReady(job, context);
   const plan = job.authorizationPlan;
   let changes = jobChanges;
 
@@ -1401,26 +1410,55 @@ const preparedResponseFromJob = async (job, request, context) => {
       );
     }
 
-    await assertAppEncryptionUser(request, signer, context);
+    // The response can outlive its grant, including after a failed first delivery.
+    // Completed jobs retain the grant ID even after the signing plan is discarded.
+    if (!job.grantID) {
+      throw new Error('The saved encryption response has no authorization grant.');
+    }
+
+    const grant = await assertPreparedAppEncryptionGrant(
+      request,
+      signer,
+      context,
+      job.grantID,
+    );
+
+    // The same request can be approved on another device with different storage.
+    // Older completed jobs retained only the delegate revision and storage list.
+    if (
+      !sameRevision(grant.data.delegateRevision, job.approvedDelegate) ||
+      (job.approvedDelegator &&
+        !sameRevision(grant.data.delegatorRevision, job.approvedDelegator)) ||
+      !verifyAppAuthorizationStorageManifest(grant, managementRecords(job), job.systemId)
+    ) {
+      throw new Error('The active grant differs from the approval in this response.');
+    }
   }
 
   return response;
 };
 
-// The export screen loads signed bytes directly from the job.
+// Explicit reads observe the same release and cancellation checks as delivery.
 export const loadPreparedAuthorizationResponse = async (jobId, options) => {
   const context = captureAuthorizationContext(options);
-  const job = await getAuthorizationJob(jobId, context);
-  const response = await preparedResponseFromJob(
-    job,
-    requestForAuthorizationResponse(job),
-    context,
-  );
-  assertAuthorizationContext(context);
-  return response;
+
+  return withAuthorizationJob(jobId, context, async context => {
+    const job = await getAuthorizationJob(jobId, context);
+    const response = await preparedResponseFromJob(
+      job,
+      requestForAuthorizationResponse(job),
+      context,
+    );
+    assertAuthorizationContext(context);
+    return response;
+  });
 };
 
-export const deliverAuthorizationResponse = async (jobId, options) => {
+export const deliverAuthorizationResponse = async (
+  jobId,
+  options,
+  onManualExport,
+) => {
   const context = captureAuthorizationContext(options);
   await prepareAuthorizationResponse(jobId, context);
 
@@ -1432,7 +1470,12 @@ export const deliverAuthorizationResponse = async (jobId, options) => {
     const request = requestForAuthorizationResponse(job);
     const response = await preparedResponseFromJob(job, request, context);
     assertAuthorizationContext(context);
-    await deliverGenericResponse(request, response);
+
+    if (onManualExport && !getGenericResponseUri(request.responseURIs)) {
+      onManualExport(response);
+    } else {
+      await deliverGenericResponse(request, response);
+    }
     assertAuthorizationContext(context);
 
     // Record delivery after the callback returns. A suspended wallet can retry.

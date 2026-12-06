@@ -43,7 +43,6 @@ import {
   cancelAuthorization,
   deliverAuthorizationResponse,
   loadAuthorizationReview,
-  loadPreparedAuthorizationResponse,
   prepareAuthorizationResponse,
   reconcileAuthorizationJob,
 } from '../../../utils/appAuthorization/workflow';
@@ -796,16 +795,10 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       // A finished job already holds the signed response. Retrying delivery
       // never derives another channel, signs again, or submits a transaction.
       if (!canRetryResponse) await prepareAuthorizationResponse(jobId, context);
-      if (review?.hasResponseDestination === false) {
-        const response = await loadPreparedAuthorizationResponse(
-          jobId,
-          context,
-        );
-        assertAuthorizationContext(context);
+      await deliverAuthorizationResponse(jobId, context, response => {
         copyToClipboard(response.toBuffer().toString('hex'));
         setResponseCopied(true);
-      }
-      await deliverAuthorizationResponse(jobId, context);
+      });
     });
   const finish = () => {
     // Leaving never approves an outstanding quote. Subsequent service checks

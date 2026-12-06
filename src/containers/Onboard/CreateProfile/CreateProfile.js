@@ -12,7 +12,6 @@ import {
 } from '../../../actions/actionDispatchers';
 import { useObjectSelector } from '../../../hooks/useObjectSelector';
 import { createProfileFromSeed } from '../../../utils/profile/createProfileFromSeed';
-import {validateMnemonic} from 'bip39';
 
 const CreateProfileStack = createStackNavigator();
 
@@ -48,10 +47,7 @@ export default function CreateProfileStackScreens(props) {
         activeCoinList,
         dispatch,
         testProfile,
-        // A locally created/imported mnemonic supplies both permanent channels
-        // during onboarding. Gift material is never used as the profile seed.
-        // WIF imports still use the existing independent Z-seed setup screen.
-        includeDlightSeed: useSeedAsZ || (authorizationPending && validateMnemonic(seed)),
+        includeDlightSeed: useSeedAsZ,
         useBiometrics,
       });
       created = true;

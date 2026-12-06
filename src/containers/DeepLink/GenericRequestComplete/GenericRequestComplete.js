@@ -42,6 +42,11 @@ import { markPendingDeeplinkComplete } from '../../../utils/deeplink/pendingDeep
 import { prepareGenericResponseForSigning } from '../../../utils/deeplink/genericResponse/prepareGenericResponseForSigning';
 import { encryptGenericResponseDetails } from '../../../utils/deeplink/genericResponse/encryptGenericResponseDetails';
 import {deliverGenericResponse, getGenericResponseUri, isPostResponseUri, isRedirectResponseUri} from '../../../utils/deeplink/genericResponse/deliverGenericResponse';
+import {assertAppEncryptionSystem} from '../../../utils/appAuthorization/channelScope';
+import {
+  assertAppEncryptionAuthorization,
+  assertPreparedAppEncryptionGrant,
+} from '../../../utils/deeplink/validator/appEncryptionAuthorization';
 import {loadDelegatedResponse} from '../../../utils/appAuthorization/delegatedOperations';
 import {getGenericResponseSigner} from '../../../utils/deeplink/genericResponse/ensureGenericResponseSigner';
 import {assertExperimentalGenericRequestAllowed} from '../../../utils/deeplink/experimentalDeeplinks';
@@ -50,6 +55,21 @@ import {
   performAfterAuthenticationExpiryCheck,
   signAfterAuthenticationExpiryCheck,
 } from '../../../utils/deeplink/validator/authenticationRequestValidator';
+
+const checkResponseRelease = async (request, user, restored, context) => {
+  if (request.hasAppOrDelegatorID() && assertAppEncryptionSystem(request, user)) {
+    // Delegated signing saves the response before returning. Wallet-controlled
+    // requests also support encryption, but have no saved delegated operation.
+    if (restored || await loadDelegatedResponse(request, user, context)) {
+      await assertPreparedAppEncryptionGrant(request, user, context);
+    } else {
+      await assertAppEncryptionAuthorization(request, user, context);
+    }
+  }
+
+  context.assertActive();
+  assertExperimentalGenericRequestAllowed(request, store.getState());
+};
 
 const GenericRequestComplete = props => {
   const { requestBufferString, responseBufferString, appEncryptionSessionKey } = props.route.params;
@@ -65,7 +85,7 @@ const GenericRequestComplete = props => {
   const [loading, setLoading] = useState(false);
   const [postFailed, setPostFailed] = useState(false);
   const [txidCopied, setTxidCopied] = useState(false);
-  const [exportResponseHex, setExportResponseHex] = useState(null);
+  const [manualResponse, setManualResponse] = useState(null);
   const [responseCopied, setResponseCopied] = useState(false);
   const txidCopyTimeoutRef = useRef(null);
   const mounted = useRef(true);
@@ -89,7 +109,7 @@ const GenericRequestComplete = props => {
     pending.current = null;
     setLoading(false);
     setPostFailed(false);
-    setExportResponseHex(null);
+    setManualResponse(null);
     setResponseCopied(false);
     return () => { mounted.current = false; };
   }, [source]);
@@ -226,7 +246,7 @@ const GenericRequestComplete = props => {
   };
 
   // Recheck ownership after each async step before signing, delivery, or cleanup.
-  const onComplete = async () => {
+  const onComplete = async (copyResponse = false) => {
     if (!isCurrent() || pending.current) return;
     pending.current = source;
     const assertActive = () => {
@@ -237,7 +257,19 @@ const GenericRequestComplete = props => {
     try {
       setLoading(true);
 
-      if (exportResponseHex) {
+      if (manualResponse) {
+        if (copyResponse) {
+          const {request, user, restored, hex} = manualResponse;
+          await checkResponseRelease(request, user, restored, {
+            sessionScope: source.sessionScope,
+            assertActive,
+          });
+          assertActive();
+          Clipboard.setString(hex);
+          setResponseCopied(true);
+          setLoading(false);
+          return;
+        }
         await markSavedPendingRequestComplete();
         assertActive();
         completeRequest();
@@ -309,23 +341,21 @@ const GenericRequestComplete = props => {
         // ciphertext available until Done; do not silently discard the result.
         assertExperimentalGenericRequestAllowed(request, store.getState());
         assertNoPlaintextAppEncryptionResponse(signedResponse);
-        setExportResponseHex(signedResponse.toBuffer().toString('hex'));
+        setManualResponse({
+          request,
+          user,
+          restored: !!savedResponse,
+          hex: signedResponse.toBuffer().toString('hex'),
+        });
         setLoading(false);
         return;
       }
 
-      if (savedResponse) {
-        // Only delivery is retried. A response prepared while authorized keeps
-        // its original signed ciphertext even after the request has expired.
-        assertExperimentalGenericRequestAllowed(request, store.getState());
-        await deliverGenericResponse(request, savedResponse);
-      } else {
-        await performAfterAuthenticationExpiryCheck(request, () => {
-          assertActive();
-          assertExperimentalGenericRequestAllowed(request, store.getState());
-          return deliverGenericResponse(request, signedResponse);
-        });
-      }
+      await checkResponseRelease(request, user, !!savedResponse, requestContext);
+      assertActive();
+      const deliver = () => deliverGenericResponse(request, signedResponse);
+      if (savedResponse) await deliver();
+      else await performAfterAuthenticationExpiryCheck(request, deliver);
       assertActive();
       await markSavedPendingRequestComplete();
       assertActive();
@@ -393,7 +423,7 @@ const GenericRequestComplete = props => {
           </View>
         )}
 
-        {(responseNotice || exportResponseHex) && (
+        {(responseNotice || manualResponse) && (
           <View style={styles.noticeCard}>
             <MaterialCommunityIcons
               name="information-outline"
@@ -402,7 +432,7 @@ const GenericRequestComplete = props => {
               style={{ marginRight: 8, marginTop: 1 }}
             />
             <Text style={styles.noticeText}>
-              {exportResponseHex
+              {manualResponse
                 ? 'The app did not provide a response destination. Copy the signed response and return it to the app.'
                 : responseNotice}
             </Text>
@@ -412,23 +442,12 @@ const GenericRequestComplete = props => {
 
       {/* Footer actions */}
       <View style={[styles.footer, {paddingBottom: footerBottomPadding}]}>
-        {exportResponseHex && (
+        {manualResponse && (
           <View style={styles.ctaCol}>
             <Button
               mode="outlined"
               accessibilityLabel="Copy signed response"
-              onPress={() => {
-                if (!isCurrent()) return;
-                try {
-                  const request = new GenericRequest();
-                  request.fromBuffer(Buffer.from(requestBufferString, 'hex'));
-                  assertExperimentalGenericRequestAllowed(request, store.getState());
-                  Clipboard.setString(exportResponseHex);
-                  setResponseCopied(true);
-                } catch (error) {
-                  createAlert('Error', error.message || 'Unable to copy response.');
-                }
-              }}
+              onPress={() => onComplete(true)}
             >
               {responseCopied ? 'Copied' : 'Copy response'}
             </Button>
@@ -449,10 +468,10 @@ const GenericRequestComplete = props => {
         )}
         <View style={styles.ctaCol}>
           <GradientButton
-            onPress={onComplete}
+            onPress={() => onComplete()}
             style={styles.completeButton}
           >
-            {exportResponseHex ? 'Done' : 'Complete'}
+            {manualResponse ? 'Done' : 'Complete'}
           </GradientButton>
         </View>
       </View>

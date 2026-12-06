@@ -26,7 +26,6 @@ const COMPLETED_JOB_PAYLOADS = [
   'authorizationPlan',
   'giftDiscovery',
   'expectedGrant',
-  'approvedDelegator',
   'appEncryptionResponse',
 ];
 
@@ -58,8 +57,8 @@ const compactRecords = (records, compact) => {
 };
 
 export const compactCompletedAuthorizationJob = job => {
-  // A frozen response already passed the final grant checks. Delivery and
-  // wallet-card bookkeeping do not require transaction construction data.
+  // Delivery rechecks the grant against the approved identity revisions.
+  // The transaction construction data can be discarded once signing finishes.
   // Cancelled requests may still need their plan for gift/storage recovery.
   const transactionProcessingComplete =
     job.kind === 'removal'
@@ -73,6 +72,10 @@ export const compactCompletedAuthorizationJob = job => {
 
   const compacted = {...job};
   for (const field of COMPLETED_JOB_PAYLOADS) delete compacted[field];
+
+  if (job.approvedDelegator) {
+    compacted.approvedDelegator = retainFields(job.approvedDelegator, ['txid', 'vout']);
+  }
 
   if (job.transactions) {
     compacted.transactions = compactRecords(job.transactions, receipt =>

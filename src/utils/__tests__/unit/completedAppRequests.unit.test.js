@@ -43,7 +43,7 @@ const completedJob = (overrides = {}) => {
     authorizationPlan: {reviewedIdentities: [{identity: {contentmultimap: {}}}]},
     giftDiscovery: {systems: [{claimWif: 'synthetic-gift-key'}]},
     expectedGrant: {g: 'grant'},
-    approvedDelegator: {identity: {contentmultimap: {}}},
+    approvedDelegator: {txid: '33'.repeat(32), vout: 0, identity: {contentmultimap: {}}},
     appEncryptionResponse: {descriptor: {objectdata: 'encrypted-result'}},
     approvedDelegate: {
       txid: '22'.repeat(32),
@@ -83,7 +83,6 @@ it('releases completed handshake payloads while retaining exact retries and app 
     'authorizationPlan',
     'giftDiscovery',
     'expectedGrant',
-    'approvedDelegator',
     'appEncryptionResponse',
   ]) {
     expect(compacted).not.toHaveProperty(field);
@@ -102,6 +101,7 @@ it('releases completed handshake payloads while retaining exact retries and app 
     grantID: job.grantID,
   });
   expect(compacted.selectedIdentity).toBe(job.selectedIdentity);
+  expect(compacted.approvedDelegator).toEqual({txid: '33'.repeat(32), vout: 0});
   expect(compacted.storageBindings).toBe(job.storageBindings);
   expect(compacted.transactions.grant).toEqual({
     systemId: 'test-system',

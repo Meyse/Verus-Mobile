@@ -17,6 +17,7 @@ const mockIndependent = jest.fn();
 const mockFreshView = jest.fn();
 const mockSignerEvidence = jest.fn();
 const mockSigningKeys = jest.fn();
+const mockRecheckGrant = jest.fn();
 const mockLoadIdentity = jest.fn();
 const mockLoadRevision = jest.fn();
 const mockLoadCredentials = jest.fn();
@@ -46,6 +47,9 @@ jest.mock('../../appAuthorization/plan', () => ({
   assertAuthorizationPlanCurrent: (...args) => mockPlanCurrent(...args),
   reconcileAuthorizationGift: (...args) => mockRecoverGift(...args),
   recordAuthorizationStorageIdentities: (...args) => mockRecordStorage(...args),
+}));
+jest.mock('../../deeplink/validator/appEncryptionAuthorization', () => ({
+  assertPreparedAppEncryptionGrant: (...args) => mockRecheckGrant(...args),
 }));
 jest.mock('../../identityManagement/unlinkAfterUpdate', () => ({
   refreshLinkedIdentityWallet: jest.fn(),
@@ -162,6 +166,7 @@ const {
   AppAuthorizationOutcome,
   SaplingPaymentAddress,
 } = require('verus-typescript-primitives');
+const {DLIGHT_PRIVATE} = require('../../constants/intervalConstants');
 const {
   createAuthorizationJob,
   createAuthorizationMaintenanceJob,
@@ -237,6 +242,11 @@ const begin = async options => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRecheckGrant.mockReset().mockImplementation(async (request, signer, context, grantID) => {
+    const {assertAppEncryptionUser} = require('../../appAuthorization/channelScope');
+    await assertAppEncryptionUser(request, signer, context, mockResponseSigner);
+    return mockView.grants.find(entry => entry.record.data.grantID === grantID)?.record;
+  });
   mockReviewedRevisions = new Map();
   mockReadScope
     .mockReset()
@@ -245,7 +255,7 @@ beforeEach(() => {
   mockState = {
     authentication: {
       signedIn: true,
-      activeAccount: {accountHash: 'alice'},
+      activeAccount: {accountHash: 'alice', keys: {VRSC: {[DLIGHT_PRIVATE]: {}}}},
       sessionEpoch: 1,
     },
     settings: {
@@ -1427,7 +1437,7 @@ it('saves only the final response and compact receipts in the response preparati
   expect(saved.status).toBe('response_ready');
   expect(saved.appEncryptionResponse).toBeUndefined();
   expect(saved.authorizationPlan).toBeUndefined();
-  expect(saved.approvedDelegator).toBeUndefined();
+  expect(saved.approvedDelegator).toEqual({txid: mockDelegator.txid, vout: mockDelegator.vout});
   expect(saved.expectedGrant).toBeUndefined();
   expect(saved.transactions.grant.rawTx).toBeUndefined();
   expect(saved.responseHex).toBeTruthy();
@@ -1920,7 +1930,7 @@ it('does not freeze a response signed with keys from an outdated user revision',
   expect((await getAuthorizationJob(job.id)).responseHex).toBeUndefined();
 });
 
-const beginCombinedCompletion = async () => {
+const beginCombinedCompletion = async (options = {}) => {
   const {
     AppEncryptionRequestDetails,
     SaplingPaymentAddress,
@@ -1931,6 +1941,7 @@ const beginCombinedCompletion = async () => {
     pkD: Buffer.alloc(32, 2),
   });
   const job = await begin({
+    ...options,
     encryptResponseToAddress: recipient,
     appEncryption: new AppEncryptionRequestDetails({
       requestID: CompactIAddressObject.fromAddress(address(4)),
@@ -2018,6 +2029,55 @@ it('returns both results and reuses the exact signed combined response after a f
   expect(
     mockDeliver.mock.calls.map(([, reply]) => reply.toBuffer().toString('hex')),
   ).toEqual([saved.responseHex, saved.responseHex]);
+});
+
+it.each(['callback', 'manual export'])(
+  'withholds a frozen channel when its grant is revoked before %s',
+  async destination => {
+    const responseURIs = destination === 'callback'
+      ? [ResponseURI.fromUriString('https://example.com/response')]
+      : [];
+    const {job, request} = await beginCombinedCompletion({responseURIs});
+    mockConfirm.mockResolvedValue(true);
+    await prepareAuthorizationResponse(job.id);
+    const saved = await getAuthorizationJob(job.id);
+
+    // Compaction keeps the original grant ID after discarding the signing plan.
+    expect(saved.authorizationPlan).toBeUndefined();
+    mockRecheckGrant.mockRejectedValue(new Error('The grant was revoked.'));
+    const exportResponse = jest.fn();
+    await expect(deliverAuthorizationResponse(job.id, {}, exportResponse))
+      .rejects.toThrow('revoked');
+    await expect(loadPreparedAuthorizationResponse(job.id)).rejects.toThrow('revoked');
+
+    const [checkedRequest, signer, , grantID] = mockRecheckGrant.mock.calls[0];
+    expect(checkedRequest.toBuffer()).toEqual(request.toBuffer());
+    expect(signer).toMatchObject(user);
+    expect(grantID).toBe(saved.grantID);
+    expect(mockDeliver).not.toHaveBeenCalled();
+    expect(exportResponse).not.toHaveBeenCalled();
+    expect((await getAuthorizationJob(job.id)).status).toBe('response_ready');
+  },
+);
+
+it('matches a frozen channel to the reviewed grant and supports older compacted jobs', async () => {
+  const {job} = await beginCombinedCompletion();
+  mockConfirm.mockResolvedValue(true);
+  await prepareAuthorizationResponse(job.id);
+  const saved = await getAuthorizationJob(job.id);
+  const original = mockView.grants[0].record;
+  const revised = new AuthorizationCredential({
+    ...original.data,
+    delegatorRevision: {txid: '77'.repeat(32), vout: 0},
+  });
+
+  mockRecheckGrant.mockResolvedValueOnce(revised);
+  await expect(loadPreparedAuthorizationResponse(job.id)).rejects.toThrow('active grant differs');
+
+  // Earlier versions discarded the delegator outpoint after signing.
+  await updateAuthorizationJob(job.id, {approvedDelegator: undefined});
+  const response = await loadPreparedAuthorizationResponse(job.id);
+  expect(response.toBuffer().toString('hex')).toBe(saved.responseHex);
 });
 
 it('does not release a bundled response if the grant disappears during channel derivation', async () => {
@@ -2231,6 +2291,14 @@ it('approves gifted U/S and the encrypted grant as one batch without a separate 
   expect(saved.expectedGrant).toEqual(mockGrant.toPayload());
 });
 
+it('requires the current profile’s Z seed before submitting a grant', async () => {
+  const {job, selection} = await beginApprovalWithStorage();
+  mockState.authentication.activeAccount.keys = {};
+
+  await expect(approveAuthorization(job.id, selection)).rejects.toThrow('No Z');
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
+
 it('batches existing U grant and S changes using ordinary wallet credentials', async () => {
   const {job, selection} = await beginApprovalWithStorage();
   await approveAuthorization(job.id, selection);
@@ -2250,6 +2318,15 @@ it('retries a prepared authorization receipt without rebuilding the gift or its 
   await updateAuthorizationJob(job.id, {
     transactions: {grant: {...saved.transactions.grant, status: 'prepared'}},
   });
+
+  // The saved ciphertext alone cannot authorize a retry without a Z seed.
+  const {activeAccount} = mockState.authentication;
+  const keys = activeAccount.keys;
+  activeAccount.keys = {};
+  await expect(approveAuthorization(job.id, selection)).rejects.toThrow('No Z');
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+
+  activeAccount.keys = keys;
   await approveAuthorization(job.id, {
     selectedIdentity: {identityID: address(8), systemID: user.systemID},
   });

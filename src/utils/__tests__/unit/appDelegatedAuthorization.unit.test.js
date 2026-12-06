@@ -36,6 +36,7 @@ import {
 } from 'verus-typescript-primitives';
 import {
   assertAppEncryptionAuthorization,
+  assertPreparedAppEncryptionGrant,
   assertSignedRequestAuthorization,
   withAppEncryptionSigningKeys,
 } from '../../deeplink/validator/appEncryptionAuthorization';
@@ -345,8 +346,8 @@ beforeEach(() => {
       identities: {
         appID,
         delegateID,
-        delegate: mockOriginal,
-        delegator: mockApp,
+        delegate: {...mockOriginal, systemID},
+        delegator: {...mockApp, systemID},
       },
       source: {
         ...user,
@@ -363,6 +364,30 @@ beforeEach(() => {
     if (signKey) signKey(userKey);
     return userRevision;
   });
+});
+
+it('rechecks the effective grant for a prepared response after its request expires', async () => {
+  const request = signedRequest([retainedKey]);
+  const grant = mockRecords[0].record;
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60 * 60 * 1000);
+
+  await expect(assertPreparedAppEncryptionGrant(request, user, {}, grant.data.grantID))
+    .resolves.toEqual(grant);
+  await expect(assertPreparedAppEncryptionGrant(request, user, {}, '22'.repeat(32)))
+    .rejects.toThrow(/no current app approval/i);
+
+  mockRecords = [];
+  await expect(assertPreparedAppEncryptionGrant(request, user, {}))
+    .rejects.toThrow(/no current app approval/i);
+});
+
+it.each(['delegate', 'app'])('withholds a prepared key when the %s signing authority changes', async who => {
+  const request = signedRequest([retainedKey]);
+  if (who === 'delegate') mockCurrent = revision(delegateID, [addedKey], '22'.repeat(32), 110);
+  else mockApp = revision(appID, [userKey], '33'.repeat(32), 110);
+
+  await expect(assertPreparedAppEncryptionGrant(request, user, {}))
+    .rejects.toThrow(/no current app approval/i);
 });
 
 it('admits an external app only after finding a verified grant in a linked identity', async () => {

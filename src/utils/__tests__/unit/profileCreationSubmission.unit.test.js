@@ -76,12 +76,15 @@ describe('profile creation submissions', () => {
     return renderer.root.findByType('CreateWallet').props.createProfile;
   };
 
-  it('sets up permanent shielded keys from the user mnemonic during authorization onboarding', async () => {
+  it.each([false, true])('honors useSeedAsZ=%s during authorization onboarding', async useSeedAsZ => {
     mockState.deeplink = {passthrough: {resumeAuthorizationAfterSetup: true}};
     const seed = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
     const submit = renderProfile();
-    await act(async () => submit(seed, false, false));
-    expect(mockCreateProfileFromSeed).toHaveBeenCalledWith(expect.objectContaining({seed, includeDlightSeed: true}));
+    await act(async () => submit(seed, false, useSeedAsZ));
+
+    expect(mockCreateProfileFromSeed).toHaveBeenCalledWith(
+      expect.objectContaining({seed, includeDlightSeed: useSeedAsZ}),
+    );
   });
 
   it('starts only one creation for repeated callbacks before the next render', async () => {

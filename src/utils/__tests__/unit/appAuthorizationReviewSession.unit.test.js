@@ -10,7 +10,6 @@ const mockScrollTo = jest.fn();
 const mockPrepareResponse = jest.fn();
 const mockDeliverResponse = jest.fn();
 const mockCancel = jest.fn();
-const mockLoadPreparedResponse = jest.fn();
 const mockCopy = jest.fn();
 let mockIdentities;
 
@@ -92,8 +91,6 @@ jest.mock('../../appAuthorization/workflow', () => ({
   prepareAuthorizationResponse: (...args) => mockPrepareResponse(...args),
   deliverAuthorizationResponse: (...args) => mockDeliverResponse(...args),
   cancelAuthorization: (...args) => mockCancel(...args),
-  loadPreparedAuthorizationResponse: (...args) =>
-    mockLoadPreparedResponse(...args),
 }));
 jest.mock('../../appAuthorization/gift', () => ({
   loadAuthorizationGift: (...args) => mockLoadGift(...args),
@@ -246,9 +243,6 @@ beforeEach(() => {
         canNotifyCancellation: !!selectedIdentity,
       };
     });
-  mockLoadPreparedResponse
-    .mockReset()
-    .mockResolvedValue({toBuffer: () => Buffer.from('frozen-response')});
   mockLoadGift.mockReset().mockResolvedValue({
     identities: [],
     currencies: [],
@@ -1586,7 +1580,10 @@ it('copies the frozen signed response explicitly when the app provides no respon
   await mount();
   expect(button('Notify app')).toBeUndefined();
   expect(mockCopy).not.toHaveBeenCalled();
-  expect(mockLoadPreparedResponse).not.toHaveBeenCalled();
+  expect(mockDeliverResponse).not.toHaveBeenCalled();
+  mockDeliverResponse.mockImplementationOnce(async (_jobId, _context, exportResponse) => {
+    exportResponse({toBuffer: () => Buffer.from('frozen-response')});
+  });
   mockLoadReview.mockResolvedValue({
     ...initialReview,
     status: 'complete',
