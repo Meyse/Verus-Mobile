@@ -29,11 +29,13 @@ import { getAppEncryptionSessionKey } from '../../../utils/deeplink/appEncryptio
 import { CoinDirectory } from '../../../utils/CoinData/CoinDirectory';
 import { signGenericResponse } from '../../../utils/api/channels/vrpc/callCreators';
 import {
+  AuthenticationResponseOrdinalVDXFObject,
   GenericRequest,
   GenericResponse,
   IDENTITY_UPDATE_RESPONSE_VDXF_KEY,
   VERUS_MOBILE_GENERIC_REQUEST_HANDLER_ID,
 } from 'verus-typescript-primitives';
+import {requestsStorageIdentities} from 'verusid-ts-client';
 import { verifyGenericResponse } from '../../../utils/api/channels/vrpc/requests/verifyGenericResponse';
 import { createAlert, resolveAlert } from '../../../actions/actions/alert/dispatchers/alert';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
@@ -46,6 +48,7 @@ import {assertAppEncryptionSystem} from '../../../utils/appAuthorization/channel
 import {
   assertAppEncryptionAuthorization,
   assertPreparedAppEncryptionGrant,
+  getStorageLoginResponse,
 } from '../../../utils/deeplink/validator/appEncryptionAuthorization';
 import {loadDelegatedResponse} from '../../../utils/appAuthorization/delegatedOperations';
 import {getGenericResponseSigner} from '../../../utils/deeplink/genericResponse/ensureGenericResponseSigner';
@@ -56,8 +59,14 @@ import {
   signAfterAuthenticationExpiryCheck,
 } from '../../../utils/deeplink/validator/authenticationRequestValidator';
 
-const checkResponseRelease = async (request, user, restored, context) => {
-  if (request.hasAppOrDelegatorID() && assertAppEncryptionSystem(request, user)) {
+const checkResponseRelease = async (request, user, restored, context, storageDigest) => {
+  if (requestsStorageIdentities(request)) {
+    // The list may change while encrypting, signing, or waiting for the user to copy the reply.
+    const current = await getStorageLoginResponse(request, user, context);
+    if (!current.toSha256().equals(storageDigest)) {
+      throw new Error('The authorized storage identities changed. Reopen the sign-in request.');
+    }
+  } else if (request.hasAppOrDelegatorID() && assertAppEncryptionSystem(request, user)) {
     // Delegated signing saves the response before returning. Wallet-controlled
     // requests also support encryption, but have no saved delegated operation.
     if (restored || await loadDelegatedResponse(request, user, context)) {
@@ -259,11 +268,11 @@ const GenericRequestComplete = props => {
 
       if (manualResponse) {
         if (copyResponse) {
-          const {request, user, restored, hex} = manualResponse;
+          const {request, user, restored, hex, storageDigest} = manualResponse;
           await checkResponseRelease(request, user, restored, {
             sessionScope: source.sessionScope,
             assertActive,
-          });
+          }, storageDigest);
           assertActive();
           Clipboard.setString(hex);
           setResponseCopied(true);
@@ -300,7 +309,20 @@ const GenericRequestComplete = props => {
         : null;
       assertActive();
 
+      let storageDigest;
       if (!savedResponse) {
+        if (requestsStorageIdentities(request)) {
+          const detail = response.details[0];
+          if (response.details.length !== 1 || !(detail instanceof AuthenticationResponseOrdinalVDXFObject)) {
+            throw new Error('Expected a basic sign-in response for storage discovery.');
+          }
+
+          // Populate the local response immediately before encryption, keeping the IDs out of navigation state.
+          detail.data = await getStorageLoginResponse(request, user, requestContext);
+          assertActive();
+          storageDigest = detail.data.toSha256();
+        }
+
         await encryptGenericResponseDetails({ request, response });
         assertActive();
         prepareGenericResponseForSigning({
@@ -345,13 +367,14 @@ const GenericRequestComplete = props => {
           request,
           user,
           restored: !!savedResponse,
+          storageDigest,
           hex: signedResponse.toBuffer().toString('hex'),
         });
         setLoading(false);
         return;
       }
 
-      await checkResponseRelease(request, user, !!savedResponse, requestContext);
+      await checkResponseRelease(request, user, !!savedResponse, requestContext, storageDigest);
       assertActive();
       const deliver = () => deliverGenericResponse(request, signedResponse);
       if (savedResponse) await deliver();

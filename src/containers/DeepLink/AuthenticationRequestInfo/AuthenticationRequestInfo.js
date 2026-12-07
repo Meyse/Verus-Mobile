@@ -1293,6 +1293,11 @@ const AuthenticationRequestInfo = props => {
                       ? 'Required to continue'
                       : 'Sign in to select identity'}
                   </Text>
+                  {details.returnStorageIdentities() && (
+                    <Text style={styles.targetAddress}>
+                      Signing in shares this identity’s approved storage IDs and their systems with the app.
+                    </Text>
+                  )}
                 </View>
                 {signedIn && (
                   <MaterialCommunityIcons

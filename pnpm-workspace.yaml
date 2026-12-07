@@ -7,9 +7,9 @@ autoInstallPeers: false
 
 overrides:
   "@bitgo/utxo-lib": "github:VerusCoin/BitGoJS#1603126ee9b19d922b76050ed5965b7bc9bd0fa7"
-  verus-typescript-primitives: "github:VerusCoin/verus-typescript-primitives#d65941b7abb9df06eb5b3e87a4dabf223debbf74"
+  verus-typescript-primitives: "github:VerusCoin/verus-typescript-primitives#4e086099d9f0ee91e198c890a06b6caff046052e"
   verusd-rpc-ts-client: "github:VerusCoin/verusd-rpc-ts-client#f3dcd552d6940422e875f8f657ee3d8e2097b37b"
-  verusid-ts-client: "github:VerusCoin/verusid-ts-client#5693449cbfd1574b173ecf311f53e2be7b824a41"
+  verusid-ts-client: "github:VerusCoin/verusid-ts-client#59d85f157ae78606e2523266bfc20c519762ddd0"
   word-wrap: "1.2.4"
   bs58check: "2.1.2"
   braces: "3.0.3"

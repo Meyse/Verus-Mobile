@@ -1043,12 +1043,13 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
             {review.appEncryption && !closed && !frozen && !feeReview && !preparingPayment && (
               <View style={styles.card}>
                 <Text accessibilityRole="header" style={styles.subtitle}>
-                  Private app messages
+                  Encrypted app channel
                 </Text>
                 <Text style={styles.body}>
-                  {review.appEncryption?.returnESK
-                    ? 'Share this app’s encryption channel keys, including its spending key, so it can encrypt and read data in this channel.'
-                    : 'Share a private encryption address and viewing keys so the app can encrypt and read your messages.'}
+                  The app receives the channel address and viewing keys so it can
+                  encrypt and read data for storage or sharing.
+                  {review.appEncryption.returnESK &&
+                    ' It also receives the spending key and can spend funds sent to the channel address.'}
                 </Text>
                 <Text style={styles.secondary}>
                   Your wallet seed stays in your wallet. Channel keys are sent

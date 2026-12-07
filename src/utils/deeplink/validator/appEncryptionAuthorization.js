@@ -1,6 +1,7 @@
 import {ECPair, networks} from '@bitgo/utxo-lib';
 import {
   AuthenticationRequestOrdinalVDXFObject,
+  AuthenticationResponseDetails,
   AuthorizationCredential,
   fromBase58Check,
   I_ADDR_VERSION,
@@ -10,6 +11,7 @@ import {
   hasAppAuthorizationRequest,
   inspectAuthorizationSigners,
   loadIdentityRevision,
+  requestsStorageIdentities,
   validateAuthenticationExpiry,
   verifyAppDelegatorState,
   verifyDelegatedAppAuthorization,
@@ -261,6 +263,8 @@ const authorize = async (
   );
   const reviewedRequest = request.toBuffer?.().toString('hex');
   const isHandshake = hasAppAuthorizationRequest(request);
+  const storageLogin = requestsStorageIdentities(request);
+  const needsGrant = context.requireDelegatorGrant || storageLogin;
 
   if (
     context.requireDelegatorGrant &&
@@ -498,7 +502,7 @@ const authorize = async (
       // path before loading grants; failure there never falls back to ownership.
     }
 
-    if (!selfControlled || context.requireDelegatorGrant) {
+    if (!selfControlled || needsGrant) {
       // Grant discovery admits a request for review. Spending needs a specific user.
       if (context.executionStep && !selectedIdentity) {
         throw new Error(
@@ -559,7 +563,7 @@ const authorize = async (
       // Admission and execution use the same complete grant verifier. Discovery
       // checks one U at a time; it never combines records from different users.
       const verifyUser = async user => {
-        if (context.requireDelegatorGrant && !(await isStillLinked(user))) {
+        if (needsGrant && !(await isStillLinked(user))) {
           throw new Error(NO_LINKED_APP_APPROVAL);
         }
         const view = await loadAuthorizationCredentials(user, guardedContext);
@@ -598,21 +602,27 @@ const authorize = async (
           );
         }
 
-        const valid = await client.verifyDelegatedGenericRequest(request, {
+        const options = {
           user,
           resolveSystem,
           rootSystemID: source.rootSystemID,
           records: view.records,
           verifyFreshness: context.verifyFreshness,
           ...grantControlChecks(view, constraints, guardedContext, coinObj.system_id),
-        });
+        };
+
+        // Only the chosen user's verified grant can supply the list for a reply.
+        const returnStorage = storageLogin && selectedIdentity != null;
+        const valid = returnStorage
+          ? await client.getDelegatedStorageIdentities(request, options)
+          : await client.verifyDelegatedGenericRequest(request, options);
         guardedContext.assertActive();
         if (!valid) throw new Error(NO_CURRENT_APP_APPROVAL);
 
         // Decryption and chain verification can take time. A removed link cannot
         // satisfy admission, even if its previously loaded grant was valid.
         if (
-          (!selectedIdentity || context.requireDelegatorGrant) && !(await isStillLinked(user))
+          (!selectedIdentity || needsGrant) && !(await isStillLinked(user))
         )
           throw new Error(
             'The authorized identity is no longer linked to this profile.',
@@ -654,7 +664,13 @@ const authorize = async (
         if (authentication) validateAuthenticationExpiry(authentication.data);
         // Only execution with an explicitly selected U may produce signatures.
         if (signKey) usableKeys.forEach(signKey);
-        return {coinObj, appScopeID, delegated: true, operation};
+        return {
+          coinObj,
+          appScopeID,
+          delegated: true,
+          operation,
+          ...(returnStorage && {storageIdentities: valid}),
+        };
       };
 
       if (selectedIdentity) return verifyUser(selectedIdentity);
@@ -768,6 +784,14 @@ export const assertAppEncryptionAuthorization = (
 ) => {
   if (selectedIdentity == null) throw new Error('Select a signing identity.');
   return assertSignedRequestAuthorization(request, context, selectedIdentity);
+};
+
+/** Build the private login detail from the current grant for the selected signer. */
+export const getStorageLoginResponse = async (request, user, context) => {
+  const {storageIdentities} = await assertAppEncryptionAuthorization(request, user, context);
+  if (!Array.isArray(storageIdentities)) throw new Error(NO_CURRENT_APP_APPROVAL);
+
+  return new AuthenticationResponseDetails({requestID: request.requestID, storageIdentities});
 };
 
 export const withAppEncryptionSigningKeys = async (

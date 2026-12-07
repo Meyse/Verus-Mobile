@@ -1337,6 +1337,7 @@ it('authorizes an existing identity and storage with one fee and encryption incl
   const sign = jest.fn();
   mockLoadReview.mockResolvedValue({
     ...initialReview,
+    appEncryption: {returnESK: true},
     requiresSharedStorage: true,
     storageBindings: [
       {
@@ -1350,7 +1351,8 @@ it('authorizes an existing identity and storage with one fee and encryption incl
     if (await context.confirmFees(verifiedFeeReview)) sign();
   });
   await mount();
-  expect(textContent(view.root)).toContain('Private app messages');
+  expect(textContent(view.root)).toContain('Encrypted app channel');
+  expect(textContent(view.root)).toContain('can spend funds sent to the channel address');
   expect(textContent(view.root)).toContain('STEP 1 OF 3');
   let operation;
   await act(async () => {
@@ -1802,7 +1804,8 @@ it('reviews a combined gift and channel together, then approves exactly one fee'
       ),
   ).toBe(true);
   expect(textContent(view.root)).toContain('Shared notes.VRSCTEST@');
-  expect(textContent(view.root)).toContain('viewing keys');
+  expect(textContent(view.root)).toContain('encrypt and read data for storage or sharing');
+  expect(textContent(view.root)).not.toContain('can spend funds sent to the channel address');
   expect(textContent(view.root)).toContain('STEP 1 OF 3');
   let operation;
   await act(async () => {
@@ -1897,7 +1900,7 @@ it('displays the foreign storage system and selects authorities on that system f
     offers: [{role: AppAuthorizationOfferRole.STORAGE, identityID: 'storage', systemID: 'remote'}],
   });
   await mount();
-  expect(textContent(view.root)).not.toContain('Private app messages');
+  expect(textContent(view.root)).not.toContain('Encrypted app channel');
   expect(textContent(view.root)).toContain('Storage systemremote');
   await act(async () => button('Review fees').props.onPress());
   expect(mockApprove.mock.calls[0][1].storageBindings).toEqual([{

@@ -1,4 +1,4 @@
-import {primitives} from 'verusid-ts-client';
+import {primitives, requestsStorageIdentities} from 'verusid-ts-client';
 import {Buffer} from 'buffer';
 import {IdentitySignature, networks} from '@bitgo/utxo-lib';
 import {
@@ -70,7 +70,8 @@ export const signGenericResponse = async (coinObj, response, context = {}) => {
       selectedIdentity,
       {
         ...context,
-        executionStep: 'response',
+        // A storage lookup has no transaction to replay. Resolve its current list on every retry.
+        executionStep: requestsStorageIdentities(context.request) ? undefined : 'response',
       },
       key => {
         context.assertActive();
@@ -86,7 +87,7 @@ export const signGenericResponse = async (coinObj, response, context = {}) => {
     );
     combined.toBuffer(signatureBytes);
     signature.signatureAsVch = signatureBytes;
-    if (authorization.delegated) {
+    if (authorization.operation) {
       await saveDelegatedResponse(
         context.request,
         selectedIdentity,

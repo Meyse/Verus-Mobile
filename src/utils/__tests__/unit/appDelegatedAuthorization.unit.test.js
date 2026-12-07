@@ -13,7 +13,9 @@ import {
   AppEncryptionRequestOrdinalVDXFObject,
   AuthenticationRequestDetails,
   AuthenticationRequestOrdinalVDXFObject,
+  AuthenticationResponseOrdinalVDXFObject,
   AuthorizationCredential,
+  AuthorizationStorageBindingCredential,
   BigNumber,
   CompactIAddressObject,
   DATA_TYPE_DEFINEDKEY,
@@ -31,11 +33,13 @@ import {
   VerifiableSignatureData,
   VerusPayInvoiceDetails,
   VerusPayInvoiceDetailsOrdinalVDXFObject,
+  deriveAppAuthorizationStorageManifest,
   getDataKey,
   toIAddress,
 } from 'verus-typescript-primitives';
 import {
   assertAppEncryptionAuthorization,
+  getStorageLoginResponse,
   assertPreparedAppEncryptionGrant,
   assertSignedRequestAuthorization,
   withAppEncryptionSigningKeys,
@@ -45,6 +49,9 @@ import {
   signedUpdateNeedsDelegatorGrant,
 } from '../../deeplink/handlers/identityUpdateNamespaces';
 import {encryptGenericResponseDetails} from '../../deeplink/genericResponse/encryptGenericResponseDetails';
+import {prepareGenericResponseForSigning} from '../../deeplink/genericResponse/prepareGenericResponseForSigning';
+import {ensureGenericResponseSigner} from '../../deeplink/genericResponse/ensureGenericResponseSigner';
+import {signGenericResponse} from '../../api/channels/vrpc/requests/signGenericResponse';
 
 let mockState;
 let mockClient;
@@ -191,7 +198,7 @@ const recordsFor = (
 ];
 
 const signedRequest = (
-  keys, recipientConstraints = [], delegatorSystemID, detail, signerID = delegateID,
+  keys, recipientConstraints = [], delegatorSystemID, detail, signerID = delegateID, fields = {},
 ) => {
   const request = new GenericRequest({
     createdAt: new BigNumber(now()),
@@ -214,6 +221,7 @@ const signedRequest = (
         data: new AppEncryptionRequestDetails(),
       }),
     ].filter(Boolean),
+    ...fields,
   });
   request.setSigned();
   const signatures = new IdentitySignature(
@@ -400,6 +408,60 @@ it('admits an external app only after finding a verified grant in a linked ident
   expect(result.user).toBeUndefined();
   expect(mockLoadCredentials).toHaveBeenCalledWith(user, expect.anything());
   expect(mockIndependent).toHaveBeenCalled();
+});
+
+const signedStorageLogin = () => {
+  const requestID = CompactIAddressObject.fromAddress(toIAddress('login', 'VRSC'));
+  const authentication = new AuthenticationRequestOrdinalVDXFObject({
+    data: new AuthenticationRequestDetails({
+      flags: AuthenticationRequestDetails.FLAG_RETURN_STORAGE_IDENTITIES,
+      requestID,
+      expiryTime: new BigNumber(now() + 3600),
+    }),
+  });
+  return signedRequest([retainedKey], null, undefined, authentication, delegateID, {
+    requestID,
+    encryptResponseToAddress: new SaplingPaymentAddress({d: Buffer.alloc(11, 1), pkD: Buffer.alloc(32, 2)}),
+  });
+};
+
+it('answers a basic storage lookup from the selected linked user’s current grant', async () => {
+  const request = signedStorageLogin();
+  // An approved identity without bindings reports an explicit empty list.
+  const response = await getStorageLoginResponse(request, user, {});
+  expect(response.toJson().storageidentities).toEqual([]);
+  expect(response.requestID.toIAddress()).toBe(request.requestID.toIAddress());
+
+  await expect(getStorageLoginResponse(request, {...user, identityID: appID}, {})).rejects.toThrow();
+  mockRecords = [];
+  await expect(getStorageLoginResponse(request, user, {})).rejects.toThrow(/current app approval/);
+});
+
+it('returns a storage location through Mobile signing and SDK login verification', async () => {
+  const request = signedStorageLogin();
+  const {record: grant, source} = mockRecords[0];
+  const storageID = toIAddress('storage', 'VRSC');
+  const binding = new AuthorizationStorageBindingCredential({
+    version: AuthorizationStorageBindingCredential.VERSION_CURRENT,
+    grantID: grant.data.grantID, relationshipIndex: 0, storageID, storageSystemID: systemID,
+  });
+  grant.data.flags = AuthorizationCredential.FLAG_CONTAINS_STORAGE_BINDINGS;
+  grant.data.storageManifestHash = deriveAppAuthorizationStorageManifest([binding]);
+  mockRecords.push({record: binding, source});
+  jest.spyOn(require('../../appAuthorization/controls'), 'assertAuthorizationStorageControl').mockResolvedValue(true);
+
+  const response = new GenericResponse({details: [
+    new AuthenticationResponseOrdinalVDXFObject({data: await getStorageLoginResponse(request, user, {})}),
+  ]});
+  ensureGenericResponseSigner({response, ...user});
+  const decrypt = await encryptTestReply(request, response);
+  prepareGenericResponseForSigning({request, response});
+  const signed = await signGenericResponse(mockCoins.VRSC, response, {request, assertActive: () => {}});
+
+  const received = new GenericResponse({details: [], requestDelegateSystemID: systemID});
+  received.fromBuffer(signed.toBuffer());
+  await expect(mockClient.verifyAuthenticationStorageResponse(received, request, decrypt))
+    .resolves.toEqual([{identityID: storageID, systemID}]);
 });
 
 it('verifies a remote app on its selected chain and requires the grant for that chain', async () => {
@@ -887,6 +949,20 @@ it.each([false, true])(
   },
 );
 
+// Capture the authenticated plaintext at the native encryption boundary, shared by both reply formats.
+const encryptTestReply = async (request, response) => {
+  let plaintext;
+  mockEncryptData.mockImplementation(async (_, hex) => {
+    plaintext = Buffer.from(hex, 'hex');
+    return {
+      encryptedData: Buffer.alloc(plaintext.length + 16, 5).toString('hex'),
+      ephemeralPublicKey: '11'.repeat(32),
+    };
+  });
+  await encryptGenericResponseDetails({request, response});
+  return () => plaintext;
+};
+
 it('produces an SDK-verifiable encrypted reply for a two-detail request with a remote delegator', async () => {
   const request = createAppAuthorizationRequest({
     appID,
@@ -901,15 +977,7 @@ it('produces an SDK-verifiable encrypted reply for a two-detail request with a r
   });
   await mockClient.signGenericRequest(request, retainedKey.toWIF(), mockOriginal, SIGNED_HEIGHT);
   const response = createAppAuthorizationResponse(request, {user, outcome: AppAuthorizationOutcome.SUCCESS});
-  let plaintext;
-  mockEncryptData.mockImplementation(async (_, hex) => {
-    plaintext = Buffer.from(hex, 'hex');
-    return {
-      encryptedData: Buffer.alloc(plaintext.length + 16, 5).toString('hex'),
-      ephemeralPublicKey: '11'.repeat(32),
-    };
-  });
-  await encryptGenericResponseDetails({request, response});
+  const decrypt = await encryptTestReply(request, response);
   await mockClient.signGenericResponse(response, userKey.toWIF(), revision(user.identityID, [userKey]), SIGNED_HEIGHT);
   const parsed = new GenericResponse({details: [], requestDelegateSystemID: systemID});
   parsed.fromBuffer(response.toBuffer());
@@ -917,7 +985,7 @@ it('produces an SDK-verifiable encrypted reply for a two-detail request with a r
   expect(parsed.hasMultiDetails()).toBe(false);
   expect(parsed.getDelegatorSystemID()).toBe(request.getDelegatorSystemID());
   expect(parsed.requestHash).toEqual(request.getRawDataSha256(true));
-  await expect(mockClient.verifyAppAuthorizationResponse(parsed, request, user, undefined, () => plaintext))
+  await expect(mockClient.verifyAppAuthorizationResponse(parsed, request, user, undefined, decrypt))
     .resolves.toBe(true);
 });
 

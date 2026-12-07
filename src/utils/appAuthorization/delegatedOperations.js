@@ -8,7 +8,7 @@ import {
   I_ADDR_VERSION,
   fromBase58Check,
 } from 'verus-typescript-primitives';
-import {hasAppAuthorizationRequest} from 'verusid-ts-client';
+import {hasAppAuthorizationRequest, requestsStorageIdentities} from 'verusid-ts-client';
 
 import store from '../../store';
 import {requestServiceStoredData} from '../auth/authBox';
@@ -491,6 +491,9 @@ export const saveDelegatedResponse = async (
 };
 
 const readPreparedDelegatedResponse = async (request, user, options) => {
+  // Storage discovery always answers with the user's current bindings.
+  if (requestsStorageIdentities(request)) return null;
+
   const operation = binding(request, user, options);
   const requestHex = request.toBuffer().toString('hex');
   const testnet =

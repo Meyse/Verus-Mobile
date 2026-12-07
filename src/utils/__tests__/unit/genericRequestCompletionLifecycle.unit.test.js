@@ -2,6 +2,8 @@ let mockState;
 let mockSignerSystemID;
 let mockScopedRequest;
 let mockResponseUris;
+let mockStorageLogin;
+const mockStorageResponse = jest.fn();
 const mockLoadDelegatedResponse = jest.fn();
 const mockGrantCheck = jest.fn();
 const mockExperimentalGate = jest.fn();
@@ -52,17 +54,22 @@ jest.mock('../../../actions/actions/alert/dispatchers/alert', () => ({createAler
 jest.mock('../../deeplink/pendingDeeplinkStorage', () => ({markPendingDeeplinkComplete: (...args) => mockMarkComplete(...args)}));
 jest.mock('../../deeplink/genericResponse/encryptGenericResponseDetails', () => ({encryptGenericResponseDetails: (...args) => mockEncrypt(...args)}));
 jest.mock('../../deeplink/genericResponse/prepareGenericResponseForSigning', () => ({prepareGenericResponseForSigning: jest.fn()}));
-jest.mock('verusid-ts-client', () => ({hasAppAuthorizationRequest: () => false}));
+jest.mock('verusid-ts-client', () => ({
+  hasAppAuthorizationRequest: () => false,
+  requestsStorageIdentities: () => mockStorageLogin,
+}));
 jest.mock('../../appAuthorization/delegatedOperations', () => ({loadDelegatedResponse: (...args) => mockLoadDelegatedResponse(...args)}));
 jest.mock('../../appAuthorization/channelScope', () => ({assertAppEncryptionSystem: () => true}));
 jest.mock('../../deeplink/validator/appEncryptionAuthorization', () => ({
   assertPreparedAppEncryptionGrant: (...args) => mockGrantCheck(...args),
   assertAppEncryptionAuthorization: jest.fn(),
+  getStorageLoginResponse: (...args) => mockStorageResponse(...args),
 }));
 jest.mock('../../deeplink/experimentalDeeplinks', () => ({assertExperimentalGenericRequestAllowed: (...args) => mockExperimentalGate(...args)}));
 jest.mock('../../deeplink/genericResponse/responseDeliverySecurity', () => ({assertNoPlaintextAppEncryptionResponse: jest.fn(), assertSecurePostResponseUri: value => value}));
 jest.mock('../../deeplink/validator/authenticationRequestValidator', () => ({performAfterAuthenticationExpiryCheck: (_, operation) => operation(), signAfterAuthenticationExpiryCheck: (_, operation) => operation()}));
 jest.mock('verus-typescript-primitives', () => ({
+  AuthenticationResponseOrdinalVDXFObject: class {},
   GenericRequest: class {
     fromBuffer() {}
     responseURIs = mockResponseUris;
@@ -70,7 +77,9 @@ jest.mock('verus-typescript-primitives', () => ({
     hasAppOrDelegatorID() { return mockScopedRequest; }
   },
   GenericResponse: class {
-    fromBuffer() {}
+    fromBuffer() {
+      if (mockStorageLogin) this.details = [new (require('verus-typescript-primitives').AuthenticationResponseOrdinalVDXFObject)()];
+    }
     details = [];
     signature = {systemID: {toIAddress: () => mockSignerSystemID}, identityID: {toIAddress: () => 'user-identity'}};
     toBuffer() { return Buffer.from('synthetic-response'); }
@@ -106,6 +115,7 @@ beforeEach(() => {
   views = new Set();
   mockSignerSystemID = 'i5w5MuNik5NtLcYmNzcvaoixooEebB6MGV';
   mockScopedRequest = false;
+  mockStorageLogin = false;
   mockResponseUris = [{type: 1, getUriString: () => 'https://example.invalid/response'}];
   mockLoadDelegatedResponse.mockReset().mockResolvedValue(null);
   mockExperimentalGate.mockReset();
@@ -152,6 +162,20 @@ it('delivers a current response once and clears only its request after completio
   expect(mockMarkComplete).toHaveBeenCalledWith('saved-gift');
   expect(mockState.deeplink).toMatchObject({id: null, data: {}});
   expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it.each([false, true])('rechecks the storage list immediately before handoff (changed=%s)', async changed => {
+  mockScopedRequest = mockStorageLogin = true;
+  const original = {toSha256: () => Buffer.from('original')};
+  const current = changed ? {toSha256: () => Buffer.from('updated')} : original;
+  mockStorageResponse.mockResolvedValueOnce(original).mockResolvedValueOnce(current);
+
+  const {complete} = mount();
+  await act(async () => complete());
+
+  expect(mockEncrypt.mock.calls[0][0].response.details[0].data).toBe(original);
+  expect(mockStorageResponse).toHaveBeenCalledTimes(2);
+  expect(mockPost).toHaveBeenCalledTimes(changed ? 0 : 1);
 });
 
 it('delivers a restored delegated response without encrypting or signing it again', async () => {
