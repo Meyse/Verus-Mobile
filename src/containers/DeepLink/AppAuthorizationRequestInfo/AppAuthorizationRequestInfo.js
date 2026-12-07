@@ -48,7 +48,7 @@ import {
 } from '../../../utils/appAuthorization/workflow';
 import {loadAuthorizationGift} from '../../../utils/appAuthorization/gift';
 import {getAuthorizationSelectionDefaults} from '../../../utils/appAuthorization/reviewSelections';
-import {assertStorageIdentityEmpty, loadAuthorizationStorageSelection} from '../../../utils/appAuthorization/plan';
+import {assertStorageIdentityEmpty, loadAuthorizationIdentitySelection} from '../../../utils/appAuthorization/plan';
 
 const ROLE_NAMES = {
   [AppAuthorizationOfferRole.STORAGE]: 'Shared storage',
@@ -414,15 +414,15 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   ), [gift]);
   const giftedUser = !review?.giftConfirmed &&
     giftIdentities.has(`${selectedIdentity?.systemID}:${selectedIdentity?.identityID}`);
-  const storageLookupRequired =
-    usingSharedStorage &&
-    !!selectedIdentity &&
-    !selectionsLocked &&
-    !needsShieldedSetup;
+  const selectionLookupRequired = !!selectedIdentity && !selectionsLocked && !needsShieldedSetup;
+  const storageLookupRequired = selectionLookupRequired && !!usingSharedStorage;
   const existingStorageCurrent =
     existingStorage?.context === context &&
+    existingStorage?.withStorage === storageLookupRequired &&
+    existingStorage?.giftedUser === giftedUser &&
     existingStorage?.identityID === selectedIdentity?.identityID &&
     existingStorage?.systemID === selectedIdentity?.systemID;
+  const selectionLookupPending = selectionLookupRequired && !existingStorageCurrent;
   const storageLookupPending = storageLookupRequired && !existingStorageCurrent;
   const storageLookupFailed =
     storageLookupRequired && existingStorageCurrent && existingStorage.error;
@@ -467,7 +467,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
 
   useEffect(() => {
     if (
-      !storageLookupPending ||
+      !selectionLookupPending ||
       loading ||
       selectionContext.current !== context
     )
@@ -479,11 +479,18 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       setStorageBindings([]);
       storageEdits.current = {structure: false, fields: []};
     }
-    loadAuthorizationStorageSelection(selectedIdentity, review.appId, context, review.appSystemId || review.systemId, !!giftedUser)
-      .then(({bindings, unavailable}) => {
+
+    const selection = {context, ...selectedIdentity, withStorage: storageLookupRequired, giftedUser};
+
+    loadAuthorizationIdentitySelection(selectedIdentity, review.appId, context, {
+      appSystemID: review.appSystemId || review.systemId,
+      withStorage: storageLookupRequired,
+      giftedUser,
+    })
+      .then(({bindings, unavailable, recoveryID, revoked}) => {
         assertAuthorizationContext(context);
         if (!active) return;
-        setExistingStorage({context, ...selectedIdentity, bindings, unavailable});
+        setExistingStorage({...selection, bindings, unavailable, recoveryID, revoked});
         if (bindings.length) {
           storageEdits.current = {
             structure: true,
@@ -498,21 +505,20 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       .catch(failure => {
         if (!active || failure.code === 'SESSION_CHANGED') return;
         setExistingStorage({
-          context,
-          ...selectedIdentity,
+          ...selection,
           bindings: [],
           error: true,
         });
         setError({
           message:
             failure.message ||
-            'Unable to read this app’s existing storage. Refresh to try again.',
+            'Unable to check the selected identity. Refresh to try again.',
         });
       });
     return () => {
       active = false;
     };
-  }, [context, selectedIdentity, review?.appId, review?.appSystemId, storageLookupPending, giftedUser, loading]);
+  }, [context, selectedIdentity, review?.appId, review?.appSystemId, selectionLookupPending, storageLookupRequired, giftedUser, loading]);
   const defaults = useMemo(
     () => review && getAuthorizationSelectionDefaults(review, gift, identities),
     [review, gift, identities],
@@ -630,6 +636,21 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const chosenName =
     selectedIdentity &&
     identityName(selectedIdentity.identityID, selectedIdentity.systemID);
+  const recoveryID = existingStorageCurrent && existingStorage.recoveryID;
+
+  const describeRecovery = () => {
+    if (selectionLookupPending) return 'Checking recovery authority…';
+    if (!recoveryID) return 'Recovery authority unavailable. Refresh to check again.';
+    if (giftedUser) return 'After the gift is claimed, this identity will control its own recovery.';
+    // Include the address even when a linked identity or signed offer supplies a name.
+    const name = identityName(recoveryID, selectedIdentity.systemID);
+    const authority = name === recoveryID ? recoveryID : `${name} (${recoveryID})`;
+    if (existingStorage.revoked) return `This identity is revoked. Its recovery authority is ${authority}.`;
+    if (recoveryID === selectedIdentity.identityID) return 'This identity controls its own recovery.';
+
+    return `${authority} can replace the signing keys and spend funds held by this identity.`;
+  };
+
   const pickerChoices = useMemo(() => {
     if (!picker) return [];
     const choosingStorage = picker.field === 'storageIdentity';
@@ -783,6 +804,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
           jobId,
           {
             selectedIdentity,
+            ...(recoveryID ? {reviewedRecoveryID: recoveryID} : {}),
             delegateRevision: review?.delegateRevision,
             storageBindings: usingSharedStorage || review?.selectionsLocked ? storageBindings : [],
           },
@@ -891,7 +913,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   } else if (review) {
     primaryAction = {
       label: 'Review fees',
-      disabled: storageIncomplete,
+      disabled: storageIncomplete || (selectionLookupRequired && (!recoveryID || existingStorage.revoked === true)),
       onPress: approve,
     };
   }
@@ -1347,6 +1369,11 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                   This identity stores your encrypted approval and signs the
                   response.
                 </Text>
+                {selectedIdentity && (
+                  <DetailRow label="Recovery authority">
+                    {describeRecovery()}
+                  </DetailRow>
+                )}
               </View>
             )}
 

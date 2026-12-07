@@ -1,5 +1,5 @@
 import BigNumber from "bignumber.js";
-import { MID_VERIFICATION, NO_VERIFICATION } from "../../../../utils/constants/constants";
+import { MAX_VERIFICATION } from "../../../../utils/constants/constants";
 import { isNumber, satsToCoins } from "../../../../utils/math";
 import { networks } from 'bitgo-utxo-lib';
 import { extractIdentityAddress } from "../../../../utils/api/channels/verusid/callCreators";
@@ -38,18 +38,10 @@ export const traditionalCryptoSend = async (
     ? networks[toLowerCaseCLocale(coinObj.id)]
     : networks["default"];
 
-  let verifyMerkle, verifyTxid;
-
-  if (coinSettings[coinObj.id]) {
-    verifyMerkle = coinSettings[coinObj.id].verificationLvl > MID_VERIFICATION ? true : false;
-    verifyTxid = coinSettings[coinObj.id].verificationLvl > NO_VERIFICATION ? true : false;
-  } else {
-    console.warn(
-      `No coin settings data found for ${coinObj.id} in ConfirmSend, assuming highest verification level`
-    );
-    verifyMerkle = true;
-    verifyTxid = true;
-  }
+  // Legacy low and mid settings both skip the cross-server Merkle check.
+  // Local input verification is mandatory at every level.
+  const verificationLevel = coinSettings[coinObj.id]?.verificationLvl ?? MAX_VERIFICATION;
+  const verifyMerkle = verificationLevel >= MAX_VERIFICATION;
 
   try {
     let identity;
@@ -79,7 +71,6 @@ export const traditionalCryptoSend = async (
             : coinObj.fee,
         network,
         verifyMerkle,
-        verifyTxid,
         memo,
         ...passthrough
       },
@@ -107,15 +98,15 @@ export const traditionalCryptoSend = async (
             {
               amount:
                 res.result.fee != null
-                  ? new TraditionalCryptoSendFee(res.result.fee).getParamValue
+                  ? res.result.fee
                   : tradSendFee != null
-                  ? tradSendFee.getParamValue
+                  ? tradSendFee.getParamValue()
                   : coinObj.fee,
-              isPerByte: tradSendFee != null && tradSendFee.isPerByte,
+              isPerByte: res.result.fee == null && tradSendFee?.isPerByte === true,
               currency: res.result.feeCurr == null ? coinObj.id : res.result.feeCurr,
             },
           ],
-          utxoCrossChecked: true,
+          utxoCrossChecked: res.result.utxoCrossChecked ?? true,
           coinObj,
           channel,
           memo: resultHasMemo ? res.result.memo : memo,
@@ -198,7 +189,7 @@ export const traditionalCryptoSend = async (
           fees: [
             {
               amount: res.result.fee,
-              isPerByte: tradSendFee != null && tradSendFee.isPerByte,
+              isPerByte: false,
               currency: res.result.feeCurr == null ? coinObj.id : res.result.feeCurr,
             },
           ],

@@ -1,5 +1,8 @@
 import {
   ELECTRUM_AMBIGUOUS_BROADCAST_CODE,
+  getBlockInfo,
+  getMerkleRoot,
+  getOneTransactionList,
   postElectrum,
 } from '../callCreators'
 import { getUnspentFormatted } from './getUnspent';
@@ -9,12 +12,14 @@ import coinSelect from 'coinselect';
 import { buildSignedTx } from '../../../../crypto/buildTx'
 import { ELECTRUM } from '../../../../constants/intervalConstants';
 import BigNumber from 'bignumber.js';
-import { networks, Transaction } from 'bitgo-utxo-lib';
+import { address, networks, Transaction } from 'bitgo-utxo-lib';
 import { requestPrivKey } from '../../../../auth/authBox';
+import { clearAcceptedPayment, withPendingPayment } from '../../../../asyncStore/pendingPayments';
+import { isNodeTransactionRejection } from '../../../../errors';
 import { REQUEST_TIMEOUT_MS } from '../../../../../../env/index';
+import { Buffer } from 'safe-buffer';
 import {
   DEFAULT_MAX_FEE_RATE_PER_BYTE,
-  assertAndUseReportedInputValues,
   assertAndUseVerifiedInputValues,
   assertFeeWithinLimits,
   assertSanePotentialTransactionFee,
@@ -30,56 +35,24 @@ export const ELECTRUM_BROADCAST_REJECTED_CODE =
   "ELECTRUM_BROADCAST_REJECTED";
 export const ELECTRUM_RECONCILIATION_PROPAGATION_DELAY_MS = 30000;
 
-const traditionalSendGuards = new Map();
-
 const isTransactionId = value =>
   typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
 
-const normalizeIntentFee = defaultFee => {
-  if (
-    defaultFee != null &&
-    typeof defaultFee === 'object' &&
-    defaultFee.feePerByte != null
-  ) {
-    return `per-byte:${BigNumber(defaultFee.feePerByte).toString()}`;
+const paymentNetwork = coinObj => networks[coinObj.id.toLowerCase()] ?? networks.default;
+
+const withElectrumPayment = async (coinObj, activeUser, operation) => {
+  const address = activeUser?.keys?.[coinObj.id]?.[ELECTRUM]?.addresses?.[0];
+  if (!address) throw new Error('The transaction source address is missing.');
+
+  try {
+    return await withPendingPayment(activeUser.accountHash, `electrum.${coinObj.id}.${address}`, operation);
+  } catch (error) {
+    if (error.code === 'PAYMENT_IN_PROGRESS') {
+      throw createPendingSendError(null, error.message);
+    }
+
+    throw error;
   }
-
-  return `fixed:${BigNumber(defaultFee || 0).toString()}`;
-};
-
-const createTraditionalSendIntent = ({
-  outputAddress,
-  value,
-  defaultFee,
-  memo,
-}) => ({
-  outputAddress,
-  value: BigNumber(value).toString(),
-  fee: normalizeIntentFee(defaultFee),
-  memo: memo == null ? null : String(memo),
-});
-
-const traditionalSendIntentMatches = (first, second) => {
-  return (
-    first != null &&
-    second != null &&
-    first.outputAddress === second.outputAddress &&
-    first.value === second.value &&
-    first.fee === second.fee &&
-    first.memo === second.memo
-  );
-};
-
-const traditionalSendGuardKey = (coinId, ownerAddress) => {
-  if (typeof coinId !== 'string' || coinId.length === 0) {
-    throw new Error('The transaction coin ID is missing.');
-  }
-
-  if (typeof ownerAddress !== 'string' || ownerAddress.length === 0) {
-    throw new Error('The transaction source address is missing.');
-  }
-
-  return `${coinId.toUpperCase()}:${ownerAddress}`;
 };
 
 const createPendingSendError = (
@@ -92,33 +65,8 @@ const createPendingSendError = (
   error.code = ELECTRUM_AMBIGUOUS_BROADCAST_CODE;
   error.ambiguousBroadcast = true;
   error.pendingTraditionalSend = true;
-  error.localTxid = pendingSend?.localTxid;
+  error.localTxid = pendingSend?.txid;
   return error;
-};
-
-const withPendingSendDetails = (broadcastResult, pendingSend) => ({
-  ...broadcastResult,
-  result: {
-    ...broadcastResult.result,
-    toAddress: pendingSend.intent.outputAddress,
-    fromAddress: pendingSend.ownerAddress,
-    value: pendingSend.intent.value,
-    fee: pendingSend.fee,
-    memo: pendingSend.intent.memo,
-  },
-});
-
-const clearTraditionalSendGuard = pendingSend => {
-  if (traditionalSendGuards.get(pendingSend.guardKey) === pendingSend) {
-    traditionalSendGuards.delete(pendingSend.guardKey);
-  }
-};
-
-// The guard is deliberately process-local. This export is only used to keep
-// unit tests isolated; production callers clear entries through definitive
-// broadcast outcomes below.
-export const resetTraditionalSendGuards = () => {
-  traditionalSendGuards.clear();
 };
 
 const broadcastErrorResult = ({
@@ -227,32 +175,25 @@ export const reconcileElectrumBroadcast = async (
   }
 };
 
-const reconciledBroadcastResult = (localTxid, pendingSend = null) => {
-  const result = {
-    err: false,
-    reconciled: true,
-    result: {
-      txid: localTxid,
-      params: {reconciled: true},
-    },
-  };
-
-  return pendingSend == null
-    ? result
-    : withPendingSendDetails(result, pendingSend);
-};
+const reconciledBroadcastResult = localTxid => ({
+  err: false,
+  reconciled: true,
+  result: {
+    txid: localTxid,
+    params: {reconciled: true},
+  },
+});
 
 export const pushTx = async (
   coinObj,
   _rawtx,
   reconciliationOptions = {},
+  beforeDispatch,
 ) => {
   const callType = 'pushtx'
   let serverList = coinObj.electrum_endpoints
   let data = { rawtx: _rawtx }
-  const network = networks[coinObj.id.toLowerCase()]
-    ? networks[coinObj.id.toLowerCase()]
-    : networks.default;
+  const network = paymentNetwork(coinObj);
   let localTxid;
 
   try {
@@ -286,7 +227,9 @@ export const pushTx = async (
   };
 
   try {
-    const response = await postElectrum(serverList, callType, data);
+    const response = await postElectrum(
+      serverList, callType, data, undefined, REQUEST_TIMEOUT_MS, beforeDispatch,
+    );
     const resultLooksLikeServerError =
       response?.result != null &&
       typeof response.result === "object" &&
@@ -302,11 +245,17 @@ export const pushTx = async (
         responseError?.message ||
         (typeof responseError === "string"
           ? responseError
-          : "Electrum server rejected the transaction.");
+          : "The Electrum proxy returned an unclear broadcast response.");
+
+      // Only a node's decode or validation rejection proves the first relay
+      // failed. Proxies also return error envelopes for lost responses.
+      if ((response.error != null && response.result != null) || !isNodeTransactionRejection(responseError)) {
+        return resolveAmbiguousBroadcast({message, response});
+      }
 
       return broadcastErrorResult({
         ambiguous: false,
-        code: responseError?.code || ELECTRUM_BROADCAST_REJECTED_CODE,
+        code: responseError.code,
         message,
         response,
         localTxid,
@@ -338,9 +287,7 @@ export const pushTx = async (
       },
     };
   } catch (error) {
-    const ambiguous = error?.ambiguousBroadcast === true;
-
-    if (ambiguous) {
+    if (error?.requestDispatched !== false) {
       return resolveAmbiguousBroadcast({
         message:
           "Transaction broadcast status is unknown because the Electrum response was lost. Do not resend until you check transaction history.",
@@ -364,24 +311,16 @@ export const txPreflight = (
   params,
   signTx = false
 ) => {
-  let { defaultFee, network, verifyMerkle, verifyTxid = true } = params;
-  const requireVerifiedInputValues =
-    verifyTxid !== false || coinObj.id === "KMD";
+  let {defaultFee, network, verifyMerkle} = params;
   value = BigNumber(truncateDecimal(coinsToSats(value), coinObj.decimals));
 
   return new Promise((resolve, reject) => {
-    getUnspentFormatted(
-      coinObj,
-      activeUser,
-      verifyMerkle,
-      verifyTxid !== false,
-    )
+    getUnspentFormatted(coinObj, activeUser, verifyMerkle)
       .then(async (res) => {
         let utxoList = res.utxoList;
         let unshieldedFunds = res.unshieldedFunds;
 
         if (utxoList && utxoList.length) {
-          let utxoListFormatted = [];
           let totalInterest = 0;
           let interestClaimThreshold = 200;
           let utxoVerified = true;
@@ -424,9 +363,7 @@ export const txPreflight = (
             );
           }
 
-          utxoListFormatted = requireVerifiedInputValues
-            ? assertAndUseVerifiedInputValues(utxoList)
-            : assertAndUseReportedInputValues(utxoList);
+          const utxoListFormatted = assertAndUseVerifiedInputValues(utxoList);
 
           const _maxSpendBalance = maxSpendBalance(utxoListFormatted);
 
@@ -495,7 +432,6 @@ export const txPreflight = (
           // check if any outputs are unverified
           if (inputs && inputs.length) {
             for (let i = 0; i < inputs.length; i++) {
-              //TODO: Warnings for both txid verification and merkle verification
               if (!inputs[i].verifiedMerkle) {
                 utxoVerified = false;
                 break;
@@ -594,7 +530,6 @@ export const txPreflight = (
                 _change,
                 plannedFee,
                 claimedInterest,
-                requireVerifiedInputValues,
               );
               const maxFeeRatePerByte =
                 coinObj.max_fee_rate_per_byte == null
@@ -613,7 +548,18 @@ export const txPreflight = (
 
               let _rawtx;
 
-              if (signTx) {
+              // The preflight router passes its channel ID in this argument.
+              // Only final submission may unlock the key and sign.
+              if (signTx === true) {
+                if (
+                  params.toAddress !== outputAddress ||
+                  params.fromAddress !== changeAddress ||
+                  !satsToCoins(value).isEqualTo(params.value) ||
+                  !satsToCoins(calculatedFee).isEqualTo(params.fee)
+                ) {
+                  throw new Error("The Electrum payment or fee changed. Review the transaction again.");
+                }
+
                 _rawtx = buildSignedTx(
                   outputAddress,
                   changeAddress,
@@ -626,20 +572,23 @@ export const txPreflight = (
                 );
 
                 const signedTransaction = Transaction.fromHex(_rawtx, network);
-                const signedOutputTotal = signedTransaction.outs.reduce(
-                  (total, output) => total.plus(output.value),
-                  BigNumber(0),
-                );
-                const actualSignedFee = assertSanePotentialTransactionFee(
-                  inputs,
-                  signedOutputTotal,
-                  0,
-                  plannedFee,
-                  claimedInterest,
-                  requireVerifiedInputValues,
-                );
+                // Check the recipient and change in the actual bytes before broadcast.
+                const expectedOutputs = [{recipient: outputAddress, amount: value.toNumber()}];
+                if (_change > 0) expectedOutputs.push({recipient: changeAddress, amount: _change});
+
+                if (
+                  signedTransaction.outs.length !== expectedOutputs.length ||
+                  expectedOutputs.some(({recipient, amount}, index) => {
+                    const output = signedTransaction.outs[index];
+                    const expectedScript = address.toOutputScript(recipient, network);
+                    return output.value !== amount || !expectedScript.equals(Buffer.from(output.script));
+                  })
+                ) {
+                  throw new Error("The signed outputs do not match the reviewed Electrum payment.");
+                }
+
                 assertFeeWithinLimits(
-                  actualSignedFee,
+                  calculatedFee,
                   signedTransaction.byteLength(),
                   {maxAbsoluteFee, maxFeeRatePerByte},
                 );
@@ -691,6 +640,104 @@ export const txPreflight = (
   });
 };
 
+const relayPayment = async (coinObj, journal, payment, reconciliationOptions, retry = false) => {
+  journal.assertCurrent();
+  const result = await pushTx(coinObj, payment.rawTx, reconciliationOptions, journal.assertCurrent);
+
+  if (result.err) {
+    // A rejection on a retry cannot disprove acceptance of the original broadcast.
+    if (retry || result.ambiguousBroadcast) {
+      const message = result.ambiguousBroadcast ? result.result.message :
+        'The exact rebroadcast was rejected. The original broadcast status is still unknown.';
+      const error = createPendingSendError(payment, message);
+      error.result = result;
+      throw error;
+    }
+
+    await journal.clear(payment.txid);
+    throw Object.assign(new Error(result.result.message), {
+      code: result.code, ambiguousBroadcast: false, localTxid: payment.txid, result,
+    });
+  }
+
+  await clearAcceptedPayment(journal, payment.txid);
+  return result;
+};
+
+// A rejected retry alone cannot retire a receipt. Look for an actual double
+// spend in the wallet's recent history and verify it against an independent header.
+const confirmedConflict = async (coinObj, activeUser, original, network) => {
+  const history = await getOneTransactionList(coinObj, activeUser);
+  const originalTxid = getParsedTransactionId(original);
+
+  for (const {raw, height} of history.result) {
+    if (!Number.isSafeInteger(height) || height <= 0) continue;
+
+    const candidate = parseRawTransaction(raw, network);
+    const txid = getParsedTransactionId(candidate);
+    if (txid === originalTxid) continue;
+
+    const sharesInput = candidate.ins.some(input =>
+      original.ins.some(other =>
+        input.index === other.index && Buffer.from(input.hash).equals(Buffer.from(other.hash)),
+      ),
+    );
+    if (!sharesInput) continue;
+
+    const proof = await getMerkleRoot(coinObj, txid, height);
+    const proofHost = proof?.electrumUsed?.ip?.toLowerCase();
+    if (
+      !proofHost || proof.result?.height !== height ||
+      !Number.isSafeInteger(proof.result.index) || proof.result.index < 1 ||
+      !isTransactionId(proof.result.root)
+    ) continue;
+
+    // A cached header could belong to an old fork. Ask another host for its
+    // current header before releasing the receipt that prevents duplicate sends.
+    const header = await getBlockInfo(coinObj, height, proofHost, false);
+    if (Number(header?.blockHeight) >= height && header.result?.merkle_root === proof.result.root) {
+      return txid;
+    }
+  }
+
+  return null;
+};
+
+export const resolvePendingElectrumPayment = (coinObj, activeUser, confirmRetry) =>
+  withElectrumPayment(coinObj, activeUser, async journal => {
+    const receipt = await journal.read();
+    if (!receipt) return null;
+
+    // Check an earlier broadcast immediately. The normal propagation delay still
+    // applies if an explicitly approved rebroadcast loses its response.
+    const network = paymentNetwork(coinObj);
+    const original = parseAndVerifyRawTransaction(receipt.rawTx, receipt.txid, network);
+    const accepted = await reconcileElectrumBroadcast(coinObj, receipt.txid, network, {propagationDelayMs: 0});
+    journal.assertCurrent();
+
+    if (accepted) {
+      await clearAcceptedPayment(journal, receipt.txid);
+    } else {
+      if (!(await confirmRetry(receipt))) return {receipt, status: 'canceled'};
+
+      try {
+        await relayPayment(coinObj, journal, receipt, undefined, true);
+      } catch (error) {
+        // A node response can identify a conflict. An offline lookup, incomplete
+        // history, or invalid proof must leave the original receipt recoverable.
+        if (error.result?.ambiguous !== false || typeof error.result.code !== 'number') throw error;
+
+        const conflictingTxid = await confirmedConflict(coinObj, activeUser, original, network).catch(() => null);
+        if (!conflictingTxid) throw error;
+
+        await journal.clear(receipt.txid);
+        return {receipt, status: 'conflicted', conflictingTxid};
+      }
+    }
+
+    return {receipt, status: 'accepted'};
+  });
+
 export const sendRawTx = async (
   coinObj,
   activeUser,
@@ -701,10 +748,7 @@ export const sendRawTx = async (
   explicitReconciliationOptions,
 ) => {
   const {
-    defaultFee,
     network,
-    verifyMerkle,
-    verifyTxid,
     reconciliationOptions: paramsReconciliationOptions,
     memo,
   } = params;
@@ -722,144 +766,51 @@ export const sendRawTx = async (
     reconciliationOptions = channelIdOrReconciliationOptions;
   }
 
-  const ownerAddress =
-    activeUser?.keys?.[coinObj.id]?.[ELECTRUM]?.addresses?.[0];
-  const guardKey = traditionalSendGuardKey(coinObj.id, ownerAddress);
-  const intent = createTraditionalSendIntent({
-    outputAddress,
-    value,
-    defaultFee,
-    memo,
-  });
-  const existing = traditionalSendGuards.get(guardKey);
+  return withElectrumPayment(coinObj, activeUser, async journal => {
+    const previous = await journal.read();
 
-  if (existing != null) {
-    if (existing.status !== 'ambiguous') {
-      throw createPendingSendError(
-        existing,
-        'A transaction for this wallet is already being prepared or broadcast.',
-      );
+    // Even identical invoices can be separate payments. Resolve old receipts in
+    // the dedicated recovery flow before allowing a fresh confirmation through.
+    if (previous) {
+      throw createPendingSendError(previous, 'Open the send form to check the earlier payment.');
     }
 
-    existing.status = 'resolving';
-    const alreadyAccepted = await reconcileElectrumBroadcast(
-      coinObj,
-      existing.localTxid,
-      network,
-      reconciliationOptions,
+    if (!BigNumber(value).isEqualTo(params.value)) {
+      throw new Error('The Electrum payment amount changed. Review the transaction again.');
+    }
+
+    const preflight = await txPreflight(
+      coinObj, activeUser, outputAddress, BigNumber(params.amountSubmitted ?? value), params, true,
     );
 
-    if (alreadyAccepted) {
-      clearTraditionalSendGuard(existing);
-      return reconciledBroadcastResult(existing.localTxid, existing);
+    if (preflight.err) {
+      const message = typeof preflight.result === 'string' ? preflight.result : 'Transaction preflight failed.';
+      throw Object.assign(new Error(message), {result: preflight});
     }
 
-    if (!traditionalSendIntentMatches(existing.intent, intent)) {
-      existing.status = 'ambiguous';
-      throw createPendingSendError(
-        existing,
-        'Another transaction for this wallet still has an unresolved broadcast status. Retry the original transaction before creating a different one.',
-      );
-    }
+    const reviewed = preflight.result;
+    const rawTx = reviewed.params.rawtx;
+    const payment = {
+      txid: getParsedTransactionId(parseRawTransaction(rawTx, network)),
+      rawTx,
+      description: `${reviewed.value} ${coinObj.display_ticker} to ${outputAddress} (fee ${reviewed.fee} ${coinObj.display_ticker})`,
+    };
 
-    existing.status = 'broadcasting';
-    const resumedResult = await pushTx(
-      coinObj,
-      existing.rawTx,
-      reconciliationOptions,
-    );
+    // Persist the signed bytes before the first network handoff.
+    await journal.save(payment);
+    const sent = await relayPayment(coinObj, journal, payment, reconciliationOptions);
 
-    if (resumedResult.err) {
-      // A rejected retry cannot prove that the original ambiguous broadcast
-      // was rejected, so keep guarding the exact signed transaction.
-      existing.status = 'ambiguous';
-      const error = createPendingSendError(
-        existing,
-        resumedResult.ambiguousBroadcast === true
-          ? resumedResult.result.message
-          : 'The pending transaction was not found and its exact rebroadcast was rejected. Its original broadcast status is still unknown.',
-      );
-      error.result = resumedResult;
-      throw error;
-    }
-
-    clearTraditionalSendGuard(existing);
-    return withPendingSendDetails(resumedResult, existing);
-  }
-
-  const pendingSend = {
-    guardKey,
-    ownerAddress,
-    intent,
-    rawTx: null,
-    localTxid: null,
-    fee: null,
-    status: 'preparing',
-  };
-  traditionalSendGuards.set(guardKey, pendingSend);
-
-  let preflightResult;
-
-  try {
-    preflightResult = await txPreflight(
-      coinObj,
-      activeUser,
-      outputAddress,
-      value,
-      {
-        defaultFee,
-        network,
-        verifyMerkle,
-        verifyTxid,
+    return {
+      ...sent,
+      result: {
+        ...sent.result,
+        toAddress: outputAddress,
+        fromAddress: reviewed.fromAddress,
+        value: reviewed.value,
+        fee: reviewed.fee,
+        memo: memo ?? null,
+        utxoCrossChecked: reviewed.params.utxoVerified,
       },
-      true,
-    );
-
-    if (preflightResult.err) {
-      const preflightError = new Error(
-        typeof preflightResult.result === 'string'
-          ? preflightResult.result
-          : 'Transaction preflight failed.',
-      );
-      preflightError.result = preflightResult;
-      throw preflightError;
-    }
-
-    const rawTx = preflightResult.result.params.rawtx;
-    const localTxid = getParsedTransactionId(parseRawTransaction(rawTx, network));
-    pendingSend.rawTx = rawTx;
-    pendingSend.localTxid = localTxid;
-    pendingSend.fee = preflightResult.result.fee;
-    pendingSend.status = 'broadcasting';
-  } catch (error) {
-    clearTraditionalSendGuard(pendingSend);
-    throw error;
-  }
-
-  const broadcastResult = await pushTx(
-    coinObj,
-    pendingSend.rawTx,
-    reconciliationOptions,
-  );
-
-  if (broadcastResult.err) {
-    if (broadcastResult.ambiguousBroadcast === true) {
-      pendingSend.status = 'ambiguous';
-    } else {
-      clearTraditionalSendGuard(pendingSend);
-    }
-
-    const broadcastError = new Error(broadcastResult.result.message);
-    broadcastError.code = broadcastResult.code;
-    broadcastError.ambiguousBroadcast = broadcastResult.ambiguousBroadcast;
-    broadcastError.localTxid = broadcastResult.localTxid;
-    broadcastError.serverTxid = broadcastResult.serverTxid;
-    broadcastError.result = broadcastResult;
-    broadcastError.pendingTraditionalSend =
-      broadcastResult.ambiguousBroadcast === true;
-    throw broadcastError;
-  }
-
-  clearTraditionalSendGuard(pendingSend);
-  return broadcastResult;
-}
+    };
+  });
+};

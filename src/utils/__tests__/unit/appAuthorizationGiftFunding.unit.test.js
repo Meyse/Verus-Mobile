@@ -226,6 +226,20 @@ test('large credentials increase setup fees but retain fixed-size removal hashes
     .lt(small.allocation.storage[0].atomic)).toBe(true);
 });
 
+test('charges the actual relay fee for the final gift outputs', () => {
+  const f = fixture({storageCount: 0});
+  f.updates[0].identity.clearContentMultiMap();
+
+  // The plain definition and one payment fit in the base fee. The SDK's
+  // ten-unit floor still protects the builder as a ceiling.
+  expect(f.allocate().nativeFee).toBe('10000');
+
+  const more = fixture({storageCount: 2});
+  more.updates[0].identity.clearContentMultiMap();
+  // Two extra primary keys plus three outputs past the three-output allowance.
+  expect(more.allocate().nativeFee).toBe('50000');
+});
+
 test('existing storage approvals increase the removal reserve without increasing the setup fee', () => {
   const f = fixture();
   const fresh = f.allocate();

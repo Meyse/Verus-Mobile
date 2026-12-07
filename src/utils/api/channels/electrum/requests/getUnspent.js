@@ -1,6 +1,5 @@
 import { electrumRequest, getMerkleRoot, getBlockInfo } from '../callCreators'
 import { getOneTransaction } from './getTransaction'
-import { TxDecoder } from '../../../../crypto/txDecoder'
 import { resolveSequentially } from '../../../../promises'
 import { networks } from 'bitgo-utxo-lib'
 import { coinsToSats, satsToCoins, kmdCalcInterest, truncateDecimal } from '../../../../math'
@@ -11,7 +10,6 @@ import { parseAndVerifyRawTransaction } from '../transactionId'
 export const getUnspent = (coinObj, activeUser) => {
   const callType = 'listunspent'
   let params = {}
-  const coinID = coinObj.id
 
   if (
     activeUser.keys[coinObj.id] != null &&
@@ -30,7 +28,7 @@ export const getUnspent = (coinObj, activeUser) => {
   }
 
   return new Promise((resolve, reject) => {
-    electrumRequest(coinObj, callType, params, coinID)
+    electrumRequest(coinObj, callType, params)
     .then((response) => {
       if(response != false) {
         response.result.address = params.address
@@ -44,36 +42,21 @@ export const getUnspent = (coinObj, activeUser) => {
   });
 }
 
-/**
- * @param {Array} oldList (Optional) The last used unspent utxo list 
- * @param {Object} coinObj The coin object for the coin being used for getUnspent. Includes coin servers and coin id.
- * @param {Object} activeUser The current active user object. Includes public address.
- * @param {Boolean} verifyMerkle (Default: false) Choose whether or not to call getMerkle on each utxo in the utxo list. 
- * This allows verification of the merkle root for the block of each transaction, and enhances security, but can 
- * be a performance issue for addresses with large amounts of utxos. Without this, coinbases will be unrecognizable.
- * @param {Boolean} verifyTxid (Default: false) Choose whether or not to verify the txid of a transaction by hashing it's 
- * transaction data (calls getTransaction on each utxo). This improves security, 
- * and prevents a server from feeding false txids to the client, but can be a performance issue for addresses with more utxos. 
- * (This is always true if the coin being used is KMD and overrideKmdInterest is false, 
- * as getTransaction is needed to determine interest)
- * @param {Boolean} overrideKmdInterest (Default: false) Optionally override KMD interest calculations and don't call gettransaction
- * on utxos to calculate locktime. (WILL RESULT IN LOSS OF INTEREST IF KMD TRANSACTION IS SENT WITH THIS ENABLED)
- */
-export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false, verifyTxid = false, overrideKmdInterest = false) => {
+// Always verify each previous transaction locally. The setting controls the
+// additional Merkle proof check against an independent Electrum server.
+export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false) => {
   const network = networks[coinObj.id.toLowerCase()] ? networks[coinObj.id.toLowerCase()] : networks['default']
   
   let formattedUtxos = []
-  let firstServer
   let currentHeight
   let unshieldedFunds = BigNumber(0)
 
   return new Promise((resolve, reject) => {
     getUnspent(coinObj, activeUser)
     .then(getUnspentRes => {
-      firstServer = getUnspentRes.electrumUsed
       currentHeight = getUnspentRes.blockHeight
       let _utxoList = getUnspentRes.result
-      let getTxArr = []
+      const previousTransactions = new Map()
 
       if (!_utxoList.length) throw new Error("No valid UTXO")
 
@@ -94,74 +77,58 @@ export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false, v
             merkleRoot: null,
           });
 
-          if (verifyTxid || (!verifyTxid && coinObj.id === 'KMD' && !overrideKmdInterest)) {
-            getTxArr.push(getOneTransaction(coinObj, _utxoItem.tx_hash))
+          // Several outpoints can share a parent. Fetch, parse and hash it once.
+          if (!previousTransactions.has(_utxoItem.tx_hash)) {
+            const txid = _utxoItem.tx_hash;
+            const parent = getOneTransaction(coinObj, txid).then(response =>
+              parseAndVerifyRawTransaction(response?.result, txid, network),
+            );
+            previousTransactions.set(txid, parent);
           }
         }
       })
 
       if (formattedUtxos.length === 0) throw new Error("No confirmed UTXOs. If you just sent a transaction, try waiting a few minutes and sending again.")
 
-      return resolveSequentially(getTxArr)
+      return Promise.all(formattedUtxos.map(utxo => previousTransactions.get(utxo.txid)))
     })
-    .then(getTxsRes => {
+    .then(parents => {
       let getMerkleArr = []
 
-      if (getTxsRes.length !== 0 && getTxsRes.length !== formattedUtxos.length) {
-        throw new Error("Mismatch error, couldn't fetch raw transactions for all UTXOs. If you just sent a transaction, try waiting a few minutes and sending again.")
-      }
-
       formattedUtxos.forEach((formattedUtxo, index) => {
-        if (getTxsRes[index]) {
-          // Parse the complete legacy transaction before accepting its ID or
-          // referenced output value as authoritative.
-          const previousTransaction = parseAndVerifyRawTransaction(
-            getTxsRes[index].result,
-            formattedUtxo.txid,
-            network,
+        const previousTransaction = parents[index];
+        const previousOutput = previousTransaction.outs[formattedUtxo.vout];
+
+        if (
+          previousOutput == null ||
+          !Number.isSafeInteger(previousOutput.value) ||
+          previousOutput.value < 0
+        ) {
+          throw new Error(
+            "Mismatch error! Unable to verify the referenced previous transaction output value.",
           );
-          formattedUtxos[index].verifiedTxid = true
-          const previousOutput = previousTransaction.outs[formattedUtxo.vout];
+        }
 
-          if (
-            previousOutput == null ||
-            !Number.isSafeInteger(previousOutput.value) ||
-            previousOutput.value < 0
-          ) {
-            throw new Error(
-              "Mismatch error! Unable to verify the referenced previous transaction output value.",
-            );
-          }
+        // Keep the index value for comparison during coin selection. The
+        // hash-verified previous output supplies the amount used for signing.
+        formattedUtxo.verifiedTxid = true;
+        formattedUtxo.verifiedValueSats = previousOutput.value;
+        formattedUtxo.amountSats = previousOutput.value;
 
-          formattedUtxos[index].verifiedValueSats = previousOutput.value;
-          // The raw previous transaction is cryptographically tied to the
-          // txid. Once it has been verified, its output value is authoritative.
-          // Keep the server-reported value separately so signing can fail
-          // closed if the two sources disagree.
-          formattedUtxos[index].amountSats = previousOutput.value;
-
-          //Calculate interest to claim when transaction is sent
-          if (coinObj.id === 'KMD') {
-            const decodedTx = TxDecoder(getTxsRes[index].result, network)
-
-            if (!decodedTx) throw new Error('Can\'t decode transaction')
-
-            if (
-              satsToCoins(
-                BigNumber(previousOutput.value)
-              ).isGreaterThanOrEqualTo(BigNumber(10)) &&
-              decodedTx.format.locktime > 0
-            ) {
-              const interest = kmdCalcInterest(
-                decodedTx.format.locktime,
-                previousOutput.value,
-                formattedUtxo.blockHeight
-              );
-              formattedUtxos[index].interestSats = coinsToSats(
-                BigNumber(truncateDecimal(interest, 8))
-              ).toNumber();
-            }
-          }
+        // KMD interest uses the locktime of the same verified transaction.
+        if (
+          coinObj.id === 'KMD' &&
+          previousTransaction.locktime > 0 &&
+          satsToCoins(BigNumber(previousOutput.value)).isGreaterThanOrEqualTo(10)
+        ) {
+          const interest = kmdCalcInterest(
+            previousTransaction.locktime,
+            previousOutput.value,
+            formattedUtxo.blockHeight,
+          );
+          formattedUtxo.interestSats = coinsToSats(
+            BigNumber(truncateDecimal(interest, 8))
+          ).toNumber();
         }
 
         if (verifyMerkle) {
@@ -169,8 +136,7 @@ export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false, v
             getMerkleRoot(
               coinObj,
               formattedUtxo.txid,
-              formattedUtxo.blockHeight,
-              [firstServer]
+              formattedUtxo.blockHeight
             )
           )
         }
@@ -190,7 +156,11 @@ export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false, v
             Number(getMerkleRes[i].result.index) > 0) {
             formattedUtxos[i].merkleRoot = getMerkleRes[i].result.root
 
-            blockInfoArr.push(getBlockInfo(coinObj, getMerkleRes[i].result.height))
+            const proofServer = getMerkleRes[i].electrumUsed?.ip?.toLowerCase();
+            if (!proofServer) throw new Error("Missing Electrum Merkle proof server.");
+
+            // Compare the proof with a header obtained from a different host.
+            blockInfoArr.push(getBlockInfo(coinObj, getMerkleRes[i].result.height, proofServer))
             i++
           } else {
             if (coinObj.id === "VRSC")

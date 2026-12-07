@@ -39,6 +39,7 @@ import { getCoinLogo, getSystemNameFromSystemId } from "../../../../utils/CoinDa
 import { getCurrency } from "../../../../utils/api/channels/verusid/callCreators";
 import selectAddresses from "../../../../selectors/address";
 import MissingInfoRedirect from "../../../MissingInfoRedirect/MissingInfoRedirect";
+import {reviewPendingVrpcPayment} from '../../confirmPendingPaymentRetry';
 import { getInfo, preflightCurrencyTransfer } from "../../../../utils/api/channels/vrpc/callCreators";
 import { DEST_ETH, DEST_ID, DEST_PKH, TransferDestination, fromBase58Check, toIAddress, toLowerCaseCLocale } from "verus-typescript-primitives";
 import { CoinDirectory } from "../../../../utils/CoinData/CoinDirectory";
@@ -900,9 +901,7 @@ const ConvertOrCrossChainSendForm = ({ setLoading, setModalHeight, updateSendFor
     return false;
   };
 
-  const submitData = async () => {
-    if (formHasError()) return;
-
+  const submitData = async (checkSavedOnly = false) => {
     setLoading(true);
 
     const { coinObj, data } = sendModal;
@@ -910,6 +909,15 @@ const ConvertOrCrossChainSendForm = ({ setLoading, setModalHeight, updateSendFor
     try {
       const selectData = (data) => data == null || data.length == 0 ? undefined : data;
       const channel = sendModal.subWallet.api_channels[API_SEND];
+      if (await reviewPendingVrpcPayment(activeAccount.accountHash, channel)) return;
+
+      if (checkSavedOnly === true) {
+        Alert.alert('Saved payment', 'There is no saved payment for this address.');
+        return;
+      }
+
+      if (formHasError()) return;
+
       const parentChannel = channel.split('.')[0];
 
       const selectAddress = async (addr) => {
@@ -1048,9 +1056,9 @@ const ConvertOrCrossChainSendForm = ({ setLoading, setModalHeight, updateSendFor
       if (!showFundRawTransactionErrorAlert(e)) {
         Alert.alert("Error", e.message);
       }
+    } finally {
+      setLoading(false);
     }
-
-    setLoading(false);
   };
 
   const maxAmount = () => {
@@ -1074,7 +1082,19 @@ const ConvertOrCrossChainSendForm = ({ setLoading, setModalHeight, updateSendFor
     }
   };
 
-  return localBalances == null ? (<AnimatedActivityIndicatorBox />) : (
+  // Checking a signed payment only needs its receipt, even when balances cannot load.
+  if (localBalances == null) {
+    return (
+      <View style={{flex: 1}}>
+        <AnimatedActivityIndicatorBox />
+        {sendModal.subWallet.api_channels[API_SEND].split('.')[0] === VRPC && (
+          <Button onPress={() => submitData(true)}>Check saved payment</Button>
+        )}
+      </View>
+    );
+  }
+
+  return (
     <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
       <View style={{flex: 1, backgroundColor: Colors.secondaryColor}}>
         {searchMode ? (
@@ -1360,7 +1380,7 @@ const ConvertOrCrossChainSendForm = ({ setLoading, setModalHeight, updateSendFor
           </Animated.View>
         )}
         <Button
-          onPress={searchMode ? handleDoneSearching : submitData}
+          onPress={searchMode ? handleDoneSearching : () => submitData()}
           mode="contained"
           loading={loadingSuggestions}
           disabled={loadingSuggestions || (!searchMode && localBalances == null)}

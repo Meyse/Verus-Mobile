@@ -245,10 +245,12 @@ function TraditionalCryptoSendConfirm({ navigation, route, setLoading, setModalH
         Alert.alert(
           "Broadcast status unknown",
           `${e.message}${
-            e.localTxid
+            e.localTxid && !e.message.includes(e.localTxid)
               ? `\n\nLocal transaction ID: ${e.localTxid}`
               : ''
-          }`,
+          }${e.pendingTraditionalSend && e.localTxid
+            ? '\n\nUse Back and open Send to review the saved payment.'
+            : ''}`,
         );
       } else {
         Alert.alert("Error", e.message)

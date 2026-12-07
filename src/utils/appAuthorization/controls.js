@@ -226,7 +226,7 @@ const sameRevision = (left, right) =>
   left.blockheight === right.blockheight;
 
 /** Prove each requested authority once, without retaining any opened private key. */
-const assertUsableKeys = async (
+export const assertUsableKeys = async (
   required,
   coin,
   context,

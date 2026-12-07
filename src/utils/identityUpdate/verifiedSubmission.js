@@ -753,6 +753,7 @@ export const submitReviewedIdentityUpdate = async ({
   getKeys,
   persistSignedTransaction,
   beforeSend,
+  beforeBroadcast,
   assertCanBroadcast,
 }) => {
   assertIdentityUpdateContext(context);
@@ -854,6 +855,7 @@ export const submitReviewedIdentityUpdate = async ({
       built.utxos,
       final.lockContext,
     );
+    if (beforeBroadcast) await guarded(signingContext, beforeBroadcast);
 
     const returnedTxid = result(
       await guarded(signingContext, () => {

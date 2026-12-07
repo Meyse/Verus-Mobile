@@ -18,13 +18,34 @@ import {
   identityUpdateFeeCap,
 } from 'verusid-ts-client/lib/identity/updateFundingVerification';
 import {nativeAmount} from 'verusid-ts-client/lib/identity/fundingPrimitives';
-import {paymentOutput} from 'verusid-ts-client/lib/identity/registrationTransaction';
+import {identityUpdateFeeFactor} from '../identityManagement/identityDefinition';
 import {toTransferDestination} from '../spendableKey/claimHelpers';
 
 const ATOMIC_UNITS_PER_COIN = 100000000;
 const REMOVAL_FEE_MARGIN = '1.25';
 const AUTHENTICATION_TAG_BYTES = 16;
 const EPHEMERAL_PUBLIC_KEY_BYTES = 32;
+
+// A completed transparent transaction gets three outputs in its base relay fee.
+// fundrawtransaction sets aside two of those slots for change when quoting
+// an unfunded update. Only the identity scripts can exceed the size thresholds.
+export const authorizationFee = (updates, paymentCount, outputAllowance) => {
+  const identityUnits = updates.reduce(
+    (sum, {identity}) => sum + identityUpdateFeeFactor(identity), 0,
+  );
+  const extraOutputs = Math.max(0, updates.length + paymentCount - outputAllowance);
+  let units = Math.max(1, identityUnits) + extraOutputs;
+
+  if (!identityUnits || extraOutputs) {
+    for (const {identity} of updates) {
+      const size = IdentityScript.fromIdentity(identity).toBuffer().length;
+      if (size > 2000) units++;
+      if (size > 4000) units++;
+    }
+  }
+
+  return units * 10000;
+};
 
 /** Match the serialized size of a replacement credential in the removal fee estimate. */
 const storageReplacementPlaceholder = payload => {
@@ -138,29 +159,9 @@ export const prepareAuthorizationGiftFunding = (
     .integerValue(BigNumber.ROUND_CEIL);
 
   const recipients = [userIdentityID, ...storageIDs];
-  template.outs = updates.map(({identity}) => ({
-    value: 0,
-    script: IdentityScript.fromIdentity(identity).toBuffer(),
-  }));
-
-  // Payment amounts do not change their scripts. Include every destination in
-  // the fee allowance before dividing the remaining balance in atomic units.
-  for (const recipient of recipients) {
-    const output = paymentOutput(
-      recipient,
-      {[systemID]: '1'},
-      systemID,
-      'change',
-    );
-    template.outs.push({
-      value: 1,
-      script: Buffer.from(output.scriptHex, 'hex'),
-    });
-  }
-
-  const nativeFee = identityUpdateFeeCap(
-    defaultIdentityUpdateFeeCap(template.toHex()),
-  );
+  // Spend the relay fee for the actual outputs. The builder still enforces its
+  // independent fee ceiling, and the larger removal allowance stays with U.
+  const nativeFee = String(authorizationFee(updates, recipients.length, 3));
   const total = fundingUtxos.reduce(
     (sum, utxo) => sum.plus(nativeAmount(utxo.satoshis)),
     new BigNumber(0),

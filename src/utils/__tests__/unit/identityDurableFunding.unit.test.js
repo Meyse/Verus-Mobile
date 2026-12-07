@@ -157,17 +157,19 @@ describe('submission handoff without delivery acknowledgement', () => {
     expect(mockSendRawTransaction).toHaveBeenCalledTimes(1);
   });
 
-  it('checks the handoff guard after the final chain validation on retry', async () => {
+  it.each(['deadline', 'deposit'])('checks %s after the final chain validation on retry', async reason => {
     pendingBroadcast = savedBatch();
     mockGetTransaction.mockResolvedValue({error: {code: -5}});
     mockActiveHeight.mockResolvedValue({chainId: 'selected-chain', nextBlockHeight: 100});
-    const assertCanBroadcast = () => {
+    const beforeBroadcast = jest.fn(async () => {
       expect(mockActiveHeight).toHaveBeenCalledTimes(3);
-      throw new Error('Deadline passed');
-    };
+      if (reason === 'deposit') throw new Error('Storage has funds');
+    });
     await expect(send({
-      resumeSavedTransactions: true, identityContext: {}, assertCanBroadcast,
-    })).rejects.toThrow('Deadline passed');
+      resumeSavedTransactions: true, identityContext: {}, beforeBroadcast,
+      assertCanBroadcast: () => { throw new Error('Deadline passed'); },
+    })).rejects.toThrow(reason === 'deposit' ? 'Storage has funds' : 'Deadline passed');
+    expect(beforeBroadcast).toHaveBeenCalledTimes(1);
     expect(mockSendRawTransaction).not.toHaveBeenCalled();
   });
 });

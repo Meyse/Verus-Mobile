@@ -257,6 +257,7 @@ export const postElectrum = async (
   data,
   toSkip,
   timeoutMs = REQUEST_TIMEOUT_MS,
+  beforeDispatch,
 ) => {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error("Electrum request timeout must be a positive number.");
@@ -346,6 +347,9 @@ export const postElectrum = async (
       timeoutError.timedOut = true;
       throw timeoutError;
     }
+
+    // Server discovery can outlive the session that approved this payment.
+    beforeDispatch?.();
 
     // From this point onward, response loss cannot prove that a broadcast was
     // rejected. Mark every subsequent pushtx transport/parse error ambiguous.

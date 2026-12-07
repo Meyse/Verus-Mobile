@@ -56,6 +56,7 @@ export const loadUnavailableAppStorage = async (
   selectedView,
   context,
   data,
+  grantsByStorage,
 ) => {
   const service = data || (await requestServiceStoredData(VERUSID_SERVICE_ID));
   assertAuthorizationContext(context);
@@ -137,6 +138,18 @@ export const loadUnavailableAppStorage = async (
       if (binding.appID) {
         if (!isSameStorageApp(app, binding.appID, binding.appSystemID)) {
           unavailable.add(storage);
+        } else if (grantsByStorage) {
+          // Only a manifest-backed credential can vouch for another instance's
+          // keys. The local storage registry and saved jobs identify owners only.
+          const grant = view.grants.find(
+            entry => entry.record.data.grantID === binding.grantID,
+          );
+          if (grant?.identities?.delegate && grant.identities.delegator) {
+            if (!grantsByStorage.has(storage)) {
+              grantsByStorage.set(storage, new Set());
+            }
+            grantsByStorage.get(storage).add(grant.identities);
+          }
         }
       } else {
         // A storage binding can outlive its grant. Use the saved authorization

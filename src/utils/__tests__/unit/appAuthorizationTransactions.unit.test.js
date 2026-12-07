@@ -12,6 +12,7 @@ const mockWalletKeys = jest.fn();
 const mockConfirmFees = jest.fn();
 const mockVerifiedFees = jest.fn();
 const mockIdentity = {clearContentMultiMap: jest.fn()};
+const mockStorageBeforeBroadcast = jest.fn();
 
 jest.mock('../../../store', () => ({getState: () => mockState}));
 jest.mock('../../appAuthorization/jobs', () => ({
@@ -78,10 +79,14 @@ jest.mock('../../appAuthorization/controls', () => ({
   withIndependentIdentitySigningKeys: (...args) => mockOpenKeys(...args),
 }));
 jest.mock('../../appAuthorization/funding', () => ({
+  authorizationFee: () => 10000,
   prepareAuthorizationGiftFunding: (...args) => mockGiftFunding(...args),
 }));
+jest.mock('../../appAuthorization/plan', () => ({
+  assertStorageEmptyBeforeBroadcast: (...args) => mockStorageBeforeBroadcast(...args),
+}));
 
-const {ECPair, TransactionBuilder, networks} = require('@bitgo/utxo-lib');
+const {address, ECPair, TransactionBuilder, networks} = require('@bitgo/utxo-lib');
 const {normalizeIdentityKeyID} = require('verusid-ts-client');
 const {
   confirmAuthorizationFees,
@@ -110,6 +115,18 @@ const rawTx = tx.buildIncomplete().toHex();
 const txid = tx.buildIncomplete().getId();
 const user = {identityID: 'user', systemID: 'chain'};
 
+// Keep real monetary scripts in the constructed result so this test exercises
+// the same payer check used between the SDK builder and the fee review.
+const fundingInput = (key, txid = 'funds') => ({
+  txid,
+  outputIndex: 0,
+  address: key.getAddress(),
+  script: address.toOutputScript(key.getAddress(), networks.verus).toString('hex'),
+  satoshis: 20000,
+});
+const walletInput = fundingInput(userKey);
+const donorInput = fundingInput(authorityKey, 'donor-funding');
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockJob = {
@@ -128,22 +145,30 @@ beforeEach(() => {
   mockOpenKeys.mockImplementation(async (identity, _context, callback) =>
     callback(identity.identityID === 'authority' ? authorityKey : userKey),
   );
-  mockSpendable.mockResolvedValue([{txid: 'funds', outputIndex: 0}]);
-  mockCreateUpdate.mockResolvedValue({
+  mockSpendable.mockResolvedValue([walletInput]);
+  mockCreateUpdate.mockImplementation(async ({utxos, changeAaddr}) => ({
     hex: rawTx,
-    utxos: [{txid: 'funds', outputIndex: 0}],
-    fundingApproval: {nativeFee: '10000'},
-  });
-  mockCreateBatch.mockImplementation(async () => ({
+    utxos,
+    fundingApproval: {
+      identity: {txid: 'user-id', outputIndex: 0},
+      changeAddress: changeAaddr,
+      nativeFee: '10000',
+    },
+  }));
+  mockCreateBatch.mockImplementation(async (_updates, changeAddress, inputs) => ({
     hex: rawTx,
     utxos: [
       {txid: 'user-id', outputIndex: 0},
       {txid: 'storage-id', outputIndex: 0},
-      {txid: 'donor-funding', outputIndex: 0},
+      ...inputs,
     ],
     fundingApproval: {
       nativeFee: '10000',
-      identities: [{identityAddress: 'user'}, {identityAddress: 'storage'}],
+      changeAddress,
+      identities: [
+        {identityAddress: 'user', txid: 'user-id', outputIndex: 0},
+        {identityAddress: 'storage', txid: 'storage-id', outputIndex: 0},
+      ],
     },
   }));
   mockConfirmFees.mockResolvedValue(true);
@@ -174,6 +199,7 @@ beforeEach(() => {
       fundingApproval: options.built.fundingApproval,
     });
     await options.beforeSend();
+    await options.beforeBroadcast?.();
     options.assertCanBroadcast();
     return {txid};
   });
@@ -204,7 +230,7 @@ test('funds access removal from current wallet and selected identity addresses w
     ]),
   );
   expect(mockCreateUpdate).toHaveBeenCalledWith(
-    expect.objectContaining({utxos: [{txid: 'funds', outputIndex: 0}]}),
+    expect.objectContaining({utxos: [walletInput], changeAaddr: userKey.getAddress()}),
   );
   expect(mockRequestPrivateKey).toHaveBeenCalledWith('VRSC', 'vrpc', mockScope);
   expect(mockConfirmFees).toHaveBeenCalled();
@@ -299,7 +325,14 @@ test('shows only verified fees before signing through the screen callback', asyn
 });
 
 test('gift splits funds between user and storage in one reviewed batch', async () => {
-  const fundingUtxos = [{txid: 'donor-funding', outputIndex: 0}];
+  const fundingUtxos = [donorInput];
+  const sign = mockSign.getMockImplementation();
+  mockSign.mockImplementationOnce(async options => {
+    const signingKeys = await options.getKeys();
+    expect(signingKeys[0]).toContain(userKey.toWIF());
+    expect(signingKeys[2]).toEqual([authorityKey.toWIF()]);
+    return sign(options);
+  });
   const confirmFees = jest.fn(async summary => {
     expect(summary).toMatchObject({
       type: 'authorization',
@@ -316,7 +349,7 @@ test('gift splits funds between user and storage in one reviewed batch', async (
       ...user,
       receiptKey: 'grant',
       updates: [{identityID: 'user'}, {identityID: 'storage'}],
-      signingIdentities: [],
+      signingIdentities: [user],
       donorKeys: [authorityKey.toWIF()],
       fundingUtxos,
       giftFunding: {userIdentityID: 'user', storageIdentities: []},
@@ -347,7 +380,7 @@ test('gift splits funds between user and storage in one reviewed batch', async (
   );
   expect(mockCreateUpdate).not.toHaveBeenCalled();
   expect(mockSpendable).not.toHaveBeenCalled();
-  expect(mockOpenKeys).not.toHaveBeenCalled();
+  expect(mockOpenKeys).toHaveBeenCalledTimes(1);
   expect(mockSign).toHaveBeenCalledTimes(1);
   expect(mockJob.transactions.grant).toMatchObject({
     rawTx,
@@ -413,7 +446,7 @@ test('retries evicted storage transactions with their original signed bytes and 
       pendingBroadcast: expect.objectContaining({
         transactions: [{...saved, status: 'prepared'}],
       }),
-      beforeSend,
+      beforeSend: expect.any(Function),
       resumeSavedTransactions: true,
     }),
   );
@@ -428,9 +461,8 @@ test('authorization retry reuses its saved bytes and never reconstructs or reope
       txid,
       systemId: 'chain',
       status: 'prepared',
-      fundingApproval: {
-        identities: [{identityAddress: 'user'}, {identityAddress: 'storage'}],
-      },
+      fundingApproval: {identities: [], changeAddress: 'storage'},
+      inputs: [donorInput],
     },
   };
   require('../../api/channels/vrpc/callCreators').getTransaction.mockResolvedValue(
@@ -447,6 +479,8 @@ test('authorization retry reuses its saved bytes and never reconstructs or reope
   await submitAuthorizationIdentityUpdate('job', {
     ...user,
     receiptKey: 'grant',
+    sweepFunding: true,
+    donorKeys: [authorityKey.toWIF()],
     beforeSend,
   });
   expect(beforeSend).toHaveBeenCalledTimes(1);
@@ -597,7 +631,7 @@ test.each([
       updates: [{identityID: 'user'}, {identityID: 'storage'}],
       signingIdentities: [],
       donorKeys: [authorityKey.toWIF()],
-      fundingUtxos: [{txid: 'donor-funding', outputIndex: 0}],
+      fundingUtxos: [donorInput],
       giftFunding: {userIdentityID: 'user', storageIdentities: []},
       sweepFunding: true,
       receiptKey: 'grant',
@@ -610,15 +644,84 @@ test.each([
   expect(mockJob.transactions).toBeUndefined();
 });
 
-test('access-removal change returns to the user identity', async () => {
-  await submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'remove-grants'});
+test('access-removal change returns to the transparent address paying the fee', async () => {
+  // A second eligible address can have money too. Its funds stay untouched.
+  mockSpendable.mockResolvedValue([walletInput, fundingInput(storageKey, 'other')]);
+  await submitAuthorizationIdentityUpdate('job', {
+    ...user, receiptKey: 'remove-grants', signingKeyIDs: [storageKeyID],
+  });
 
   expect(mockCreateUpdate).toHaveBeenCalledWith(expect.objectContaining({
-    changeAaddr: user.identityID,
+    changeAaddr: userKey.getAddress(),
+    utxos: [walletInput],
   }));
   expect(mockSpendable).toHaveBeenCalledWith(
     'chain', 'chain', expect.arrayContaining([user.identityID]),
   );
+});
+
+test('spends a sufficient removal reserve and returns its change to that identity', async () => {
+  const {nameAndParentAddrToIAddr} = require('verus-typescript-primitives');
+  const {paymentOutput} = require('verusid-ts-client/lib/identity/registrationTransaction');
+  const systemID = nameAndParentAddrToIAddr('VRSCTEST');
+  const identityID = nameAndParentAddrToIAddr('fee-payer', systemID);
+  const reserve = {
+    ...walletInput,
+    txid: 'reserve',
+    address: identityID,
+    script: paymentOutput(identityID, {[systemID]: '20000'}, systemID, 'change').scriptHex,
+  };
+  mockSpendable.mockResolvedValue([{...walletInput, satoshis: 100000}, reserve]);
+
+  await submitAuthorizationIdentityUpdate('job', {systemID, identityID, receiptKey: 'removal'});
+
+  expect(mockCreateUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    utxos: [reserve],
+    changeAaddr: identityID,
+  }));
+});
+
+test.each(['fresh', 'retained'])('rejects wallet inputs reported as donor funds (%s)', async kind => {
+  const options = {
+    ...user,
+    updates: [{identityID: 'user'}],
+    signingIdentities: [user],
+    donorKeys: [authorityKey.toWIF()],
+    fundingUtxos: [walletInput],
+    giftFunding: {userIdentityID: 'user', storageIdentities: []},
+    sweepFunding: true,
+    receiptKey: 'grant',
+  };
+
+  if (kind === 'retained') {
+    mockJob.transactions = {grant: {
+      rawTx, txid, systemId: 'chain', status: 'prepared',
+      fundingApproval: {identities: [], changeAddress: 'storage'},
+      inputs: [walletInput],
+    }};
+    require('../../api/channels/vrpc/callCreators').getTransaction.mockResolvedValue({error: {code: -5}});
+    require('../../spendableKey/durableBroadcast').broadcastPendingTransactions
+      .mockImplementationOnce(async ({beforeSend}) => beforeSend());
+  }
+
+  await expect(submitAuthorizationIdentityUpdate('job', options))
+    .rejects.toThrow('Unexpected identity funds destination');
+  expect(mockConfirmFees).not.toHaveBeenCalled();
+  expect(mockSign).not.toHaveBeenCalled();
+});
+
+test('rejects an active profile key reused as a donor address', async () => {
+  await expect(submitAuthorizationIdentityUpdate('job', {
+    ...user,
+    updates: [{identityID: 'user'}],
+    donorKeys: [storageKey.toWIF()],
+    fundingUtxos: [fundingInput(storageKey)],
+    giftFunding: {userIdentityID: 'user', storageIdentities: []},
+    sweepFunding: true,
+    receiptKey: 'grant',
+  })).rejects.toThrow('wallet-owned address');
+  expect(mockConfirmFees).not.toHaveBeenCalled();
+  expect(mockSign).not.toHaveBeenCalled();
 });
 
 test.each([true, false])('reviews fees before replacing an expired missing removal (approved=%s)', async approved => {
@@ -657,19 +760,32 @@ test.each(['fresh', 'retained'])('checks the signed deadline at the %s transacti
   const {getTransaction} = require('../../api/channels/vrpc/callCreators');
   const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
   const clock = jest.spyOn(Date, 'now');
-  const beforeSend = () => clock.mockReturnValue(mockJob.expiryTime * 1000);
+  mockJob.storageBindings = [{storageID: 'storage', storageSystemID: 'chain'}];
+  // The deadline may pass while checking for a last-minute storage deposit.
+  mockStorageBeforeBroadcast.mockImplementationOnce(async () =>
+    clock.mockReturnValue(mockJob.expiryTime * 1000),
+  );
   try {
     if (kind === 'retained') {
-      mockJob.transactions = {grant: {txid, rawTx, systemId: 'chain', status: 'prepared'}};
+      mockJob.transactions = {grant: {
+        txid,
+        rawTx,
+        systemId: 'chain',
+        status: 'prepared',
+        fundingApproval: {identities: [], changeAddress: userKey.getAddress()},
+        inputs: [walletInput],
+      }};
       getTransaction.mockResolvedValue({error: {code: -5}});
       broadcastPendingTransactions.mockImplementationOnce(async options => {
         await options.beforeSend();
+        await options.beforeBroadcast();
         options.assertCanBroadcast();
       });
     }
     await expect(submitAuthorizationIdentityUpdate('job', {
-      ...user, receiptKey: 'grant', beforeSend,
+      ...user, receiptKey: 'grant',
     })).rejects.toThrow('expired');
+    expect(mockStorageBeforeBroadcast).toHaveBeenCalledTimes(1);
   } finally {
     clock.mockRestore();
   }

@@ -34,6 +34,7 @@ import {
   validateIdentityUpdateContext,
   submitReviewedIdentityUpdate,
 } from '../../../../utils/identityUpdate/verifiedSubmission';
+import {assertIdentityFundingSource} from '../../../../utils/identityManagement/identityFunds';
 import { requestPrivKey } from '../../../../utils/auth/authBox';
 import { satsToCoins, truncateDecimal } from '../../../../utils/math';
 import { API_GET_BALANCES, API_SEND, GENERAL, WYRE_SERVICE, USD } from '../../../../utils/constants/intervalConstants';
@@ -288,6 +289,8 @@ const ConfirmPayStep = ({
       const approval = requireIdentityFundingApproval(updateIdentityTx, {
         chainId: systemId, nextBlockHeight: reviewedHeight + 1,
       });
+      assertIdentityFundingSource(updateIdentityTx, systemId, address);
+
       if (sequence !== preparationSequence.current) return;
       if (updateIdentityTx.deltas.size !== 1) throw new Error('Unexpected currency debits');
 

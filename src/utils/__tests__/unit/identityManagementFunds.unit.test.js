@@ -5,7 +5,7 @@ import {VerusIdInterface} from 'verusid-ts-client';
 import {BigNumber as BN, CurrencyValueMap, DEST_ID, DEST_PKH, EVALS, Identity, IdentityID,
   IdentityReservationScript, IdentityScript, NameReservation, SmartTransactionScript,
   TokenOutput, TransferDestination, TxDestination, fromBase58Check, nameAndParentAddrToIAddr, toBase58Check} from 'verus-typescript-primitives';
-import {addIdentityAmounts, identityOutputAmounts, readIdentityFunds} from '../../identityManagement/identityFunds';
+import {addIdentityAmounts, assertIdentityFundingSource, identityOutputAmounts, readIdentityFunds} from '../../identityManagement/identityFunds';
 
 const SYSTEM = nameAndParentAddrToIAddr('VRSCTEST');
 const SUBJECT = nameAndParentAddrToIAddr('alice', SYSTEM);
@@ -138,6 +138,23 @@ describe('identity currency output accounting', () => {
     expect(values.get(TOKEN).toFixed(0)).toBe('4000000000000000003');
     expect(() => addIdentityAmounts(values, new Map([[TOKEN, new BigNumber('1000000000000000000')]]))).toThrow(/range/);
   });
+});
+
+test.each(['identity', 'identities'])('binds fee inputs to the payer while exempting approved %s definitions', field => {
+  const definition = {txid: 'definition', outputIndex: 0};
+  const source = payment({[SYSTEM]: '123'}, SUBJECT);
+  const built = {
+    fundingApproval: {[field]: field === 'identity' ? definition : [definition]},
+    utxos: [definition, {
+      txid: 'payment',
+      outputIndex: 1,
+      script: source.script.toString('hex'),
+      satoshis: source.value,
+    }],
+  };
+
+  expect(() => assertIdentityFundingSource(built, SYSTEM, SUBJECT)).not.toThrow();
+  expect(() => assertIdentityFundingSource(built, SYSTEM, OTHER)).toThrow(/signing conditions/);
 });
 
 describe('complete identity fund snapshots', () => {

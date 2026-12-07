@@ -11,6 +11,7 @@ import {
 } from '../api/channels/verusid/requests/updateIdentity';
 import {getSpendableUtxos} from '../api/channels/vrpc/requests/getAddressUtxos';
 import {buildModifiedIdentity} from '../identityManagement/identityDefinition';
+import {assertIdentityFundingSource} from '../identityManagement/identityFunds';
 import {
   captureIdentityUpdateContext,
   getIdentityUpdateLockContext,
@@ -38,7 +39,7 @@ import {
   updateAuthorizationJob,
 } from './jobs';
 import {AUTHORIZATION_STATUS, GRANT_RECEIPT_KEY} from './constants';
-import {prepareAuthorizationGiftFunding} from './funding';
+import {authorizationFee, prepareAuthorizationGiftFunding} from './funding';
 
 export const AUTHORIZATION_MIN_CONFIRMATIONS = 1;
 
@@ -262,6 +263,51 @@ export const submitAuthorizationIdentityUpdate = async (
       throw new Error('The authorization request has expired.');
   };
 
+  // A deposit can arrive during signing, persistence or final input checks.
+  // Read wallet-selected storage once more immediately before either handoff.
+  const checkStorageFunds =
+    receiptKey === GRANT_RECEIPT_KEY || receiptKey === `storage-${systemID}`
+      ? async () => {
+          if (job.storageBindings?.length) {
+            const {assertStorageEmptyBeforeBroadcast} = require('./plan');
+            await assertStorageEmptyBeforeBroadcast(job, systemID, context);
+          }
+        }
+      : undefined;
+
+  // Verify monetary inputs against the payer independently of the address
+  // index. Gift change is distributed to the recipients approved in review.
+  const checkFundingSource = (built, expectedChange) => {
+    let payer = built.fundingApproval?.changeAddress;
+    if (
+      !payer ||
+      !built.utxos?.length ||
+      (expectedChange && payer !== expectedChange)
+    ) {
+      throw new Error(
+        'The update does not match the reviewed funding source and change address.',
+      );
+    }
+
+    if (options.sweepFunding) {
+      const donor = ECPair.fromWIF(options.donorKeys[0], networks.verus);
+      payer = donor.getAddress();
+
+      const walletKeys = walletAuthorizationKeys(
+        store.getState().authentication.activeAccount,
+        !!coin.testnet,
+      );
+      const donorKeyID = normalizeIdentityKeyID(payer);
+      if (walletKeys.some(key => key.keyID === donorKeyID)) {
+        throw new Error(
+          'A wallet-owned address cannot fund an authorization as a gift.',
+        );
+      }
+    }
+
+    return assertIdentityFundingSource(built, systemID, payer);
+  };
+
   const saved = job.transactions?.[receiptKey];
   let expiredRemoval;
   const persist = async receipt => {
@@ -338,8 +384,18 @@ export const submitAuthorizationIdentityUpdate = async (
         transactions: [retained],
       }),
       persistPendingBroadcast: batch => persist(batch.transactions[0]),
-      beforeSend,
+      beforeSend: async (...args) => {
+        // Previously signed receipts must satisfy the same source policy
+        // before resubmission. Already confirmed receipts reconcile above.
+        checkFundingSource({
+          fundingApproval: retained.fundingApproval,
+          utxos: retained.inputs,
+        });
+
+        await beforeSend?.(...args);
+      },
       assertCanBroadcast,
+      beforeBroadcast: checkStorageFunds,
       assertCurrent: () => assertAuthorizationContext(context),
       identityContext,
       resumeSavedTransactions: true,
@@ -463,22 +519,7 @@ export const submitAuthorizationIdentityUpdate = async (
     if (!keys.length)
       throw new Error('No usable signing keys for this identity.');
 
-    // Default to the user identity so removal change is available for future fees.
-    let changeAddress = options.changeAddress || identityID;
-
-    // Existing identities may hold native funds alongside the wallet's keys.
-    // Gift plans supply their complete donor funding set explicitly below.
-    const fundingAddresses = new Set(
-      keys.map(wif => ECPair.fromWIF(wif, networks.verus).getAddress()),
-    );
-    fundingAddresses.add(identityID);
-    if (job.selectedIdentity?.systemID === systemID)
-      fundingAddresses.add(job.selectedIdentity.identityID);
-    const utxos =
-      options.fundingUtxos ||
-      (await getSpendableUtxos(systemID, systemID, [...fundingAddresses]));
-    assertAuthorizationContext(context);
-
+    let utxos = options.fundingUtxos;
     const giftFunding = options.sweepFunding
       ? prepareAuthorizationGiftFunding(
           updates,
@@ -487,7 +528,47 @@ export const submitAuthorizationIdentityUpdate = async (
           systemID,
         )
       : null;
-    if (giftFunding) changeAddress = giftFunding.changeAddress;
+
+    let changeAddress = giftFunding?.changeAddress;
+    if (!giftFunding) {
+      // An update has one change output. Pick one payer with sufficient funds
+      // of its own, so a fee never moves another address's remaining balance.
+      const addresses = new Set([options.changeAddress || identityID, identityID]);
+      if (job.selectedIdentity?.systemID === systemID) {
+        addresses.add(job.selectedIdentity.identityID);
+      }
+
+      for (const wif of keys) {
+        addresses.add(ECPair.fromWIF(wif, networks.verus).getAddress());
+      }
+
+      const available = await getSpendableUtxos(systemID, systemID, [
+        ...addresses,
+      ]);
+      assertAuthorizationContext(context);
+
+      // Use the preferred address (including a gift's removal reserve) when
+      // it can pay. Let the builder try the largest balance if the estimate
+      // differs from the node's fee. Verified scripts determine the final payer.
+      const estimatedFee = authorizationFee(updates, 0, 1);
+      let largestBalance = 0;
+      for (const address of addresses) {
+        const inputs = available.filter(input => input.address === address);
+        const balance = inputs.reduce(
+          (sum, input) => sum + Number(input.satoshis), 0,
+        );
+
+        if (balance > largestBalance) {
+          largestBalance = balance;
+          changeAddress = address;
+          utxos = inputs;
+        }
+        if (balance >= estimatedFee) break;
+      }
+      if (!changeAddress) {
+        throw new Error('No single address has funds for this update.');
+      }
+    }
 
     const built = options.updates
       ? await VrpcProvider.getVerusIdInterface(
@@ -514,6 +595,10 @@ export const submitAuthorizationIdentityUpdate = async (
           isTestnet: !!coin.testnet,
         });
     assertAuthorizationContext(context);
+
+    // The verified SDK receipt distinguishes monetary inputs from the
+    // zero-valued definitions that sign for the identities being updated.
+    const monetaryInputs = checkFundingSource(built, changeAddress);
 
     if (giftFunding) {
       // The builder verifies the source outputs. Check the total paid and fee
@@ -564,7 +649,11 @@ export const submitAuthorizationIdentityUpdate = async (
       built,
       context: identityContext,
       assertCanBroadcast,
-      getKeys: () => Promise.resolve(built.utxos.map(() => keys)),
+      beforeBroadcast: checkStorageFunds,
+      // Only definition inputs may need both the wallet and donor keys.
+      getKeys: async () => built.utxos.map(input =>
+        giftFunding && monetaryInputs.has(input) ? [options.donorKeys[0]] : keys,
+      ),
       persistSignedTransaction: async receipt => {
         const transaction = Transaction.fromHex(receipt.rawTx, networks.verus);
         if (transaction.getId() !== receipt.txid)

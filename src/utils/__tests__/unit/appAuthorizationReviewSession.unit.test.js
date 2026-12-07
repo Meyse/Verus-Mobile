@@ -5,6 +5,7 @@ const mockApprove = jest.fn();
 const mockLoadGift = jest.fn();
 const mockLoadStorageSelection = jest.fn();
 const mockCheckStorageBalance = jest.fn();
+const mockLoadSignInRecovery = jest.fn();
 const mockDispatch = jest.fn();
 const mockScrollTo = jest.fn();
 const mockPrepareResponse = jest.fn();
@@ -97,8 +98,10 @@ jest.mock('../../appAuthorization/gift', () => ({
 }));
 jest.mock('../../appAuthorization/plan', () => ({
   assertStorageIdentityEmpty: (...args) => mockCheckStorageBalance(...args),
-  loadAuthorizationStorageSelection: (...args) =>
-    mockLoadStorageSelection(...args),
+  loadAuthorizationIdentitySelection: (user, app, context, {appSystemID, giftedUser, withStorage}) =>
+    withStorage
+      ? mockLoadStorageSelection(user, app, context, appSystemID, giftedUser)
+      : mockLoadSignInRecovery(user).then(recoveryID => ({bindings: [], recoveryID})),
 }));
 
 const React = require('react');
@@ -202,6 +205,7 @@ const refreshReview = async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLoadSignInRecovery.mockReset().mockImplementation(async user => user.identityID);
   mockCheckStorageBalance.mockReset().mockResolvedValue(undefined);
   mockIdentities = [
     {
@@ -227,7 +231,9 @@ beforeEach(() => {
     },
   };
   mockReconcile.mockResolvedValue({});
-  mockLoadStorageSelection.mockReset().mockResolvedValue({bindings: [], unavailable: new Set()});
+  mockLoadStorageSelection.mockReset().mockImplementation(async user => ({
+    bindings: [], unavailable: new Set(), recoveryID: user.identityID,
+  }));
   mockLoadReview.mockReset().mockResolvedValue(initialReview);
   mockApprove.mockReset().mockResolvedValue({});
   mockPrepareResponse.mockReset().mockResolvedValue({});
@@ -351,6 +357,43 @@ it('ignores gift inventory that finishes after switching wallet sessions', async
   expect(mockLoadGift).toHaveBeenCalledTimes(1);
 });
 
+it('shows who can recover the selected sign-in identity before fee review', async () => {
+  const next = deferred();
+  mockLoadSignInRecovery.mockResolvedValueOnce('external-recovery').mockReturnValueOnce(next.promise);
+  await mount();
+
+  expect(textContent(view.root)).toContain('external-recovery can replace the signing keys');
+  expect(button('Review fees').props.disabled).toBe(false);
+
+  selectIdentity('Your identity', 'second-user');
+  expect(textContent(view.root)).not.toContain('external-recovery');
+  expect(button('Review fees').props.disabled).toBe(true);
+
+  await act(async () => next.resolve('second-user'));
+  expect(textContent(view.root)).toContain('This identity controls its own recovery.');
+  expect(button('Review fees').props.disabled).toBe(false);
+});
+
+it('keeps recovery visible as unavailable until the selected identity can be checked', async () => {
+  mockLoadSignInRecovery.mockRejectedValueOnce(new Error('Network unavailable.'));
+  await mount();
+
+  expect(textContent(view.root)).toContain('Recovery authority unavailable.');
+  expect(button('Review fees').props.disabled).toBe(true);
+
+  await refreshReview();
+  expect(button('Review fees').props.disabled).toBe(false);
+});
+
+it('shows who can restore a revoked sign-in identity', async () => {
+  mockLoadReview.mockResolvedValue({...initialReview, requiresSharedStorage: true});
+  mockLoadStorageSelection.mockResolvedValue({bindings: [], recoveryID: 'recovery-id', revoked: true});
+  await mount();
+
+  expect(textContent(view.root)).toContain('This identity is revoked. Its recovery authority is recovery-id.');
+  expect(button('Review fees').props.disabled).toBe(true);
+});
+
 it('passes the displayed delegate revision and explicit selections to approval', async () => {
   await mount();
   await act(async () => {
@@ -360,6 +403,7 @@ it('passes the displayed delegate revision and explicit selections to approval',
     'saved-job',
     {
       selectedIdentity: {identityID: 'user', systemID: 'system'},
+      reviewedRecoveryID: 'user',
       delegateRevision: initialReview.delegateRevision,
       storageBindings: [],
     },
@@ -391,6 +435,8 @@ it('refreshes changed delegate authority before another approval and retains the
       delegateThreshold: 1,
     }),
   );
+  // Reloading also refreshes the selected identity's recovery authority.
+  await act(async () => {});
   expect(textContent(view.root)).toContain(
     'The delegate changed after review.',
   );
@@ -716,6 +762,7 @@ it.each([
       'saved-job',
       {
         selectedIdentity: initialReview.selectedIdentity,
+        reviewedRecoveryID: 'user',
         delegateRevision: initialReview.delegateRevision,
         storageBindings: [],
       },
@@ -754,6 +801,7 @@ it('shows required storage and prevents approval until every role is selected', 
     'saved-job',
     {
       selectedIdentity: initialReview.selectedIdentity,
+      reviewedRecoveryID: 'user',
       delegateRevision: initialReview.delegateRevision,
       storageBindings: [
         {
@@ -803,7 +851,7 @@ it('excludes occupied storage from both signed offers and wallet picker choices'
     {key: 'system:occupied', identityID: 'occupied', systemID: 'system', isStorage: true},
     {key: 'system:available', identityID: 'available', systemID: 'system'},
   );
-  mockLoadStorageSelection.mockResolvedValue({bindings: [], unavailable: new Set(['system:occupied'])});
+  mockLoadStorageSelection.mockResolvedValue({recoveryID: 'user', bindings: [], unavailable: new Set(['system:occupied'])});
   mockLoadReview.mockResolvedValue({
     ...initialReview,
     requiresSharedStorage: true,
@@ -860,7 +908,7 @@ it('uses the existing app storage instead of a new offer and locks only the stor
       recoveryIdentity: 'existing-recovery',
     },
   ];
-  mockLoadStorageSelection.mockResolvedValue({bindings: existing, unavailable: new Set()});
+  mockLoadStorageSelection.mockResolvedValue({recoveryID: 'user', bindings: existing, unavailable: new Set()});
   mockLoadReview.mockResolvedValue({
     ...initialReview,
     requiresSharedStorage: true,
@@ -915,7 +963,7 @@ it('waits for saved storage before reviewing fees even when all requested roles 
   expect(textContent(view.root)).toContain(
     'Checking this identity’s existing app storage',
   );
-  await act(async () => pending.resolve({bindings: [], unavailable: new Set()}));
+  await act(async () => pending.resolve({recoveryID: 'user', bindings: [], unavailable: new Set()}));
   expect(button('Review fees').props.disabled).toBe(false);
   expect(button('Add storage')).toBeDefined();
 });
@@ -924,7 +972,7 @@ it('ignores a previous account’s pending storage lookup', async () => {
   const pending = deferred();
   mockLoadStorageSelection
     .mockReturnValueOnce(pending.promise)
-    .mockResolvedValue({unavailable: new Set(), bindings: [
+    .mockResolvedValue({recoveryID: 'second-user', unavailable: new Set(), bindings: [
       {
         storageIdentity: 'second-storage',
         revocationIdentity: 'second-user',
@@ -939,7 +987,7 @@ it('ignores a previous account’s pending storage lookup', async () => {
   selectIdentity('Your identity', 'second-user');
   await act(async () => {});
   await act(async () =>
-    pending.resolve({unavailable: new Set(), bindings: [
+    pending.resolve({recoveryID: 'user', unavailable: new Set(), bindings: [
       {
         storageIdentity: 'first-storage',
         revocationIdentity: 'user',
@@ -993,6 +1041,7 @@ it('fills the request user and storage without a gift or unrelated linked-user s
   await act(async () => button('Review fees').props.onPress());
   expect(mockApprove.mock.calls[0][1]).toEqual({
     selectedIdentity: {identityID: 'offered-user', systemID: 'system'},
+    reviewedRecoveryID: 'offered-user',
     delegateRevision: initialReview.delegateRevision,
     storageBindings: [
       {
@@ -1025,6 +1074,7 @@ it('prefers the required response user and dedicated authority offers', async ()
   await act(async () => button('Review fees').props.onPress());
   expect(mockApprove.mock.calls[0][1]).toEqual({
     selectedIdentity: {identityID: 'required-user', systemID: 'system'},
+    reviewedRecoveryID: 'required-user',
     delegateRevision: initialReview.delegateRevision,
     storageBindings: [
       {
@@ -1068,6 +1118,7 @@ it('fills missing storage authorities when gift discovery reveals the user later
   await act(async () => button('Review fees').props.onPress());
   expect(mockApprove.mock.calls[0][1]).toEqual({
     selectedIdentity: {identityID: 'gift-user', systemID: 'system'},
+    reviewedRecoveryID: 'gift-user',
     delegateRevision: initialReview.delegateRevision,
     storageBindings: [
       {
@@ -1163,6 +1214,7 @@ it('follows a changed user only for untouched defaults and keeps edits through r
   await act(async () => button('Review fees').props.onPress());
   expect(mockApprove.mock.calls[0][1]).toEqual({
     selectedIdentity: {identityID: 'chosen-user', systemID: 'system'},
+    reviewedRecoveryID: 'chosen-user',
     delegateRevision: initialReview.delegateRevision,
     storageBindings: [
       {
@@ -1758,6 +1810,7 @@ it('reviews a combined gift and channel together, then approves exactly one fee'
   });
   expect(mockApprove.mock.calls[0][1]).toEqual({
     selectedIdentity: {identityID: 'gift-user', systemID: 'system'},
+    reviewedRecoveryID: 'gift-user',
     delegateRevision: initialReview.delegateRevision,
     storageBindings: [
       {

@@ -440,6 +440,21 @@ const assertGrantWalletReady = (job, context) => {
   );
 };
 
+// A prepared gift still spends the original donor's outpoints when retried.
+// Use the same reviewed funding source for the first handoff and every retry.
+const grantFundingSource = job => {
+  if (!job.authorizationPlan?.ownerWalletBinding) {
+    return {sweepFunding: false, donorKeys: []};
+  }
+
+  const gift = job.giftDiscovery?.systems.find(
+    system => system.systemId === job.systemId,
+  );
+  if (!gift?.claimWif) throw new Error('The reviewed gift funding key is missing.');
+
+  return {sweepFunding: true, donorKeys: [gift.claimWif]};
+};
+
 const resumeGrantSubmission = async (job, context) => {
   const receipt = job.transactions?.[GRANT_RECEIPT_KEY];
   if (!receipt || job.grantConfirmed || receipt.status === 'submitted') return;
@@ -449,6 +464,7 @@ const resumeGrantSubmission = async (job, context) => {
     job.id,
     {
       ...job.selectedIdentity,
+      ...grantFundingSource(job),
       receiptKey: GRANT_RECEIPT_KEY,
       beforeSend: () => assertReviewedPlanCanSubmit(job.id, context),
     },
@@ -644,20 +660,16 @@ const submitReviewedPlan = async (job, context, jobChanges) => {
   }
 
   // All remote storage is confirmed. Submit the grant and local updates together.
-  const giftSystem = job.giftDiscovery?.systems.find(
-    system => system.systemId === job.systemId,
-  );
   await submitAuthorizationIdentityUpdate(
     job.id,
     {
       ...job.selectedIdentity,
+      ...grantFundingSource(job),
       updates: plan.updates,
       signingIdentities: plan.signingIdentities,
       signingKeyIDs: plan.signingKeyIDs,
-      donorKeys: plan.ownerWalletBinding ? [giftSystem.claimWif] : [],
       fundingUtxos: plan.fundingUtxos,
       giftFunding: plan.giftFunding,
-      sweepFunding: !!plan.ownerWalletBinding,
       receiptKey: GRANT_RECEIPT_KEY,
       jobChanges: changes,
       beforeSend: () => assertReviewedPlanCanSubmit(job.id, context),
@@ -752,7 +764,7 @@ export const approveAuthorization = async (jobId, selection, options) => {
 
     return submitAuthorizationPlan(
       job,
-      {selectedIdentity, storageBindings: bindings},
+      {selectedIdentity, storageBindings: bindings, reviewedRecoveryID: selection.reviewedRecoveryID},
       {request, delegate, delegator},
       context,
     );

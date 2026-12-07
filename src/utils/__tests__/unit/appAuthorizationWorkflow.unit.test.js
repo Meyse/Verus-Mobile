@@ -2333,6 +2333,10 @@ it('retries a prepared authorization receipt without rebuilding the gift or its 
   expect(mockPreparePlan).toHaveBeenCalledTimes(1);
   expect(mockProjectedEncrypt).toHaveBeenCalledTimes(1);
   expect(mockSubmit).toHaveBeenCalledTimes(2);
+  expect(mockSubmit.mock.calls[1][1]).toMatchObject({
+    donorKeys: ['DONOR-TEST-KEY'],
+    sweepFunding: true,
+  });
   expect(mockSubmit.mock.calls[1][1].updates).toBeUndefined();
   expect((await getAuthorizationJob(job.id)).selectedIdentity).toEqual(user);
 });

@@ -844,7 +844,7 @@ test('a changed controller after the final authorization callback is rejected be
   expect(mockSend).not.toHaveBeenCalled();
 });
 
-test('checks the handoff guard after the last live read', async () => {
+test.each(['deadline', 'deposit'])('checks %s after the last live read', async reason => {
   await prepareBatch();
   let canSend = true;
   const beforeSend = () => {
@@ -855,7 +855,11 @@ test('checks the handoff guard after the last live read', async () => {
   };
   await expect(submitReviewedIdentityUpdate({
     built, context, getKeys, beforeSend,
+    beforeBroadcast: async () => {
+      expect(canSend).toBe(false);
+      if (reason === 'deposit') throw new Error('Storage has funds');
+    },
     assertCanBroadcast: () => { if (!canSend) throw new Error('Deadline passed'); },
-  })).rejects.toThrow('Deadline passed');
+  })).rejects.toThrow(reason === 'deposit' ? 'Storage has funds' : 'Deadline passed');
   expect(mockSend).not.toHaveBeenCalled();
 });

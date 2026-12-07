@@ -29,7 +29,6 @@ import Colors from '../../../../globals/colors';
 import Styles from '../../../../styles';
 import BigNumber from 'bignumber.js';
 import {TransferDestination} from 'verus-typescript-primitives';
-import {sendCurrencyTransfer} from '../../../../utils/api/channels/vrpc/callCreators';
 import {CoinDirectory} from '../../../../utils/CoinData/CoinDirectory';
 import { sendConvertOrCrossChain } from '../../../../utils/api/routers/sendConvertOrCrossChain';
 import { useObjectSelector } from '../../../../hooks/useObjectSelector';

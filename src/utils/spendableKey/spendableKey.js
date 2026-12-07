@@ -2,6 +2,7 @@ import BigNumber from 'bignumber.js';
 import {captureIdentityUpdateContext, assertIdentityUpdateContext, validateIdentityUpdateContext, assertIdentityUpdateSigningAuthority} from '../identityUpdate/verifiedSubmission';
 import {
   EVALS,
+  IdentityScript,
   SpendableKeyDetailsOrdinalVDXFObject,
 } from 'verus-typescript-primitives';
 import {
@@ -24,15 +25,22 @@ import {
   getInfo,
 } from '../api/channels/vrpc/callCreators';
 import {
+  getFundingPrevouts,
+  getUsedUtxos,
+  getVerifiedFundingUtxos,
+} from '../api/channels/vrpc/requests/getAddressUtxos';
+import {
   getFriendlyNameMap,
   getIdentity,
 } from '../api/channels/verusid/callCreators';
 import {
   createUpdateIdentityWithCurrencyTransferTx,
   createUpdateIdentityTxWithUtxos,
+  extractIdOutputFromTx,
   getUpdatableIdentity,
   signUpdateIdentityTx,
 } from '../api/channels/verusid/requests/updateIdentity';
+import {identityOutputAmounts} from '../identityManagement/identityFunds';
 import {
   seedDetailsOrdinalToMnemonic,
   seedDetailsRequiresPassword,
@@ -47,6 +55,9 @@ import {
   verifyPendingIdentityFundingAtActiveHeight,
 } from './durableBroadcast';
 import {
+  assertGiftIdentitySupported,
+  checkGiftFundingFees,
+  giftIdentityControlError,
   getCurrencyDisplay,
   getIdentityFromResult,
   getIdentityPrimaryAddresses,
@@ -294,14 +305,10 @@ const getUtxoNativeSatoshis = (systemId, utxo) => {
     : getCurrencyValueSats(nativeCurrencyValue);
 };
 
-const hasPositiveNonNativeCurrencyValue = (systemId, currencyValues = {}) => {
-  return Object.keys(currencyValues).some(currencyId => {
-    return (
-      currencyId !== systemId &&
-      getCurrencyValueSats(currencyValues[currencyId]).isGreaterThan(0)
-    );
-  });
-};
+const hasPositiveNonNativeCurrencyValue = (systemId, currencyValues = {}) =>
+  Object.entries(currencyValues).some(([currencyId, value]) =>
+    currencyId !== systemId && BigNumber(value).isGreaterThan(0),
+  );
 
 const isNativeUtxo = systemId => utxo => {
   return (
@@ -374,23 +381,6 @@ const selectUtxosForAmount = (
   }
 
   return null;
-};
-
-const getUsedUtxos = (txHex, candidates) => {
-  const tx = Transaction.fromHex(txHex, networks.verus);
-
-  return tx.ins.map(input => {
-    const txid = Buffer.from(input.hash).reverse().toString('hex');
-    const found = candidates.find(
-      utxo => utxo.txid === txid && utxo.outputIndex === input.index,
-    );
-
-    if (!found) {
-      throw new Error(`Cannot find transaction input ${txid}:${input.index}`);
-    }
-
-    return found;
-  });
 };
 
 const removeUtxos = (utxos, used) => {
@@ -707,7 +697,7 @@ const getClaimableIdentities = (identityResults, claimAddress) => {
         identity.minimumsignatures || identity.minimumSignatures || 0,
       );
       const active = result.status == null || result.status === 'active';
-      let unsupportedReason = null;
+      let unsupportedReason = giftIdentityControlError(identity);
 
       if (!active) {
         unsupportedReason = 'Identity is not active.';
@@ -1242,9 +1232,6 @@ const getIdentityBalanceOutputSummaries = (
       amount: satsToCoins(sats).toString(),
     }));
 };
-
-
-
 const getIdentityUtxosUsed = (identity, usedUtxos) => {
   const identityUtxoKeys = new Set((identity.utxos || []).map(utxoKey));
 
@@ -1256,10 +1243,19 @@ const buildSweepTransaction = async ({
   destinationAddress,
   availableUtxos,
 }) => {
+  if (!availableUtxos.length) return null;
+
+  // The address index supplies candidates. Build every currency payment from
+  // the actual outputs on the bearer key, including any unreported reserves.
+  const fundingUtxos = await getVerifiedFundingUtxos(
+    system.systemId,
+    availableUtxos,
+    system.claimAddress,
+  );
   const {feeCoins, feeSats, outputs} = getSweepOutputPlan({
     system,
     destinationAddress,
-    availableUtxos,
+    availableUtxos: fundingUtxos,
   });
 
   if (outputs.length === 0) return null;
@@ -1275,7 +1271,7 @@ const buildSweepTransaction = async ({
 
   const fundRes = await VrpcProvider.getEndpoint(system.systemId).fundRawTransaction(
     unfundedTxHex,
-    availableUtxos.map(utxo => ({
+    fundingUtxos.map(utxo => ({
       voutnum: utxo.outputIndex,
       txid: utxo.txid,
     })),
@@ -1291,24 +1287,12 @@ const buildSweepTransaction = async ({
     unfundedTxHex,
     destinationAddress,
     networks.verus,
-    availableUtxos,
+    fundingUtxos,
   );
 
-  if (!validation.valid) {
-    throw new Error(validation.message);
-  }
+  checkGiftFundingFees(validation, system.systemId, feeSats, 'spendable key claim');
 
-  const actualNativeFee = BigNumber(
-    validation.fees && validation.fees[system.systemId] != null
-      ? validation.fees[system.systemId]
-      : 0,
-  );
-
-  if (actualNativeFee.isGreaterThan(feeSats)) {
-    throw new Error('Fee exceeds maximum spendable key claim fee.');
-  }
-
-  const inputs = getUsedUtxos(fundRes.result.hex, availableUtxos);
+  const inputs = getUsedUtxos(fundRes.result.hex, fundingUtxos);
 
   return {
     type: 'sweep',
@@ -1317,11 +1301,7 @@ const buildSweepTransaction = async ({
     txHex: fundRes.result.hex,
     inputs,
     claimWif: system.claimWif,
-    outputs: outputs.map(output => ({
-      currencyId: output.currency,
-      satoshis: output.satoshis,
-      amount: satsToCoins(BigNumber(output.satoshis)).toString(),
-    })),
+    outputs: toOutputSummaries(outputs),
     validation,
   };
 };
@@ -1332,6 +1312,7 @@ const applyClaimedIdentityAddresses = ({
   privateAddress,
   removePrivateAddress,
 }) => {
+  assertGiftIdentitySupported(identity);
   identity.setPrimaryAddresses([destinationAddress]);
 
   if (privateAddress) {
@@ -1340,6 +1321,12 @@ const applyClaimedIdentityAddresses = ({
     identity.privateAddresses = [];
   }
 };
+
+// Replacing the primary key gives the wallet exclusive control only if the
+// supported identity controls its own recovery and revocation.
+const controlsClaimedIdentity = (identity, address) =>
+  identity.recoveryAuthority.toAddress() === address &&
+  identity.revocationAuthority.toAddress() === address;
 
 const buildCombinedIdentityAndSweepTransaction = async ({
   claimPlan,
@@ -1350,18 +1337,23 @@ const buildCombinedIdentityAndSweepTransaction = async ({
   removePrivateAddress,
   availableUtxos,
 }) => {
-  const fundingUtxos = uniqueUtxos(availableUtxos);
-  const {feeCoins, outputs} = getSweepOutputPlan({
-    system,
-    destinationAddress: identity.identityAddress,
-    availableUtxos: fundingUtxos,
-    includesIdentityUpdate: true,
-  });
-
   const updatableIdentity = await getUpdatableIdentity(
     system.systemId,
     identity.result,
   );
+
+  const selfControlled = controlsClaimedIdentity(
+    updatableIdentity.identity,
+    identity.identityAddress,
+  );
+
+  const fundingUtxos = uniqueUtxos(availableUtxos);
+  const {feeCoins, outputs} = getSweepOutputPlan({
+    system,
+    destinationAddress: selfControlled ? identity.identityAddress : destinationAddress,
+    availableUtxos: fundingUtxos,
+    includesIdentityUpdate: true,
+  });
 
   applyClaimedIdentityAddresses({
     identity: updatableIdentity.identity,
@@ -1371,7 +1363,7 @@ const buildCombinedIdentityAndSweepTransaction = async ({
   });
   const spentIdentityUtxos = getIdentityUtxosUsed(identity, fundingUtxos);
   const changeAddress =
-    spentIdentityUtxos.length > 0
+    selfControlled && spentIdentityUtxos.length > 0
       ? identity.identityAddress
       : destinationAddress;
   const updateTx = await createUpdateIdentityWithCurrencyTransferTx({
@@ -1870,6 +1862,44 @@ export const assertSpendableKeyBroadcastOwner = (
   return pendingBroadcast;
 };
 
+// A saved claim may have been signed by an older wallet. Before a retry,
+// apply the same fee and destination checks to the exact bytes being sent.
+const verifySavedClaim = async (receipt, destinationAddress) => {
+  const {systemId, rawTx} = receipt;
+
+  if (receipt.type === 'identity') {
+    const identity = extractIdOutputFromTx(rawTx);
+    assertGiftIdentitySupported(identity);
+
+    if (!receipt.includesSweep || controlsClaimedIdentity(identity, identity.getIdentityAddress())) return;
+
+    // The definition carries no funds. Every monetary output must pay the wallet.
+    const definition = IdentityScript.fromIdentity(identity).toBuffer();
+    const signed = Transaction.fromHex(rawTx, networks.verus);
+    for (const output of signed.outs) {
+      if (output.value === 0 && output.script.equals(definition)) continue;
+      identityOutputAmounts(output, systemId, destinationAddress);
+    }
+
+    return;
+  }
+
+  const used = getUsedUtxos(rawTx, receipt.inputs);
+  const verified = await getFundingPrevouts(systemId, used);
+  const signed = Transaction.fromHex(rawTx, networks.verus);
+
+  // With an empty payment template the validator checks every output as
+  // wallet change and calculates all fees from the verified previous outputs.
+  signed.ins = [];
+  signed.outs = [];
+  const validation = validateFundedCurrencyTransfer(
+    systemId, rawTx, signed.toHex(), destinationAddress, networks.verus, verified,
+  );
+  const hasReserves = hasPositiveNonNativeCurrencyValue(systemId, validation.in);
+  const {feeSats} = getSweepClaimFee(hasReserves);
+  checkGiftFundingFees(validation, systemId, feeSats, 'spendable key claim');
+};
+
 export const broadcastSpendableKeyClaim = async ({
   preflightPlan,
   pendingBroadcast = null,
@@ -1928,6 +1958,7 @@ export const broadcastSpendableKeyClaim = async ({
   );
 
   try {
+    const checkedClaims = new Set();
     const result = await broadcastPendingTransactions({
       pendingBroadcast: durableBroadcast,
       resumeSavedTransactions,
@@ -1937,6 +1968,16 @@ export const broadcastSpendableKeyClaim = async ({
       assertCurrent: () => assertIdentityUpdateContext(operationContext),
       beforeSend: async transaction => {
         assertIdentityUpdateContext(operationContext);
+
+        // Persistence calls this hook twice. A txid binds the same immutable
+        // inputs and outputs, so one verification per saved claim is enough.
+        if (pendingBroadcast && !checkedClaims.has(transaction.txid)) {
+          const wallet = currentOwnerWalletBinding[transaction.systemId];
+          await verifySavedClaim(transaction, wallet.destinationAddress);
+          checkedClaims.add(transaction.txid);
+          assertIdentityUpdateContext(operationContext);
+        }
+
         if (
           transaction.type === 'identity' &&
           !(resumeSavedTransactions && transaction.fundingApproval == null)

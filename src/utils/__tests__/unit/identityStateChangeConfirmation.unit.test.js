@@ -1,3 +1,4 @@
+jest.mock('../../identityManagement/identityFunds', () => ({assertIdentityFundingSource: jest.fn()}));
 const mockCreateUpdateIdentityTx = jest.fn();
 const mockPushUpdateIdentityTx = jest.fn();
 const mockSubmitReviewedIdentityUpdate = jest.fn();

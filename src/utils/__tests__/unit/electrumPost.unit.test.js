@@ -231,6 +231,18 @@ describe("Electrum POST transport", () => {
     expect(axios.post).not.toHaveBeenCalled();
   });
 
+  it("rechecks the approving wallet after discovery and before posting signed bytes", async () => {
+    selectProxyAndElectrumServer();
+    const assertCurrent = () => { throw new Error("wallet changed"); };
+
+    await expect(
+      postElectrum(SERVERS, "pushtx", {rawtx: "00"}, undefined, 5000, assertCurrent),
+    ).rejects.toMatchObject({message: "wallet changed", requestDispatched: false});
+
+    expect(getGoodServer).toHaveBeenCalledTimes(2);
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
   it("marks transport loss after dispatch as an ambiguous broadcast", async () => {
     selectProxyAndElectrumServer();
     axios.post.mockRejectedValue(new Error("connection reset"));

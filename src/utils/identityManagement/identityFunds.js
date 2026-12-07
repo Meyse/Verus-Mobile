@@ -154,8 +154,50 @@ export const addIdentityAmounts = (totals, values) => {
   return totals;
 };
 
-const isEmptyMetadata = (output, spendable) => {
-  if (output.value !== 0 || (spendable !== false && spendable !== 0)) return false;
+/** Bind the SDK-verified monetary inputs to the payer chosen by the user. */
+export const assertIdentityFundingSource = (built, systemId, sourceAddress) => {
+  const approval = built.fundingApproval;
+  const definitions = approval.identities || [approval.identity];
+  const monetaryInputs = new Set();
+
+  for (const input of built.utxos) {
+    // Definition inputs authorize identity updates and never pay their fees.
+    if (definitions.some(id => id.txid === input.txid && id.outputIndex === input.outputIndex)) {
+      continue;
+    }
+
+    identityOutputAmounts(
+      {value: input.satoshis, script: Buffer.from(input.script, 'hex')},
+      systemId,
+      sourceAddress,
+    );
+    monetaryInputs.add(input);
+  }
+
+  return monetaryInputs;
+};
+
+/** Authenticate the raw RPC result before using any of its outputs. */
+export const decodeVerifiedTransaction = (txid, reply) => {
+  const response = resultOf(reply);
+  const hex = typeof response === 'string' ? response : response?.hex;
+  requireValue(
+    typeof hex === 'string' && /^(?:[0-9a-f]{2})+$/i.test(hex),
+    'Unable to verify funding transaction.',
+  );
+
+  const tx = Transaction.fromHex(hex, networks.verus);
+  requireValue(
+    tx.getId() === txid && tx.toHex() === hex.toLowerCase(),
+    'Funding transaction does not match its output.',
+  );
+
+  return tx;
+};
+
+/** These canonical zero-value records authorize operations without carrying currency. */
+export const isEmptyIdentityMetadata = output => {
+  if (output.value !== 0) return false;
 
   for (const Type of [IdentityReservationScript, IdentityScript]) {
     try {
@@ -215,26 +257,17 @@ export const readIdentityFunds = async ({endpoint, systemId, subject, call}) => 
     seen.add(outpoint);
     if (entry.txid === subject.txid && entry.outputIndex === subject.vout) continue;
 
-    let tx = cache.get(entry.txid);
-    if (!tx) {
-      const response = resultOf(await call(() => endpoint.getRawTransaction(entry.txid, 0)));
-      const hex = typeof response === 'string' ? response : response?.hex;
-      requireValue(
-        typeof hex === 'string' && /^(?:[0-9a-f]{2})+$/i.test(hex),
-        'Unable to verify identity funds transaction.',
-      );
-
-      tx = Transaction.fromHex(hex, networks.verus);
-      requireValue(
-        tx.getId() === entry.txid && tx.toHex() === hex.toLowerCase(),
-        'Identity funds transaction does not match its output.',
-      );
-      cache.set(entry.txid, tx);
+    if (!cache.has(entry.txid)) {
+      const reply = await call(() => endpoint.getRawTransaction(entry.txid, 0));
+      cache.set(entry.txid, decodeVerifiedTransaction(entry.txid, reply));
     }
 
-    const output = tx.outs[entry.outputIndex];
+    const output = cache.get(entry.txid).outs[entry.outputIndex];
     requireValue(output, 'Identity funds output is missing.');
-    if (isEmptyMetadata(output, entry.isspendable)) continue;
+    // A balance-only reader also authenticates the definition itself. A
+    // canonical zero-value record carries no funds regardless of its index flag.
+    if ((subject.txid == null || entry.isspendable === false || entry.isspendable === 0) &&
+        isEmptyIdentityMetadata(output)) continue;
 
     const values = identityOutputAmounts(output, systemId, subject.address);
     addIdentityAmounts(balances, values);
