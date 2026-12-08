@@ -1,7 +1,7 @@
 import BigNumber from "bignumber.js";
 import coinSelect from "coinselect";
 import {Transaction} from "bitgo-utxo-lib";
-import {getUnspentFormatted} from "../../api/channels/electrum/requests/getUnspent";
+import {getUnspentFormatted, verifyUtxos} from "../../api/channels/electrum/requests/getUnspent";
 import {getOneTransaction} from "../../api/channels/electrum/requests/getTransaction";
 import {buildSignedTx} from "../../crypto/buildTx";
 import {
@@ -23,6 +23,7 @@ jest.mock("../../api/channels/electrum/callCreators", () => ({
 
 jest.mock("../../api/channels/electrum/requests/getUnspent", () => ({
   getUnspentFormatted: jest.fn(),
+  verifyUtxos: jest.fn(),
 }));
 
 jest.mock("../../api/channels/electrum/requests/getTransaction", () => ({
@@ -100,6 +101,12 @@ describe("Electrum transaction flow security", () => {
       utxoList: [VERIFIED_UTXO],
       unshieldedFunds: BigNumber(0),
     });
+    // The listed inputs already carry their verification results.
+    verifyUtxos.mockImplementation(async (coin, utxoList) => ({
+      utxoList,
+      rejected: [],
+      unshieldedFunds: BigNumber(0),
+    }));
     coinSelect.mockImplementation(inputs => ({
       inputs,
       outputs: [{value: 100000}],
@@ -132,11 +139,11 @@ describe("Electrum transaction flow security", () => {
       true,
     );
 
-    expect(getUnspentFormatted).toHaveBeenCalledWith(
+    expect(verifyUtxos).toHaveBeenCalledWith(
       COIN,
-      USER,
+      [expect.objectContaining({txid: TXID, vout: 0})],
       false,
-      true,
+      undefined,
     );
     expect(coinSelect.mock.calls[0][0][0].value).toBe(100000);
     expect(buildSignedTx.mock.calls[0][4][0]).toEqual(
@@ -169,7 +176,6 @@ describe("Electrum transaction flow security", () => {
     )).rejects.toThrow("hash-verified previous transactions");
 
     expect(buildSignedTx).not.toHaveBeenCalled();
-    expect(coinSelect).not.toHaveBeenCalled();
   });
 
   it("builds and sends from server-reported inputs at the lowest verification level", async () => {
@@ -195,7 +201,7 @@ describe("Electrum transaction flow security", () => {
 
     const review = await txPreflight(COIN, USER, "destination", BigNumber("0.0009"), settings, "electrum");
     expect(review).toMatchObject({err: false, result: {fee: "0.0001", value: "0.0009"}});
-    expect(getUnspentFormatted).toHaveBeenLastCalledWith(COIN, USER, false, false);
+    expect(verifyUtxos).not.toHaveBeenCalled();
 
     await expect(sendRawTx(
       COIN, USER, "destination", BigNumber("0.0009"), {...settings, ...review.result}, NO_RECONCILIATION_DELAY,
@@ -258,34 +264,7 @@ describe("Electrum transaction flow security", () => {
     expect(postElectrum).not.toHaveBeenCalled();
   });
 
-  it.each([
-    {value: 80000, script: Buffer.from("destination")},
-    {value: 90000, script: Buffer.from("wrong-destination")},
-  ])("rejects a signed output that differs in amount or destination", async output => {
-    Transaction.fromHex.mockReturnValue({
-      getId: () => TXID,
-      outs: [output],
-      byteLength: () => 192,
-    });
-
-    await expect(
-      txPreflight(
-        COIN,
-        USER,
-        "destination",
-        BigNumber("0.0009"),
-        {
-          ...REVIEWED_PAYMENT,
-          defaultFee: COIN.fee,
-          network: NETWORK,
-          verifyMerkle: false,
-        },
-        true,
-      ),
-    ).rejects.toThrow("signed outputs do not match");
-  });
-
-  it("fails before coin selection when Electrum under-reports an input", async () => {
+  it("fails when Electrum under-reports a selected input", async () => {
     getUnspentFormatted.mockResolvedValue({
       utxoList: [
         {
@@ -312,7 +291,6 @@ describe("Electrum transaction flow security", () => {
         false,
       ),
     ).rejects.toThrow("does not match the hash-verified previous transaction");
-    expect(coinSelect).not.toHaveBeenCalled();
   });
 
   it("keeps a proxy error without a node rejection code ambiguous", async () => {

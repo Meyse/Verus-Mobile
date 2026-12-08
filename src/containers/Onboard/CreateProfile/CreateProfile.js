@@ -24,12 +24,6 @@ export default function CreateProfileStackScreens(props) {
 
   const accounts = useObjectSelector(state => state.authentication.accounts);
   const activeCoinList = useObjectSelector(state => state.coins.activeCoinList);
-  const authorizationPending = useObjectSelector(state =>
-    state.deeplink?.passthrough?.resumeAuthorizationAfterSetup === true,
-  );
-  const authorizationTestnet = useObjectSelector(state =>
-    state.deeplink?.passthrough?.authorizationTestnet === true,
-  );
 
   const createProfile = async (seed, testProfile, useSeedAsZ) => {
     // Block queued taps immediately, before the loading modal can render.
@@ -114,7 +108,6 @@ export default function CreateProfileStackScreens(props) {
           <CreateWalletStackScreens
             navigation={props.navigation}
             createProfile={createProfile}
-            initialTestProfile={authorizationPending && authorizationTestnet}
           />
         )}
       </CreateProfileStack.Screen>

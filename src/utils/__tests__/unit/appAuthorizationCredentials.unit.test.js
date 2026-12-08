@@ -16,6 +16,7 @@ import {
   toIAddress,
 } from 'verus-typescript-primitives';
 import {
+  assertAuthorizationCredentialsComplete,
   loadAuthorizationCredentials,
   invalidateAuthorizationCredentials,
   buildAuthorizationRemovals,
@@ -69,7 +70,8 @@ jest.mock('../../appAuthorization/controls', () => ({
     },
   }),
   assertIndependentIdentityControl: (...args) => mockControl(...args),
-  walletAuthorizationKeys: (...args) => mockWalletKeys(...args),
+  profileAuthorizationKeyIDs: (...args) =>
+    new Set(mockWalletKeys(...args).map(key => key.keyID)),
 }));
 jest.mock('../../crypto/encryptCredentials', () => ({
   deriveCredentialSelfChannel: (...args) => mockDerive(...args),
@@ -329,6 +331,11 @@ it('replaces effective membership after deletion instead of merging old grants',
   expect(mockLoadContent).toHaveBeenCalledTimes(2);
 });
 
+const loadComplete = async (...args) =>
+  assertAuthorizationCredentialsComplete(
+    await loadAuthorizationCredentials(...args),
+  );
+
 it('refuses an incomplete decrypt or malformed supported record rather than authorizing a partial view', async () => {
   mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
   mockDecrypt.mockImplementation(async bytes => {
@@ -336,7 +343,7 @@ it('refuses an incomplete decrypt or malformed supported record rather than auth
       throw new Error('Authentication failed');
     return mockCredentials;
   });
-  await expect(loadAuthorizationCredentials(user)).rejects.toThrow(
+  await expect(loadComplete(user)).rejects.toThrow(
     'Authentication failed',
   );
   mockDecrypt.mockImplementation(async () => [
@@ -345,7 +352,7 @@ it('refuses an incomplete decrypt or malformed supported record rather than auth
       credential: {...grant.toPayload(), permissions: {}},
     },
   ]);
-  await expect(loadAuthorizationCredentials(user)).rejects.toThrow();
+  await expect(loadComplete(user)).rejects.toThrow();
 });
 
 it('rejects a U update after bucket loading and a reorganization during cached lookup', async () => {
@@ -683,8 +690,7 @@ it('rejects projected credentials for an app key, a different U, or a private ad
   ).rejects.toThrow(/wallet seed/);
 });
 
-describe('tolerant reads for listing and removal', () => {
-  const tolerant = {tolerateUnreadable: true};
+describe('the one read mode reports what it could not read', () => {
   const failDecryptOf = hex =>
     mockDecrypt.mockImplementation(async bytes => {
       if (bytes.toString('hex') === hex)
@@ -696,7 +702,7 @@ describe('tolerant reads for listing and removal', () => {
     mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
     failDecryptOf('0304');
 
-    const view = await loadAuthorizationCredentials(user, {}, tolerant);
+    const view = await loadAuthorizationCredentials(user);
 
     expect(view.grants).toHaveLength(1);
     expect(view.unreadable).toEqual([
@@ -717,37 +723,33 @@ describe('tolerant reads for listing and removal', () => {
     ]);
   });
 
-  it('never lets a partial read satisfy the strict authorization read', async () => {
+  it('a partial view never passes the completeness assertion, and a failed value is retried', async () => {
     mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
     failDecryptOf('0304');
 
-    await loadAuthorizationCredentials(user, {}, tolerant);
-    // Same revision, same session: the strict read must still open the bucket
-    // itself and reject it, exactly as it does without any earlier read.
-    await expect(loadAuthorizationCredentials(user)).rejects.toThrow(
+    const partial = await loadAuthorizationCredentials(user);
+    expect(partial.unreadable).toHaveLength(1);
+    expect(() => assertAuthorizationCredentialsComplete(partial)).toThrow(
       'Authentication failed',
     );
-    await expect(loadAuthorizationCredentials(user, {})).rejects.toThrow(
-      'Authentication failed',
-    );
-    // An option on the request context is not the explicit read option.
+    // An option from an earlier build changes nothing.
     await expect(
-      loadAuthorizationCredentials(user, {tolerateUnreadable: true}),
-    ).rejects.toThrow('Authentication failed');
+      loadComplete(user, {}, {tolerateUnreadable: true}),
+    ).rejects.toThrow(`could not be read`);
 
     // A failed value is retried, never remembered as empty.
     mockDecrypt.mockImplementation(async () => mockCredentials);
-    const strict = await loadAuthorizationCredentials(user);
-    expect(strict.unreadable).toEqual([]);
-    expect(strict.grants).toHaveLength(2);
+    const complete = await loadComplete(user);
+    expect(complete.unreadable).toEqual([]);
+    expect(complete.grants).toHaveLength(2);
   });
 
-  it('reuses decrypted values across tolerant reads and retries only the failed one', async () => {
+  it('reuses decrypted values across reads and retries only the failed one', async () => {
     mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
     failDecryptOf('0304');
 
-    await loadAuthorizationCredentials(user, {}, tolerant);
-    const again = await loadAuthorizationCredentials(user, {}, tolerant);
+    await loadAuthorizationCredentials(user);
+    const again = await loadAuthorizationCredentials(user);
 
     expect(again.grants).toHaveLength(1);
     expect(again.unreadable).toHaveLength(1);
@@ -766,9 +768,7 @@ describe('tolerant reads for listing and removal', () => {
       bytes.toString('hex') === '0304' ? [malformed] : mockCredentials,
     );
 
-    await expect(loadAuthorizationCredentials(user)).rejects.toThrow();
-
-    const view = await loadAuthorizationCredentials(user, {}, tolerant);
+    const view = await loadAuthorizationCredentials(user);
     expect(view.grants).toHaveLength(1);
     expect(view.grants[0].source.storedValue.toString('hex')).toBe('0102');
     expect(view.entries).toHaveLength(1);
@@ -776,55 +776,46 @@ describe('tolerant reads for listing and removal', () => {
       expect.objectContaining({stage: 'record', storedValue: '0304'}),
     ]);
 
-    await expect(loadAuthorizationCredentials(user)).rejects.toThrow();
+    expect(() => assertAuthorizationCredentialsComplete(view)).toThrow();
   });
 
-  it('flags a stored value with invalid encoding while the strict read rejects the bucket', async () => {
+  it('flags a stored value with invalid encoding and keeps one cache entry', async () => {
     mockSnapshot.revision.identity.contentmultimap[outerKey].push('not-hex');
 
-    await expect(loadAuthorizationCredentials(user)).rejects.toThrow(
-      'invalid encoding',
-    );
-
-    const view = await loadAuthorizationCredentials(user, {}, tolerant);
+    const view = await loadAuthorizationCredentials(user);
     expect(view.grants).toHaveLength(1);
     expect(view.unreadable).toEqual([
       expect.objectContaining({stage: 'encoding', index: 1}),
     ]);
-
-    // Cached membership omits that value. The strict read never uses it.
-    const cached = await loadAuthorizationCredentials(user, {}, tolerant);
-    expect(cached.unreadable).toHaveLength(1);
-    expect(mockLoadContent).toHaveBeenCalledTimes(2);
-    await expect(loadAuthorizationCredentials(user)).rejects.toThrow(
+    expect(() => assertAuthorizationCredentialsComplete(view)).toThrow(
       'invalid encoding',
     );
-    expect(mockLoadContent).toHaveBeenCalledTimes(3);
+
+    // Cached membership omits that value and still reports it.
+    const cached = await loadAuthorizationCredentials(user);
+    expect(cached.unreadable).toHaveLength(1);
+    expect(mockLoadContent).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the bucket admission bounds and session checks in a tolerant read', async () => {
+  it('keeps the bucket admission bounds and session checks ', async () => {
     mockDecrypt.mockRejectedValue(
       Object.assign(new Error('Profile changed'), {code: 'SESSION_CHANGED'}),
     );
     await expect(
-      loadAuthorizationCredentials(user, {}, tolerant),
+      loadAuthorizationCredentials(user),
     ).rejects.toThrow('Profile changed');
 
     mockSnapshot.revision.identity.contentmultimap[outerKey] = Array(2049).fill(
       '0102',
     );
     await expect(
-      loadAuthorizationCredentials(user, {}, tolerant),
+      loadAuthorizationCredentials(user),
     ).rejects.toThrow('supported entry count');
   });
+});
 
-  it('a complete tolerant read is identical to a strict read', async () => {
-    const view = await loadAuthorizationCredentials(user, {}, tolerant);
-    expect(view.unreadable).toEqual([]);
-    const strict = await loadAuthorizationCredentials(user);
-    expect(strict.grants[0].record.toPayload()).toEqual(
-      view.grants[0].record.toPayload(),
-    );
-    expect(mockDecrypt).toHaveBeenCalledTimes(1);
-  });
+it('always returns `unreadable`, empty for a bucket that was read whole', async () => {
+  const view = await loadAuthorizationCredentials(user);
+  expect(view.unreadable).toEqual([]);
+  expect(assertAuthorizationCredentialsComplete(view)).toBe(view);
 });

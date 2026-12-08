@@ -79,7 +79,7 @@ beforeEach(async () => {
     [funding], SYSTEM, 0.001, undefined, 100);
   context = captureIdentityUpdateContext({systemId: SYSTEM, isTestnet: true, changeAddress: ADDRESS, identityAddress: ID});
   mockRequestMany.mockImplementation(async (requests, options) => {
-    expect(options).toEqual({cacheMethods: []});
+    expect(options).toBeUndefined();
     return Promise.all(requests.map(request => {
       const args = request.getParams();
       if (request.cmd === 'getinfo') return mockInfo(...args);
@@ -252,8 +252,19 @@ test.each(['change', 'amount', 'source'])('real SDK rejects substituted %s befor
     built = {...built, hex: tx.toHex()};
   }
   await expect(submit()).rejects.toThrow();
-  expect(getKeys).not.toHaveBeenCalled();
+  expect(mockSign).not.toHaveBeenCalled();
   expect(mockSend).not.toHaveBeenCalled();
+});
+
+test('a definite node rejection is distinguished from unknown delivery', async () => {
+  mockSend.mockResolvedValueOnce({error: {code: -26, message: 'bad-txns-inputs-spent'}});
+
+  await expect(submit()).rejects.toMatchObject({
+    code: 'BROADCAST_UNKNOWN',
+    submitted: true,
+    nodeRejected: true,
+    rejection: 'bad-txns-inputs-spent',
+  });
 });
 
 test.each(['timeout', 'missing', 'wrong txid', 'malformed txid', 'rpc error', 'synchronous throw', 'empty rejection'])(
@@ -269,6 +280,7 @@ test.each(['timeout', 'missing', 'wrong txid', 'malformed txid', 'rpc error', 's
     const error = await submit().catch(value => value);
     const txid = Transaction.fromHex(mockSend.mock.calls[0][0], networks.verus).getId();
     expect(error).toMatchObject({code: 'BROADCAST_UNKNOWN', txid, submitted: true});
+    expect(error.nodeRejected).toBeUndefined();
     await expect(submit()).rejects.toMatchObject({code: 'BROADCAST_UNKNOWN', txid, submitted: true});
 
     expect(mockSend).toHaveBeenCalledTimes(1);
@@ -485,7 +497,6 @@ test('a payment key that does not control an approved input stops before signing
 test.each(['recovery', 'revocation'].flatMap(field => [
   [field, 'missing key', 0, 0], [field, 'locked', 2, 0],
   [field, 'countdown', 0, 101], [field, 'elapsed countdown', 0, 100],
-  [field, 'reorganized countdown', 0, 100], [field, 'changed after signing', 0, 0],
 ]))('changing %s validates the previous authority with %s', async (field, state, flags, timelock) => {
   const authorityId = nameAndParentAddrToIAddr('authority', SYSTEM);
   const different = ECPair.fromPrivateKeyBuffer(Buffer.alloc(32, 14), networks.verus);
@@ -516,23 +527,8 @@ test.each(['recovery', 'revocation'].flatMap(field => [
     ...input, txid: definitionTx.getId(), rawTransaction: definitionTx.toHex(), script: definitionTx.outs[0].script.toString('hex'),
   })};
   mockIdentity.mockImplementation(async address => ok({txid: address === ID ? definitionTx.getId() : authorityTx.getId(), vout: 0}));
-  mockLookup.mockImplementation(async () => {
-    if (state === 'reorganized countdown') mockInfo.mockResolvedValue(ok({blocks: 99, chainid: SYSTEM}));
-    return ok(authorityTx.toHex());
-  });
-  if (state === 'changed after signing') {
-    mockSign.mockImplementationOnce((...args) => {
-      const signed = mockClient.signUpdateIdentityTransaction(...args.slice(1));
-      mockIdentity.mockImplementation(async address => ok({
-        txid: address === ID ? definitionTx.getId() : '55'.repeat(32), vout: 0,
-      }));
-      return signed;
-    });
-    await expect(submit()).rejects.toMatchObject({code: 'REVIEW_CHANGED'});
-    expect(mockSign).toHaveBeenCalledTimes(1);
-    expect(mockLookup).toHaveBeenCalledTimes(1);
-    expect(mockSend).not.toHaveBeenCalled();
-  } else if (state === 'elapsed countdown') {
+  mockLookup.mockImplementation(async () => ok(authorityTx.toHex()));
+  if (state === 'elapsed countdown') {
     await expect(submit()).resolves.toHaveProperty('txid');
     expect(mockSend).toHaveBeenCalledTimes(1);
     expect(mockLookup).toHaveBeenCalledTimes(1);
@@ -772,94 +768,69 @@ test('selects only old input controllers from the mixed donor and future wallet 
 });
 
 
-test('two-ID submission uses two fresh verification groups instead of five repeated passes', async () => {
+test('two-ID submission reads the chain in one verification group before signing', async () => {
   await prepareBatch();
-  await expect(submit()).resolves.toHaveProperty('txid');
+  const beforeSend = jest.fn(() => {
+    expect(mockSign).toHaveBeenCalledTimes(1);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+  await expect(
+    submitReviewedIdentityUpdate({built, context, getKeys, beforeSend}),
+  ).resolves.toHaveProperty('txid');
 
-  const groups = mockRequestMany.mock.calls.map(([requests]) =>
-    requests.map(request => request.cmd),
-  );
-  const completeGroup = [
-    'getinfo',
-    'getidentity',
-    'getidentity',
-    'gettxout',
-    'gettxout',
-    'gettxout',
-  ];
-  expect(groups).toEqual([
-    ['getinfo'],
-    completeGroup,
-    ['getinfo'],
-    completeGroup,
-    ['getinfo'],
+  expect(
+    mockRequestMany.mock.calls.map(([requests]) =>
+      requests.map(request => request.cmd),
+    ),
+  ).toEqual([
+    ['getinfo', 'getidentity', 'getidentity', 'gettxout', 'gettxout', 'gettxout'],
   ]);
-  // The previous path did five complete passes (seven reads each), plus
-  // two height reads during separate signing-authority collection: 37 reads.
-  expect(groups.flat()).toHaveLength(15);
-  expect(mockIdentity).toHaveBeenCalledTimes(4);
-  expect(mockUnspent).toHaveBeenCalledTimes(6);
+  expect(mockRequestMany.mock.invocationCallOrder[0]).toBeLessThan(
+    mockSign.mock.invocationCallOrder[0],
+  );
   expect(mockLookup).not.toHaveBeenCalled();
+  expect(beforeSend).toHaveBeenCalledTimes(1);
   expect(mockSend).toHaveBeenCalledTimes(1);
 });
 
-test.each(['identity', 'input', 'expiry', 'reorganization'])(
-  'the final fresh group rejects %s changes during signed-receipt persistence',
+test.each(['identity', 'input', 'expiry'])(
+  'the verification group rejects a changed %s before signing',
   async change => {
     await prepareBatch();
-    const persistSignedTransaction = jest.fn(async () => {
-      if (change === 'identity')
-        mockIdentity.mockResolvedValue(ok({txid: '00'.repeat(32), vout: 0}));
-      if (change === 'input') mockUnspent.mockResolvedValue(ok(null));
-      if (change === 'expiry')
-        mockInfo.mockResolvedValue(ok({blocks: 149, chainid: SYSTEM}));
-      if (change === 'reorganization') {
-        mockInfo.mockResolvedValue(ok({blocks: 99, chainid: SYSTEM}));
-        mockIdentity.mockResolvedValue(ok({txid: '00'.repeat(32), vout: 0}));
-      }
-    });
-    const failure = await submitReviewedIdentityUpdate({
-      built,
-      context,
-      getKeys,
-      persistSignedTransaction,
-    }).catch(error => error);
+    if (change === 'identity')
+      mockIdentity.mockResolvedValue(ok({txid: '00'.repeat(32), vout: 0}));
+    if (change === 'input') mockUnspent.mockResolvedValue(ok(null));
+    if (change === 'expiry')
+      mockInfo.mockResolvedValue(ok({blocks: 149, chainid: SYSTEM}));
+
+    const failure = await submit().catch(error => error);
     if (change === 'expiry') expect(failure.message).toMatch(/expired/);
     else expect(failure).toMatchObject({code: 'REVIEW_CHANGED'});
-    expect(mockSign).toHaveBeenCalledTimes(1);
-    expect(persistSignedTransaction).toHaveBeenCalledTimes(1);
+    expect(mockSign).not.toHaveBeenCalled();
     expect(mockSend).not.toHaveBeenCalled();
   },
 );
 
-test('a changed controller after the final authorization callback is rejected before broadcast', async () => {
+test('a failed final check after signing stops the handoff', async () => {
   await prepareBatch();
+  const order = [];
+  const persistSignedTransaction = jest.fn(() => order.push('signed'));
   const beforeSend = jest.fn(async () => {
-    mockIdentity.mockResolvedValue(ok({txid: '00'.repeat(32), vout: 0}));
+    order.push('beforeSend');
+    throw new Error('Deadline passed');
   });
-  await expect(
-    submitReviewedIdentityUpdate({built, context, getKeys, beforeSend}),
-  ).rejects.toMatchObject({code: 'REVIEW_CHANGED'});
-  expect(beforeSend).toHaveBeenCalledTimes(1);
-  expect(mockSend).not.toHaveBeenCalled();
-});
 
-test.each(['deadline', 'deposit'])('checks %s after the last live read', async reason => {
-  await prepareBatch();
-  let canSend = true;
-  const beforeSend = () => {
-    mockInfo.mockImplementation(async () => {
-      canSend = false;
-      return ok({blocks: 100, chainid: SYSTEM});
-    });
-  };
-  await expect(submitReviewedIdentityUpdate({
-    built, context, getKeys, beforeSend,
-    beforeBroadcast: async () => {
-      expect(canSend).toBe(false);
-      if (reason === 'deposit') throw new Error('Storage has funds');
-    },
-    assertCanBroadcast: () => { if (!canSend) throw new Error('Deadline passed'); },
-  })).rejects.toThrow(reason === 'deposit' ? 'Storage has funds' : 'Deadline passed');
+  await expect(
+    submitReviewedIdentityUpdate({
+      built,
+      context,
+      getKeys,
+      persistSignedTransaction,
+      beforeSend,
+    }),
+  ).rejects.toThrow('Deadline passed');
+  expect(order).toEqual(['signed', 'beforeSend']);
   expect(mockSend).not.toHaveBeenCalled();
+  // Nothing was handed off, so the same review can be submitted again.
+  await expect(submit()).resolves.toHaveProperty('txid');
 });

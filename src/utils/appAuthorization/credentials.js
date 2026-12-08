@@ -22,13 +22,14 @@ import {
   authorizationSource,
   authorizationRelatedSource,
   assertIndependentIdentityControl,
-  walletAuthorizationKeys,
+  profileAuthorizationKeyIDs,
 } from './controls';
+import {sameRevision} from './identityState';
 
 // Wallet admission limits bound work on a cold credential bucket. These do not
 // change the protocol's credential size or supported number of relationships.
-export const MAX_AUTHORIZATION_BUCKET_ENTRIES = 2048;
-export const MAX_AUTHORIZATION_BUCKET_BYTES = 4 * 1024 * 1024;
+const MAX_AUTHORIZATION_BUCKET_ENTRIES = 2048;
+const MAX_AUTHORIZATION_BUCKET_BYTES = 4 * 1024 * 1024;
 const MAX_CACHED_AUTHORIZATION_IDENTITIES = 8;
 const cache = new Map();
 const views = new WeakMap();
@@ -60,11 +61,6 @@ const ensureSessionSubscription = () => {
   });
   subscribed = true;
 };
-
-const sameRevision = (left, right) =>
-  left.txid === right.txid &&
-  left.vout === right.vout &&
-  left.blockheight === right.blockheight;
 
 const storedBytes = entry => {
   const hex = typeof entry === 'string' ? entry : entry?.serializedhex;
@@ -157,23 +153,35 @@ export const assertAuthorizationCredentialsCurrent = async (
 };
 
 /**
- * Load one complete, removal-aware self-encrypted bucket. Cache only decoded
- * values at the exact U revision and active block; never merge height windows.
+ * Anything that authorizes, signs or adopts must see the whole bucket. Display
+ * and removal work with the records a view could read.
+ */
+export const assertAuthorizationCredentialsComplete = view => {
+  if (view.unreadable?.length) {
+    throw new Error(
+      `${view.unreadable.length} stored app record${
+        view.unreadable.length === 1 ? '' : 's'
+      } on ${view.source.identityID} could not be read. ${
+        view.unreadable[0].reason
+      }`,
+    );
+  }
+  return view;
+};
+
+/**
+ * Load one removal-aware self-encrypted bucket. Cache only decoded values at
+ * the exact U revision and active block; never merge height windows.
  *
- * The default read is strict: any stored value that cannot be decoded rejects
- * the whole view, so a partial bucket can never authorize a request. Listing
- * and removal may pass `{tolerateUnreadable: true}` as the third argument.
- * That read omits each undecodable stored value, reports it in
- * `view.unreadable` and never shares its partial result with a strict read.
- * A tolerant view is only for display and for removing the exact stored
- * values it did decode; it must not be used to authorize anything.
+ * There is one read mode. A stored value that cannot be decoded is omitted
+ * whole and reported in `view.unreadable`; none of its contents appear as a
+ * record. Callers that authorize or sign pass the view through
+ * `assertAuthorizationCredentialsComplete`.
  */
 export const loadAuthorizationCredentials = async (
   user,
   requestContext = {},
-  {tolerateUnreadable = false} = {},
 ) => {
-  const tolerant = tolerateUnreadable === true;
   ensureSessionSubscription();
   const context = authorizationContext(requestContext, user);
   const source = authorizationSource(user.systemID, context);
@@ -187,15 +195,7 @@ export const loadAuthorizationCredentials = async (
   // reopening the self channel. No derived viewing/spending key is cached.
   const cacheKey =
     endpoint && JSON.stringify([sessionFingerprint(), endpoint, user]);
-  // A partial read has its own entry. A strict read never looks at it, so an
-  // omitted value can never be mistaken for a complete bucket.
-  const partialKey = cacheKey && tolerant ? `${cacheKey}:partial` : null;
-  const saved = [cacheKey, partialKey]
-    .map(key => key && cache.get(key))
-    .filter(Boolean);
-  const previous =
-    saved.find(entry => sameRevision(current, entry.snapshot.revision)) ||
-    saved[0];
+  const previous = cacheKey && cache.get(cacheKey);
   const unchanged =
     previous && sameRevision(current, previous.snapshot.revision);
   let snapshot = unchanged ? previous.snapshot : null;
@@ -203,10 +203,9 @@ export const loadAuthorizationCredentials = async (
   let outerKey = unchanged ? previous.outerKey : null;
   let keys;
   let decrypted = new Map(previous?.decrypted || []);
-  // Stored values this wallet could not turn into exact bytes. Only a
-  // tolerant read can have any.
-  let undecoded = unchanged ? previous.undecoded || [] : [];
-  const unreadable = [];
+  // Stored values that could not be turned into exact bytes, so they have no
+  // removal hash either. Values that fail later are retried on every read.
+  const unreadable = unchanged ? [...previous.undecoded] : [];
   const selfChannel = async () => {
     if (!keys) {
       keys = await deriveCredentialSelfChannel(
@@ -239,15 +238,12 @@ export const loadAuthorizationCredentials = async (
 
     let size = 0;
     members = [];
-    undecoded = [];
     entries.forEach((entry, index) => {
       let bytes;
       try {
         bytes = storedBytes(entry);
       } catch (error) {
-        if (!tolerant) throw error;
-        // Without exact bytes there is no removal hash for this value either.
-        undecoded.push({index, stage: 'encoding', reason: error.message});
+        unreadable.push({index, stage: 'encoding', reason: error.message});
         return;
       }
       size += bytes.length;
@@ -259,7 +255,7 @@ export const loadAuthorizationCredentials = async (
       members.push(bytes.toString('hex'));
     });
   }
-  unreadable.push(...undecoded);
+  const undecoded = [...unreadable];
 
   for (let index = 0; index < members.length; index++) {
     context.assertActive();
@@ -277,9 +273,7 @@ export const loadAuthorizationCredentials = async (
         );
       } catch (error) {
         context.assertActive();
-        if (!tolerant || error.code === 'SESSION_CHANGED') throw error;
-        // A failed value is never remembered as decrypted, so every later
-        // read tries it again and a strict read still rejects it.
+        if (error.code === 'SESSION_CHANGED') throw error;
         unreadable.push({
           stage: 'decryption',
           storedValue: hex,
@@ -296,8 +290,11 @@ export const loadAuthorizationCredentials = async (
       .filter(hex => decrypted.has(hex))
       .map(hex => [hex, decrypted.get(hex)]),
   );
-  const entriesOf = hex =>
-    decrypted.get(hex).map(credential => ({
+  // Decode one stored value at a time, so a malformed one is omitted whole.
+  const entries = [];
+  const records = [];
+  for (const [hex, credentials] of decrypted) {
+    const group = credentials.map(credential => ({
       credential: Buffer.from(credential, 'hex'),
       source: {
         ...user,
@@ -305,28 +302,15 @@ export const loadAuthorizationCredentials = async (
         storedValue: Buffer.from(hex, 'hex'),
       },
     }));
-  let entries = [...decrypted.keys()].flatMap(entriesOf);
-  let records;
-  try {
-    records = decodeAppAuthorizationRecords(entries);
-  } catch (error) {
-    if (!tolerant) throw error;
-    // Decode one stored value at a time. A malformed value is omitted whole,
-    // so none of its contents can appear as a usable record.
-    entries = [];
-    records = [];
-    for (const hex of decrypted.keys()) {
-      const group = entriesOf(hex);
-      try {
-        records.push(...decodeAppAuthorizationRecords(group));
-        entries.push(...group);
-      } catch (failure) {
-        unreadable.push({
-          stage: 'record',
-          storedValue: hex,
-          reason: failure.message || 'The stored record is malformed.',
-        });
-      }
+    try {
+      records.push(...decodeAppAuthorizationRecords(group));
+      entries.push(...group);
+    } catch (error) {
+      unreadable.push({
+        stage: 'record',
+        storedValue: hex,
+        reason: error.message || 'The stored record is malformed.',
+      });
     }
   }
   // Identity labels and lookup indexes are derived metadata, not extra fields
@@ -372,30 +356,17 @@ export const loadAuthorizationCredentials = async (
     identity = await assertSnapshotCurrent(source, user, snapshot, context);
   } catch (error) {
     if (cacheKey) cache.delete(cacheKey);
-    if (partialKey) cache.delete(partialKey);
     throw error;
   }
 
-  // Only a read in which every stored value was decrypted may serve a strict
-  // read later. Record decoding runs again on every load in either mode.
-  const complete =
-    !undecoded.length && members.every(hex => decrypted.has(hex));
-  const writeKey = complete ? cacheKey : partialKey;
-  if (writeKey) {
+  if (cacheKey) {
     if (
       cache.size >= MAX_CACHED_AUTHORIZATION_IDENTITIES &&
-      !cache.has(writeKey)
+      !cache.has(cacheKey)
     ) {
       cache.delete(cache.keys().next().value);
     }
-    cache.set(writeKey, {
-      snapshot,
-      members,
-      decrypted,
-      outerKey,
-      ...(complete ? {} : {undecoded}),
-    });
-    if (complete && partialKey) cache.delete(partialKey);
+    cache.set(cacheKey, {snapshot, members, decrypted, outerKey, undecoded});
   }
 
   const view = {
@@ -405,7 +376,6 @@ export const loadAuthorizationCredentials = async (
     outerKey,
     entries,
     records,
-    // Always empty for a strict read, which rejects instead of omitting.
     unreadable,
     grants: records.filter(
       ({record}) => record instanceof AuthorizationCredential,
@@ -448,12 +418,7 @@ export const encryptProjectedAuthorizationCredentials = async (
 ) => {
   const context = authorizationContext(requestContext, user);
   const source = authorizationSource(user.systemID, context);
-  const walletKeys = new Set(
-    walletAuthorizationKeys(
-      store.getState().authentication.activeAccount,
-      !!source.coin.testnet,
-    ).map(key => key.keyID),
-  );
+  const walletKeys = profileAuthorizationKeyIDs(source.coin.testnet, context);
   const primary = getIdentityPrimaryKeyIDs(
     projectedIdentity.primaryaddresses,
     projectedIdentity.minimumsignatures,

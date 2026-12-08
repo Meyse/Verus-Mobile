@@ -69,7 +69,7 @@ it('publishes the current request after storage and preserves its passthrough', 
   dispatch(setDeeplinkData('generic', 'previous-request'));
   dispatch(setDeeplinkUrl('verus://request', {fromNfc: true}));
   await flush();
-  expect(state.deeplink).toMatchObject({data: {privateAuthorizationRequest: true}, parsingUrl: true});
+  expect(state.deeplink).toMatchObject({parsingUrl: true});
   expect(emitted).toHaveLength(0);
   pending.resolve({id: 'saved-key'});
   await flush();

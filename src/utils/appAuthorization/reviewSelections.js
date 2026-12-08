@@ -148,9 +148,7 @@ export const getAuthorizationSelectionDefaults = (review, gift, identities) => {
     if (giftedIDs.length === 1) userID = giftedIDs[0];
     else if (
       !giftedIDs.length &&
-      (!review.hasGift ||
-        review.giftConfirmed ||
-        (gift && !gift.requiresPassword))
+      (!review.hasGift || (gift && !gift.requiresPassword))
     ) {
       // Wait for discovery before considering a linked identity, so an empty
       // wallet's intended gifted U cannot lose a race to the inventory hook.

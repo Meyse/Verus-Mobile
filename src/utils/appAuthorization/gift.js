@@ -18,7 +18,6 @@ import {
   requestFromAuthorizationJob,
   updateAuthorizationJob,
 } from './jobs';
-import {AUTHORIZATION_STATUS} from './constants';
 import {
   assertIndependentIdentityControl,
   authorizationSource,
@@ -27,15 +26,9 @@ import {
 const assertCanSubmit = (job, context) => {
   assertAuthorizationContext(context);
 
-  // A saved approval is bound to the gift it was planned with, and a
-  // cancelled request takes no further input.
-  if (
-    job.outcome != null ||
-    job.status === AUTHORIZATION_STATUS.CANCELLED ||
-    job.approved ||
-    job.responseHex ||
-    job.transactions?.grant
-  ) {
+  // A broadcast approval is bound to the gift it was planned with, and a
+  // cancelled or delivered request takes no further input.
+  if (job.cancelled || job.delivered || job.receipts?.length) {
     throw new Error(
       'This authorization has already reached its outcome. Its saved transaction can still be reconciled.',
     );
@@ -102,7 +95,6 @@ export const loadAuthorizationGift = async (
     activeCoinsForUser: store.getState().coins.activeCoinsForUser,
     includeKnownSystems: true,
   });
-  assertAuthorizationContext(context);
 
   if (!plan.scanUniverseComplete) {
     throw new Error(
@@ -176,7 +168,6 @@ export const assertGiftAuthorityClosure = async (job, context) => {
       identityID: offered.identityAddress,
       systemID: job.systemId,
     });
-    assertAuthorizationContext(context);
 
     if (
       current.status !== 'active' ||
@@ -199,7 +190,6 @@ export const assertGiftAuthorityClosure = async (job, context) => {
         {identityID: authority, systemID: job.systemId},
         {...context, requireAuthorityControl: true},
       );
-      assertAuthorizationContext(context);
       checked.add(authority);
     }
   }

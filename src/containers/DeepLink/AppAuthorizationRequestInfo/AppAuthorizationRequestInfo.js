@@ -14,15 +14,16 @@ import Button from '../../../components/Button';
 import RequestSigner from '../../../components/RequestSigner';
 import ListSelectionModal from '../../../components/ListSelectionModal/ListSelectionModal';
 import Colors from '../../../globals/colors';
-import reviewStyles from '../../../styles/deeplink/identityContentReview.styles';
 import {
   RegistrationPage as AuthorizationPage,
   Disclosure,
   DetailRow,
   AmountRows,
+  registrationStyles,
 } from '../../Services/ServiceComponents/VerusIdService/IdentityRegistration/RegistrationComponents';
 import store from '../../../store';
 import {useAuthorizationIdentities} from '../../../hooks/useAuthorizationIdentities';
+import {useGuardedAction} from '../../../hooks/useGuardedAction';
 import {convertFqnToDisplayFormat} from '../../../utils/fullyqualifiedname';
 import {getAppEncryptionSessionKey} from '../../../utils/deeplink/appEncryptionSession';
 import {setConfigSection} from '../../../actions/actionCreators';
@@ -37,16 +38,13 @@ import {
   AUTHORIZATION_STATUS,
   assertAuthorizationContext,
   captureAuthorizationContext,
+  refreshAuthorizationJobs,
 } from '../../../utils/appAuthorization/jobs';
 import {
   approveAuthorization,
   cancelAuthorization,
-  checkAuthorizationProgress,
   deliverAuthorizationResponse,
   loadAuthorizationReview,
-  prepareAuthorizationResponse,
-  rebuildAuthorizationSubmission,
-  reconcileAuthorizationJob,
 } from '../../../utils/appAuthorization/workflow';
 import {loadAuthorizationGift} from '../../../utils/appAuthorization/gift';
 import {getAuthorizationSelectionDefaults} from '../../../utils/appAuthorization/reviewSelections';
@@ -61,34 +59,56 @@ const ROLE_NAMES = {
 
 const MINIMUM_TOUCH_TARGET_SIZE = 44;
 const AUTHORIZATION_STEP_COUNT = 3;
-const PROGRESS_REFRESH_INTERVAL_MS = 20000;
+const FOREGROUND_REFRESH_GAP_MS = 15000;
 const STORAGE_IDENTITY_FIELDS = [
   ['storageIdentity', 'Storage identity'],
   ['revocationIdentity', 'Revocation authority'],
   ['recoveryIdentity', 'Recovery authority'],
 ];
 
+const {REVIEW, WAITING, CONFIRMED, DELIVERED, CANCELLED, EXPIRED} =
+  AUTHORIZATION_STATUS;
+
+// A request under review passes through these stages before its fee review.
+const OPEN_STAGES = new Set(['keys', 'resume', 'gift', 'identity', 'choose']);
+
 const STATUS_LABELS = {
-  [AUTHORIZATION_STATUS.RECEIVED]: 'Review authorization',
-  [AUTHORIZATION_STATUS.GIFT_REVIEW]: 'Review the app gift',
-  [AUTHORIZATION_STATUS.READY]: 'Ready to authorize',
-  [AUTHORIZATION_STATUS.WAITING_FOR_STORAGE]: 'Waiting for shared storage confirmation',
-  [AUTHORIZATION_STATUS.WAITING_FOR_GRANT]:
-    'Waiting for authorization confirmation',
-  [AUTHORIZATION_STATUS.RESPONSE_READY]: 'Ready to notify the app',
-  [AUTHORIZATION_STATUS.COMPLETE]: 'Request completed',
-  [AUTHORIZATION_STATUS.CANCELLED]: 'Authorization cancelled',
-  [AUTHORIZATION_STATUS.EXPIRED]: 'Authorization expired',
+  preparing: 'Preparing your fee review',
+  submitting: 'Submitting your reviewed transaction',
+  resume: 'Shared storage confirmed',
+  [WAITING]: 'Waiting for confirmation',
+  [CONFIRMED]: 'Ready to notify the app',
+  [DELIVERED]: 'Request completed',
+  [CANCELLED]: 'Authorization cancelled',
+  [EXPIRED]: 'Authorization expired',
 };
 
-const FINAL_STAGES = new Set([
-  AUTHORIZATION_STATUS.WAITING_FOR_STORAGE,
-  AUTHORIZATION_STATUS.WAITING_FOR_GRANT,
-  AUTHORIZATION_STATUS.RESPONSE_READY,
-  AUTHORIZATION_STATUS.COMPLETE,
-]);
+const STATUS_TEXT = {
+  preparing:
+    'Checking the selected identities and preparing the exact transaction fees. No payment is made until you approve the fee review.',
+  submitting:
+    'Your fee approval applies only to the transaction you reviewed. You can leave while its saved progress is checked.',
+  resume:
+    'The storage update on its own network confirmed. Review the fee for the app approval to continue.',
+  [WAITING]:
+    'Waiting for one block confirmation. Storage on another network confirms before the app approval, each with its own fee review. If the transaction expires unconfirmed, this request returns to review so you can approve a new one.',
+  [CONFIRMED]: 'Send the result back to the app to finish this request.',
+  [DELIVERED]:
+    'This app instance is linked. You can remove its approval in Linked apps.',
+  [CANCELLED]: 'This request is cancelled. No response was sent to the app.',
+  [EXPIRED]: 'Ask the app for a new request to continue.',
+};
 
-const CONFIRMATION_STAGES = new Set([AUTHORIZATION_STATUS.WAITING_FOR_GRANT, AUTHORIZATION_STATUS.WAITING_FOR_STORAGE]);
+// A request with no return address is completed by copying the response.
+const MANUAL_STATUS_TEXT = {
+  [CONFIRMED]:
+    'This request has no return address. Copy the signed response and return it to the app.',
+  [DELIVERED]:
+    'The signed response was copied. Return it to the app to finish, or copy it again.',
+};
+
+const SUBMISSION_EXPIRED =
+  'The authorization transaction expired before it confirmed. Review the fee to submit it again.';
 
 export default function AppAuthorizationRequestInfo({route, navigation}) {
   const {jobId} = route.params;
@@ -106,15 +126,14 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const account = useSelector(state => state.authentication.activeAccount);
   const dispatch = useDispatch();
   const mounted = useRef(true);
-  const running = useRef(null);
   const viewContext = useRef(null);
   const feeConsent = useRef(null);
   const selectionContext = useRef(null);
   const userEdited = useRef(false);
   const storageEdits = useRef({structure: false, fields: []});
   const observedStatus = useRef(null);
+  const queued = useRef(null);
   const [feeReview, setFeeReview] = useState(null);
-  const [submittingFee, setSubmittingFee] = useState(null);
   const [activity, setActivity] = useState(null);
   const [responseCopied, setResponseCopied] = useState(false);
   // Local cancellation still belongs to the same profile/session, but must not
@@ -147,16 +166,17 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
         assertAuthorizationContext(context);
         return new Promise(resolve => {
           feeConsent.current = {context, details, resolve};
-          setSubmittingFee(null);
           setFeeReview(details);
         });
       },
     }),
     [localContext],
   );
+  const {busy: loading, error, run, running, setError} = useGuardedAction(
+    context,
+    {isCurrent: () => viewContext.current === localContext},
+  );
   const [review, setReview] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
   const [selectedIdentity, setSelectedIdentity] = useState(null);
   const [storageBindings, setStorageBindings] = useState([]);
   const [existingStorage, setExistingStorage] = useState(null);
@@ -165,31 +185,29 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const [gift, setGift] = useState(null);
   const [password, setPassword] = useState('');
   const [refresh, setRefresh] = useState(0);
-  const identities = useAuthorizationIdentities(context, refresh, true);
+  const identities = useAuthorizationIdentities(context, refresh, true, loading);
 
   const reload = async (operationContext = context) => {
     const next = await loadAuthorizationReview(jobId, operationContext);
     assertAuthorizationContext(operationContext);
+    const locked = next.status !== REVIEW || next.selectionsLocked;
     setExistingStorage(null);
     setSelectedIdentity(previous => {
-      if (next.selectionsLocked || (!previous && next.selectedIdentity)) {
+      if (locked || (!previous && next.selectedIdentity)) {
         userEdited.current = true;
         return next.selectedIdentity;
       }
       return previous;
     });
     setStorageBindings(previous => {
-      if (!next.requiresSharedStorage && !next.selectionsLocked) {
+      if (!next.requiresSharedStorage && !locked) {
         return next.offers?.some(offer => offer.role === AppAuthorizationOfferRole.STORAGE)
           ? previous
           : [];
       }
-      if (
-        next.selectionsLocked ||
-        (!previous.length && !storageEdits.current.structure)
-      ) {
+      if (locked || (!previous.length && !storageEdits.current.structure)) {
         const saved = next.storageBindings || [];
-        // Persisted choices are already deliberate; defaults only fill any
+        // Saved choices are already deliberate; defaults only fill any
         // missing roles before submission and never replace a saved role.
         storageEdits.current.fields = saved.map(
           binding =>
@@ -205,14 +223,13 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     });
     selectionContext.current = context;
     setReview(next);
-    setRefresh(value => value + 1);
-    if (
-      next.hasGift &&
-      !next.giftConfirmed &&
-      !next.selectionsLocked &&
-      next.status !== AUTHORIZATION_STATUS.CANCELLED &&
-      next.status !== AUTHORIZATION_STATUS.EXPIRED
-    ) {
+    // The inventory is already being read when the first review arrives.
+    if (review) setRefresh(value => value + 1);
+    // A transaction that expired unconfirmed left nothing on chain.
+    if (review?.status === WAITING && next.status === REVIEW && !locked) {
+      setError({message: SUBMISSION_EXPIRED});
+    }
+    if (next.hasGift && !locked) {
       // Publish the verified review before the slower inventory scan. The
       // operation remains busy, so approval waits for complete gift discovery.
       const inventory = await loadAuthorizationGift(
@@ -226,136 +243,55 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     return next;
   };
 
-  // Lock synchronously so two queued taps cannot create competing submissions.
+  // One operation at a time. `after` receives the result; by default the
+  // review is read again. A request made meanwhile can queue behind it.
   const perform = async (
     operation,
     {
-      cancelling = false,
-      refreshReview = true,
-      background = false,
       activity: nextActivity = 'refresh',
+      after = reload,
+      context: operationContext = context,
     } = {},
   ) => {
-    if (
-      running.current?.context === context &&
-      (!cancelling || running.current.cancelling)
-    ) return;
-    const operationState = {context, cancelling};
-    running.current = operationState;
-    setLoading(true);
+    if (running.current) return;
     setActivity(nextActivity);
-    if (!background) setError(null);
-    const operationContext = cancelling ? localContext : {
-      ...context,
-      assertActive: () => {
-        context.assertActive();
-        if (running.current !== operationState) {
-          throw Object.assign(new Error('Authorization operation stopped.'), {
-            code: 'SESSION_CHANGED',
-          });
+    await run(async () => {
+      try {
+        assertAuthorizationContext(operationContext);
+        const result = await operation(operationContext);
+        assertAuthorizationContext(operationContext);
+        if (after === reload) await reload(operationContext);
+        else after?.(result);
+      } catch (failure) {
+        if (failure.code === 'AUTHORIZATION_FEES_DECLINED') return;
+        if (
+          failure.code === 'AUTHORIZATION_DELEGATE_CHANGED' ||
+          (failure.submitted && failure.code !== 'SESSION_CHANGED')
+        ) {
+          // Show the delegate's new authority before another approval, or
+          // the stage of a transaction whose delivery is unknown.
+          try {
+            await reload(operationContext);
+          } catch (refreshFailure) {
+            if (!failure.submitted) throw refreshFailure;
+          }
         }
-      },
-    };
-
-    try {
-      if (!cancelling && !enabled)
-        throw new Error(EXPERIMENTAL_DEEPLINK_DISABLED_MESSAGE);
-      assertAuthorizationContext(operationContext);
-      const result = await operation(operationContext);
-      assertAuthorizationContext(operationContext);
-      if (operationState.feeDeclined) return;
-      if (cancelling) {
-        // Cancellation returns the saved local review. Do not let a subsequent
-        // network refresh or invalid request hide the successful cancellation.
-        setReview(result);
-        setSelectedIdentity(result.selectedIdentity || selectedIdentity);
-        setStorageBindings(result.storageBindings || []);
-        setPassword('');
-        setPicker(null);
-      } else if (
-        background &&
-        result?.id === jobId &&
-        result.status === review?.status
-      ) {
-        // A pending poll already reconciled the chain. Keep the reviewed names
-        // and choices instead of reloading them while its stage is unchanged.
-        setReview(previous => ({...previous, ...result}));
-      } else if (refreshReview) {
-        await reload(operationContext);
+        throw failure;
       }
-      if (
-        background &&
-        result?.id === jobId &&
-        result.status !== review?.status
-      ) {
-        setError(null);
-      }
-    } catch (failure) {
-      if (
-        failure.code === 'AUTHORIZATION_DELEGATE_CHANGED' &&
-        mounted.current &&
-        running.current === operationState &&
-        !background
-      ) {
-        // Show the new authority before another approval attempt. Updating only
-        // a saved baseline would let the next tap approve keys never reviewed.
-        try {
-          await reload(operationContext);
-        } catch (refreshFailure) {
-          failure = refreshFailure;
-        }
-      }
-      if (
-        (failure.authorizationReceiptDiscarded || failure.submitted) &&
-        mounted.current &&
-        running.current === operationState &&
-        !background &&
-        !cancelling &&
-        failure.code !== 'SESSION_CHANGED'
-      ) {
-        // The failed submission moved the saved job: back to review when
-        // nothing was sent, or to waiting when delivery is unknown. Show that
-        // stage with the failure instead of the one the attempt started from.
-        try {
-          await reload(operationContext);
-        } catch (_) {
-          // The failure below still explains what happened.
-        }
-      }
-      if (
-        mounted.current &&
-        running.current === operationState &&
-        !background &&
-        failure.code !== 'SESSION_CHANGED' &&
-        failure.code !== 'AUTHORIZATION_FEES_DECLINED'
-      ) {
-        // A fresh object also reveals repeated failures with the same message.
-        setError({
-          message: failure.message || 'Unable to continue authorization.',
-        });
-      }
-    } finally {
-      if (running.current === operationState) {
-        running.current = null;
-        if (mounted.current) {
-          setLoading(false);
-          setActivity(null);
-          setSubmittingFee(null);
-        }
-      }
-    }
+    });
+    if (mounted.current) setActivity(null);
+    const next = queued.current;
+    queued.current = null;
+    next?.();
   };
 
   const respondToFees = approved => {
     const pending = feeConsent.current;
     if (!pending) return;
     feeConsent.current = null;
-    if (!approved && running.current?.context === pending.context) {
-      running.current.feeDeclined = true;
-    }
     if (mounted.current) {
       setFeeReview(null);
-      if (approved) setSubmittingFee(pending.details.type);
+      if (approved) setActivity('submitting');
     }
     pending.resolve(approved);
   };
@@ -374,17 +310,20 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     setGift(null);
     setPassword('');
     setFeeReview(null);
-    setSubmittingFee(null);
     setResponseCopied(false);
-    // Show the saved stage after one review read. Pending confirmation checks
-    // happen separately, so opening a request never waits through a long poll.
-    perform(reload, {refreshReview: false, activity: 'loading'});
+    // Show the saved stage after one review read. An operation of the
+    // previous session stops at its next check; this read follows it.
+    const load = () => perform(reload, {after: null, activity: 'loading'});
+    if (running.current) queued.current = load;
+    else load();
     return () => {
       mounted.current = false;
       if (feeConsent.current?.context === context) respondToFees(false);
     };
   }, [context]);
 
+  // The poller publishes each job's state. Read the review again when this
+  // one changes, after any fee review or foreground work finishes.
   useEffect(() => {
     if (
       !focused ||
@@ -396,25 +335,32 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     )
       return;
 
-    // Service reconciliation publishes stages independently of this screen.
-    // Reload only a new stage, after any fee review or foreground work finishes.
     if (!publishedStatus || publishedStatus === review.status) {
       observedStatus.current = publishedStatus;
       return;
     }
     if (observedStatus.current === publishedStatus) return;
     observedStatus.current = publishedStatus;
-    perform(reload, {background: true, refreshReview: false});
+    perform(reload, {after: null});
   }, [context, focused, enabled, loading, publishedStatus, review?.status]);
 
-  const frozen = FINAL_STAGES.has(review?.status);
-  const cancelled = review?.status === AUTHORIZATION_STATUS.CANCELLED;
-  const complete = review?.status === AUTHORIZATION_STATUS.COMPLETE;
-  const canRetryResponse = complete;
-  const expired = review?.status === AUTHORIZATION_STATUS.EXPIRED;
-  const closed = complete || cancelled || expired;
-  const selectionsLocked =
-    frozen || closed || review?.selectionsLocked === true;
+  // One check when the screen or the app comes forward. The poller does the rest.
+  useEffect(() => {
+    if (!focused || !enabled) return;
+    const check = () =>
+      refreshAuthorizationJobs(context, {
+        now: true,
+        minGapMs: FOREGROUND_REFRESH_GAP_MS,
+      }).catch(() => {});
+    check();
+    const listener = AppState.addEventListener('change', state => {
+      if (state === 'active') check();
+    });
+    return () => listener.remove();
+  }, [context, focused, enabled]);
+
+  const status = review?.status;
+  const selectionsLocked = !!review && (status !== REVIEW || review.selectionsLocked);
   const needsShieldedSetup = useMemo(() => {
     if (!review) return false;
     try {
@@ -431,7 +377,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const giftIdentities = useMemo(() => new Map(
     (gift?.identities || []).map(item => [`${item.systemId}:${item.identityAddress}`, item]),
   ), [gift]);
-  const giftedUser = !review?.giftConfirmed &&
+  const giftedUser =
     giftIdentities.has(`${selectedIdentity?.systemID}:${selectedIdentity?.identityID}`);
   const selectionLookupRequired = !!selectedIdentity && !selectionsLocked && !needsShieldedSetup;
   const storageLookupRequired = selectionLookupRequired && !!usingSharedStorage;
@@ -467,10 +413,10 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     // holds funds for app writes. Only newly selected storage must be empty.
     const alreadyShared = new Set(alreadySharedStorage ? alreadySharedStorage.split(',') : []);
     return storageBindings.filter(({storageIdentity, storageSystemID = review.systemId}) => {
-      const donated = !review.giftConfirmed && giftIdentities.has(`${storageSystemID}:${storageIdentity}`);
+      const donated = giftIdentities.has(`${storageSystemID}:${storageIdentity}`);
       return storageIdentity && !donated && !alreadyShared.has(`${storageSystemID}:${storageIdentity}`);
     });
-  }, [storageLookupRequired, storageBindings, review?.systemId, review?.giftConfirmed, giftIdentities, alreadySharedStorage]);
+  }, [storageLookupRequired, storageBindings, review?.systemId, giftIdentities, alreadySharedStorage]);
   const balanceCheck = storageBalanceCheck?.storage === walletStorage &&
     storageBalanceCheck.context === context && storageBalanceCheck.refresh === refresh
     ? storageBalanceCheck : null;
@@ -777,21 +723,28 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       item.systemID === (picker?.field === 'user' ? selectedIdentity?.systemID : storageBindings[picker?.index]?.storageSystemID || review?.systemId),
   )?.key;
 
-  const giftPending = review?.hasGift && !review.giftConfirmed;
-  const giftReady = gift && !gift.requiresPassword;
-  const preparingPayment =
-    loading && (submittingFee || activity === 'authorization') && !feeReview;
-  const pendingConfirmation = CONFIRMATION_STAGES.has(review?.status);
-  const resumingSetup = review?.selectionsLocked === true && !closed && !frozen;
-  const choosingIdentity =
-    review &&
-    !closed &&
-    !frozen &&
-    (!giftPending || giftReady) &&
-    !needsShieldedSetup &&
-    !resumingSetup &&
-    !feeReview &&
-    !preparingPayment;
+  // The one stage the screen is in: an operation in flight, the derived job
+  // state, or the next step of a request still under review.
+  const stage = !review
+    ? 'loading'
+    : feeReview
+    ? 'fees'
+    : loading && (activity === 'authorization' || activity === 'submitting')
+    ? activity === 'submitting' ? 'submitting' : 'preparing'
+    : status !== REVIEW
+    ? status
+    : needsShieldedSetup
+    ? 'keys'
+    : review.selectionsLocked
+    ? 'resume'
+    : review.hasGift && (!gift || gift.requiresPassword)
+    ? 'gift'
+    : selectedIdentity
+    ? 'choose'
+    : 'identity';
+  const open = OPEN_STAGES.has(stage);
+  const choosingIdentity = stage === 'identity' || stage === 'choose';
+  const manualResponse = review?.hasResponseDestination === false;
   const storageIncomplete =
     usingSharedStorage &&
     (storageLookupPending ||
@@ -802,28 +755,14 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
         unavailableStorage?.has(`${binding.storageSystemID || review.systemId}:${binding.storageIdentity}`) ||
         STORAGE_IDENTITY_FIELDS.some(([field]) => !binding[field]),
       ));
-  const refreshProgress = (background = false) =>
-    perform(context => reconcileAuthorizationJob(jobId, context), {
-      background: background === true,
+  // The manual refresh polls at once and resets the poller's backoff.
+  const refreshProgress = () =>
+    perform(async context => {
+      const failure = (
+        await refreshAuthorizationJobs(context, {now: true})
+      ).get(jobId);
+      if (failure) throw failure;
     });
-
-  useEffect(() => {
-    if (!focused || !enabled || !CONFIRMATION_STAGES.has(review?.status))
-      return;
-    const poll = () => {
-      if (AppState.currentState === 'active' && !running.current) {
-        refreshProgress(true);
-      }
-    };
-    const timer = setInterval(poll, PROGRESS_REFRESH_INTERVAL_MS);
-    const listener = AppState.addEventListener('change', state => {
-      if (state === 'active') poll();
-    });
-    return () => {
-      clearInterval(timer);
-      listener.remove();
-    };
-  }, [context, focused, enabled, review?.status]);
 
   const approve = () =>
     perform(
@@ -834,48 +773,25 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
             selectedIdentity,
             ...(recoveryID ? {reviewedRecoveryID: recoveryID} : {}),
             delegateRevision: review?.delegateRevision,
-            storageBindings: usingSharedStorage || review?.selectionsLocked ? storageBindings : [],
+            storageBindings: usingSharedStorage ? storageBindings : [],
           },
           context,
         ),
-      {activity: selectionsLocked ? 'progress' : 'authorization'},
+      {
+        activity: 'authorization',
+        // The submitted job's new state is returned. Nothing else changed.
+        after: result => setReview(previous => ({...previous, ...result})),
+      },
     );
-  // Checking a submitted approval also hands its exact saved bytes to the node
-  // again when the node no longer knows them. It never builds a transaction.
-  const checkProgress = () =>
-    review?.status === AUTHORIZATION_STATUS.WAITING_FOR_GRANT
-      ? perform(context => checkAuthorizationProgress(jobId, context), {
-          activity: 'progress',
-        })
-      : refreshProgress();
-  const rebuild = () =>
-    Alert.alert(
-      'Rebuild and resubmit?',
-      'The wallet builds a new transaction and shows its fee for your approval. The earlier transaction may still confirm. If it does, the new one is rejected and you pay no extra fee.',
-      [
-        {text: 'Keep waiting', style: 'cancel'},
-        {
-          text: 'Rebuild',
-          onPress: () => {
-            if (!mounted.current) return;
-            return perform(
-              context => rebuildAuthorizationSubmission(jobId, context),
-              {activity: 'authorization'},
-            );
-          },
-        },
-      ],
-    );
+  // Nothing of a response is saved. Each delivery, including a retry, signs
+  // it again.
   const notifyApp = () =>
-    perform(async context => {
-      // A finished job already holds the signed response. Retrying delivery
-      // never derives another channel, signs again, or submits a transaction.
-      if (!canRetryResponse) await prepareAuthorizationResponse(jobId, context);
-      await deliverAuthorizationResponse(jobId, context, response => {
+    perform(context =>
+      deliverAuthorizationResponse(jobId, context, response => {
         copyToClipboard(response.toBuffer().toString('hex'));
         setResponseCopied(true);
-      });
-    });
+      }),
+    );
   const finish = () => {
     // Leaving never approves an outstanding quote. Subsequent service checks
     // also stop new signing, while already saved transactions remain resumable.
@@ -896,112 +812,117 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
     );
   };
 
-  // Choose one next action from the durable stage. Confirmation and retry paths
-  // keep using the existing workflow, which resumes prepared transactions.
-  let primaryAction = {label: 'Retry loading', onPress: refreshProgress};
-  if (feeReview) {
-    primaryAction = {
+  const unlockGift = () =>
+    perform(
+      async context => {
+        const inventory = await loadAuthorizationGift(jobId, {password}, context);
+        assertAuthorizationContext(context);
+        setGift(inventory);
+        setPassword('');
+      },
+      {after: null},
+    );
+  const setUpKeys = () => {
+    dispatch(setConfigSection('settings-profile'));
+    navigation.navigate('SignedInStack', {
+      screen: 'MainStack',
+      params: {
+        screen: 'SettingsMenus',
+        params: {authorizationJobId: jobId},
+      },
+    });
+  };
+  const notifyLabel = manualResponse ? 'Copy response' : 'Notify app';
+
+  const primaryActions = {
+    loading: {label: 'Retry loading', onPress: refreshProgress},
+    fees: {
       label: 'Approve connection',
       disabled: !enabled,
       onPress: () => respondToFees(true),
-    };
-  } else if (closed) {
-    primaryAction = review.giftRecoveryPending
-      ? {label: 'Check gift progress', onPress: refreshProgress}
-      : {label: 'Done', onPress: finish};
-  } else if (review?.status === AUTHORIZATION_STATUS.RESPONSE_READY) {
-    primaryAction = {
-      label:
-        review.hasResponseDestination === false
-          ? 'Copy response'
-          : 'Notify app',
-      onPress: notifyApp,
-    };
-  } else if (review?.status === AUTHORIZATION_STATUS.WAITING_FOR_STORAGE) {
-    primaryAction = {label: 'Continue authorization', onPress: approve};
-  } else if (pendingConfirmation) {
-    primaryAction = {label: 'Done for now', onPress: finish, exit: true};
-  } else if (frozen) {
-    primaryAction = {
-      label: 'Check progress',
-      onPress: approve,
-    };
-  } else if (resumingSetup && !needsShieldedSetup) {
-    // The saved approval only needs its next transaction built and reviewed.
-    primaryAction = {label: 'Review fees', onPress: approve};
-  } else if (needsShieldedSetup) {
-    primaryAction = {
-      label: 'Set up keys',
-      onPress: () => {
-        dispatch(setConfigSection('settings-profile'));
-        navigation.navigate('SignedInStack', {
-          screen: 'MainStack',
-          params: {
-            screen: 'SettingsMenus',
-            params: {authorizationJobId: jobId},
-          },
-        });
-      },
-    };
-  } else if (giftPending && !giftReady) {
-    primaryAction = {
+    },
+    preparing: {label: 'Review fees', disabled: true},
+    submitting: {label: 'Approve connection', disabled: true},
+    [WAITING]: {label: 'Done for now', onPress: finish, exit: true},
+    [CONFIRMED]: {label: notifyLabel, onPress: notifyApp},
+    [DELIVERED]: {label: 'Done', onPress: finish},
+    [CANCELLED]: {label: 'Done', onPress: finish},
+    [EXPIRED]: {label: 'Done', onPress: finish},
+    keys: {label: 'Set up keys', onPress: setUpKeys},
+    // The saved selection only needs its next transaction built and reviewed.
+    resume: {label: 'Review fees', onPress: approve},
+    gift: {
       label: gift?.requiresPassword ? 'Unlock gift' : 'Review gift',
       disabled: gift?.requiresPassword && !password,
-      onPress: () =>
-        perform(
-          async context => {
-            const inventory = await loadAuthorizationGift(
-              jobId,
-              {password},
-              context,
-            );
-            assertAuthorizationContext(context);
-            setGift(inventory);
-            setPassword('');
-          },
-          {refreshReview: false},
-        ),
-    };
-  } else if (review && !selectedIdentity) {
-    primaryAction = {
+      onPress: unlockGift,
+    },
+    identity: {
       label: 'Choose identity',
       onPress: () => setPicker({field: 'user'}),
-    };
-  } else if (review) {
-    primaryAction = {
+    },
+    choose: {
       label: 'Review fees',
-      disabled: storageIncomplete || (selectionLookupRequired && (!recoveryID || existingStorage.revoked === true)),
+      disabled:
+        storageIncomplete ||
+        (selectionLookupRequired &&
+          (!recoveryID || existingStorage.revoked === true)),
       onPress: approve,
-    };
-  }
+    },
+  };
+  const primaryAction = primaryActions[stage];
 
+  // A request stops only while no transaction is outstanding. A confirmed
+  // approval stays on the identity; closing its request only drops the reply.
+  const confirmed = status === CONFIRMED;
+  const canCancel =
+    !review || status === REVIEW || status === EXPIRED || confirmed;
   const cancel = () =>
     Alert.alert(
-      'Cancel authorization?',
-      'The wallet stops this request now. Nothing is sent to the app. Updates already sent to the network may still confirm; you can remove existing access in Linked apps.',
+      confirmed ? 'Close without notifying the app?' : 'Cancel authorization?',
+      confirmed
+        ? 'Your approval is already confirmed and stays active. No response is sent to the app. You can revoke the approval in Connected apps.'
+        : 'The wallet stops this request now. Nothing is sent to the app.',
       [
         {text: 'Keep working', style: 'cancel'},
         {
-          text: 'Cancel authorization',
+          text: confirmed ? 'Close request' : 'Cancel authorization',
           style: 'destructive',
           onPress: () => {
-            if (feeConsent.current) respondToFees(false);
+            respondToFees(false);
             if (!mounted.current) return;
-            return perform(
-              () => cancelAuthorization(jobId, selectedIdentity, localContext),
-              {cancelling: true, activity: 'cancelling'},
-            );
+            const stop = () =>
+              perform(() => cancelAuthorization(jobId, localContext), {
+                activity: 'cancelling',
+                context: localContext,
+                // Cancellation returns the saved local review. A network
+                // refresh or invalid request must not hide that it succeeded.
+                after: result => {
+                  setReview(result);
+                  setSelectedIdentity(result.selectedIdentity || selectedIdentity);
+                  setStorageBindings(result.storageBindings || []);
+                  setPassword('');
+                  setPicker(null);
+                },
+              });
+            // A declined fee review ends its operation first.
+            if (running.current) queued.current = stop;
+            else stop();
           },
         },
       ],
     );
   const stepNumber =
-    frozen || closed
-      ? AUTHORIZATION_STEP_COUNT
-      : feeReview || preparingPayment
-      ? 2
-      : 1;
-  const statusLabel = STATUS_LABELS[review?.status];
+    !review || open ? 1 : status !== REVIEW ? AUTHORIZATION_STEP_COUNT : 2;
+  const stepTitle =
+    stage === 'fees'
+      ? 'Approve connection'
+      : status !== REVIEW
+      ? 'Confirm and finish'
+      : 'Review connection';
+  const statusText =
+    stage === DELIVERED && manualResponse && responseCopied
+      ? 'Response copied. Return it to the app to finish.'
+      : (manualResponse && MANUAL_STATUS_TEXT[stage]) || STATUS_TEXT[stage];
   const feeAmounts = Object.fromEntries(
     (feeReview?.fees || []).map(fee => [fee.currency, fee.atomic]),
   );
@@ -1010,22 +931,16 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   );
   const giftAllocation = feeReview?.giftAllocation;
   const foreignStorageFee = feeReview && feeReview.systemID !== review?.systemId;
-  const stepTitle = feeReview
-    ? 'Approve connection'
-    : frozen || closed
-    ? 'Confirm and finish'
-    : 'Review connection';
-  const showProgress =
-    !feeReview && (closed || frozen || resumingSetup || preparingPayment);
-  const canLeavePending =
-    !closed && (loading || feeReview || frozen || resumingSetup);
-
+  const canLeave =
+    status === CONFIRMED ||
+    ((!review || status === REVIEW) &&
+      (loading || stage === 'fees' || stage === 'resume'));
   return (
     <>
       <AuthorizationPage
         error={error}
         refreshing={loading}
-        onRefresh={() => refreshProgress()}
+        onRefresh={refreshProgress}
         refreshLabel="Refresh authorization"
         footer={
           <>
@@ -1040,40 +955,42 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
               onPress={primaryAction.onPress}>
               {primaryAction.label}
             </Button>
-            {!cancelled && !complete && (
+            {canCancel ? (
               <Button
                 contentStyle={styles.buttonContent}
                 disabled={activity === 'cancelling'}
                 onPress={cancel}>
-                Cancel request
+                {confirmed ? 'Close without notifying' : 'Cancel request'}
               </Button>
+            ) : (
+              status === WAITING && (
+                <Text style={registrationStyles.muted}>
+                  Your approval was submitted and can no longer be cancelled
+                  here. After it confirms, you can revoke it in Connected apps.
+                </Text>
+              )
             )}
-            {canLeavePending && !primaryAction.exit && (
+            {canLeave && (
               <Button contentStyle={styles.buttonContent} onPress={finish}>
                 Done for now
-              </Button>
-            )}
-            {closed && review.giftRecoveryPending && (
-              <Button contentStyle={styles.buttonContent} onPress={finish}>
-                Done
               </Button>
             )}
           </>
         }>
         {!review ? (
-          <View style={styles.section}>
-            <Text accessibilityRole="header" style={styles.title}>
+          <View style={registrationStyles.section}>
+            <Text accessibilityRole="header" style={registrationStyles.title}>
               App authorization
             </Text>
-            {!error && <Text style={styles.body}>Loading request…</Text>}
+            {!error && <Text style={registrationStyles.body}>Loading request…</Text>}
           </View>
         ) : (
           <>
-            <View style={styles.section}>
-              <Text style={styles.eyebrow}>
+            <View style={registrationStyles.section}>
+              <Text style={registrationStyles.eyebrow}>
                 STEP {stepNumber} OF {AUTHORIZATION_STEP_COUNT} · {stepTitle}
               </Text>
-              <Text style={styles.eyebrow}>REQUEST FROM</Text>
+              <Text style={registrationStyles.eyebrow}>REQUEST FROM</Text>
               <RequestSigner
                 signerFqn={delegateeName}
                 signerIdentityID={review.delegateId}
@@ -1081,62 +998,44 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                 appOrDelegatorFqn={delegatorName}
                 selectable
                 accessibilityRole="header"
-                style={styles.title}
+                style={registrationStyles.title}
               />
-              {!closed && !frozen && (
+              {status === REVIEW && (
                 <>
-                  <Text selectable style={styles.body}>
+                  <Text selectable style={registrationStyles.body}>
                     If you approve, this representative can act on behalf of{' '}
                     <Text style={styles.emphasis}>{delegatorName}</Text> in
                     future wallet requests.
                   </Text>
-                  <Text style={styles.secondary}>
+                  <Text style={registrationStyles.muted}>
                     Each operation still requires its usual review.
                   </Text>
                 </>
               )}
             </View>
 
-            {review.submissionError && !closed && !feeReview && !preparingPayment && (
-              <View style={styles.card}>
-                <Text accessibilityRole="header" style={styles.subtitle}>
-                  {review.canRebuildSubmission
-                    ? 'The last submission did not finish'
-                    : 'Nothing was sent'}
-                </Text>
-                <Text selectable style={styles.body}>
-                  {review.submissionError}
-                </Text>
-                <Text style={styles.secondary}>
-                  {review.canRebuildSubmission
-                    ? 'The transaction may still have reached the network, so the wallet keeps checking for it.'
-                    : 'That transaction was discarded. Review the fee to build and submit a new one.'}
-                </Text>
-              </View>
-            )}
-
-            {review.appEncryption && !closed && !frozen && !feeReview && !preparingPayment && (
-              <View style={styles.card}>
-                <Text accessibilityRole="header" style={styles.subtitle}>
+            {review.appEncryption && open && (
+              <View style={registrationStyles.card}>
+                <Text accessibilityRole="header" style={registrationStyles.subtitle}>
                   Encrypted app channel
                 </Text>
-                <Text style={styles.body}>
+                <Text style={registrationStyles.body}>
                   The app receives the channel address and viewing keys so it can
                   encrypt and read data for storage or sharing.
                   {review.appEncryption.returnESK &&
                     ' It also receives the spending key and can spend funds sent to the channel address.'}
                 </Text>
-                <Text style={styles.secondary}>
+                <Text style={registrationStyles.muted}>
                   Your wallet seed stays in your wallet. Channel keys are sent
                   only after your approval confirms.
                 </Text>
               </View>
             )}
 
-            {feeReview && (
+            {stage === 'fees' && (
               <>
-                <View style={styles.card}>
-                  <Text accessibilityRole="header" style={styles.subtitle}>
+                <View style={registrationStyles.card}>
+                  <Text accessibilityRole="header" style={registrationStyles.subtitle}>
                     {foreignStorageFee ? 'Pay now · Set up shared storage' : 'Pay now · Complete setup'}
                   </Text>
                   {feeReview.fees.length ? (
@@ -1147,11 +1046,11 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                       total
                     />
                   ) : (
-                    <Text style={styles.body}>
+                    <Text style={registrationStyles.body}>
                       No network fee for this transaction.
                     </Text>
                   )}
-                  <Text style={styles.secondary}>
+                  <Text style={registrationStyles.muted}>
                     {feeReview.transactionCount}{' '}
                     {feeReview.transactionCount === 1
                       ? 'transaction'
@@ -1160,14 +1059,14 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                       ? ` on ${feeReview.systemID}. This updates storage access. App approval follows on ${review.systemId}.`
                       : '. This fee covers the identity changes and app approval together.'}
                   </Text>
-                  <Text style={styles.body}>
+                  <Text style={registrationStyles.body}>
                     {feeReview.paidFromGift || giftAllocation
                       ? 'Paid from the gift funds. You do not need an existing balance.'
                       : 'Paid from your available wallet funds.'}
                   </Text>
                   {giftAllocation && (
-                    <View style={styles.section}>
-                      <Text accessibilityRole="header" style={styles.subtitle}>
+                    <View style={registrationStyles.section}>
+                      <Text accessibilityRole="header" style={registrationStyles.subtitle}>
                         Gift funds after fees
                       </Text>
                       <AmountRows
@@ -1184,14 +1083,14 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                           feeReview.systemID,
                         )}
                       </DetailRow>
-                      <Text style={styles.secondary}>
+                      <Text style={registrationStyles.muted}>
                         Only you control this reserve. Use it to pay fees when
                         removing app access.
                       </Text>
                       {giftAllocation.storage.map(allocation => (
                         <View
                           key={allocation.identityID}
-                          style={styles.section}>
+                          style={registrationStyles.section}>
                           <AmountRows
                             label="App storage"
                             amounts={{
@@ -1208,7 +1107,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                         </View>
                       ))}
                       {giftAllocation.storage.length > 0 && (
-                        <Text style={styles.secondary}>
+                        <Text style={registrationStyles.muted}>
                           Shared storage funds pay for app writes.
                         </Text>
                       )}
@@ -1228,143 +1127,76 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
               </>
             )}
 
-            {showProgress && (
-              <View style={styles.card}>
+            {STATUS_LABELS[stage] && (
+              <View style={registrationStyles.card}>
                 <Text
                   accessibilityRole="header"
                   accessibilityLiveRegion="polite"
-                  style={styles.subtitle}>
-                  {preparingPayment
-                    ? submittingFee
-                      ? 'Submitting your reviewed transaction'
-                      : 'Preparing your fee review'
-                    : statusLabel}
+                  style={registrationStyles.subtitle}>
+                  {STATUS_LABELS[stage]}
                 </Text>
                 {loading && (
                   <ActivityIndicator
                     color={Colors.primaryColor}
                     accessibilityLabel={
-                      preparingPayment
+                      status === REVIEW
                         ? 'Preparing authorization transaction'
                         : 'Checking confirmation'
                     }
                   />
                 )}
-                <Text style={styles.body}>
-                  {preparingPayment
-                    ? submittingFee
-                      ? 'Your fee approval applies only to the transaction you reviewed. You can leave while its saved progress is checked.'
-                      : 'Checking the selected identities and preparing the exact transaction fees. No payment is made until you approve the fee review.'
-                    : complete
-                    ? review.hasResponseDestination === false
-                      ? responseCopied
-                        ? 'Response copied. Return it to the app to finish.'
-                        : 'The signed response is ready. Copy it and return it to the app.'
-                      : 'This app instance is linked. You can remove its approval in Linked apps.'
-                    : expired
-                    ? 'Ask the app for a new request to continue. Your claimed assets and pending transactions remain saved.'
-                    : cancelled
-                    ? review.approvalMayRemain
-                      ? 'This request is cancelled. Updates already signed or submitted may still take effect. Check Linked apps to remove any approval or storage access.'
-                      : 'This request is cancelled. Your claimed assets and pending transactions remain saved.'
-                    : review.status === AUTHORIZATION_STATUS.RESPONSE_READY
-                    ? review.hasResponseDestination === false
-                      ? 'This request has no return address. Copy the signed response and return it to the app.'
-                      : 'Send the result back to the app to finish this request.'
-                    : review.status === AUTHORIZATION_STATUS.WAITING_FOR_STORAGE
-                    ? 'Continue authorization after the storage update confirms. Each network has its own fee review.'
-                    : pendingConfirmation
-                    ? 'Waiting for one block confirmation of the app approval.'
-                    : 'Your approval is saved. Check progress to confirm it or resume an interrupted submission.'}
-                </Text>
+                <Text style={registrationStyles.body}>{statusText}</Text>
                 {selectedIdentity && (
-                  <Text selectable style={styles.secondary}>
+                  <Text selectable style={registrationStyles.muted}>
                     Your identity: {chosenName || selectedIdentity.identityID}
                   </Text>
                 )}
-                {review.giftRecoveryPending && closed && (
-                  <Text style={styles.body}>
-                    The submitted connection still needs confirmation. You can
-                    check its progress here.
-                  </Text>
+                {stage === WAITING && (
+                  <>
+                    <Button
+                      mode="outlined"
+                      contentStyle={styles.buttonContent}
+                      disabled={loading}
+                      onPress={refreshProgress}>
+                      Check progress
+                    </Button>
+                    <Text style={registrationStyles.muted}>
+                      Choose Done for now to return to your wallet. Continue
+                      from the saved authorization notification. Pending
+                      confirmations are checked automatically.
+                    </Text>
+                  </>
                 )}
-                {pendingConfirmation && !closed && (
-                  <Button
-                    mode="outlined"
-                    contentStyle={styles.buttonContent}
-                    disabled={loading}
-                    onPress={checkProgress}>
-                    Check progress
-                  </Button>
-                )}
-                {pendingConfirmation &&
-                  !closed &&
-                  !preparingPayment &&
-                  review.canRebuildSubmission && (
-                    <>
-                      <Text style={styles.secondary}>
-                        If the transaction never reached the network, you can
-                        build and submit a new one. It also returns to review
-                        on its own once the transaction expires.
-                      </Text>
-                      <Button
-                        mode="outlined"
-                        contentStyle={styles.buttonContent}
-                        disabled={loading || !enabled}
-                        onPress={rebuild}>
-                        Rebuild and resubmit
-                      </Button>
-                    </>
-                  )}
-                {canRetryResponse && (
+                {stage === DELIVERED && (
                   <Button
                     mode="outlined"
                     contentStyle={styles.buttonContent}
                     disabled={loading || !enabled}
                     onPress={notifyApp}>
-                    {review.hasResponseDestination === false
-                      ? 'Copy response'
-                      : 'Notify app again'}
+                    {manualResponse ? 'Copy response' : 'Notify app again'}
                   </Button>
                 )}
-                {!closed &&
-                  review.status !== AUTHORIZATION_STATUS.RESPONSE_READY && (
-                    <Text style={styles.secondary}>
-                      Choose Done for now to return to your wallet. Continue
-                      from the saved authorization notification. This screen
-                      checks pending confirmations automatically while open.
-                    </Text>
-                  )}
               </View>
             )}
 
-            {!closed &&
-              !frozen &&
-              needsShieldedSetup &&
-              !feeReview &&
-              !preparingPayment && (
-                <View style={styles.card}>
-                  <Text accessibilityRole="header" style={styles.subtitle}>
+            {stage === 'keys' && (
+                <View style={registrationStyles.card}>
+                  <Text accessibilityRole="header" style={registrationStyles.subtitle}>
                     Set up your private wallet
                   </Text>
-                  <Text style={styles.body}>
+                  <Text style={registrationStyles.body}>
                     Your wallet needs a Z seed to encrypt this approval. Set it
                     up in your profile, then return to this saved request.
                   </Text>
                 </View>
               )}
 
-            {giftPending &&
-              !closed &&
-              !frozen &&
-              !feeReview &&
-              !preparingPayment &&
-              !needsShieldedSetup && (
-                <View style={styles.card}>
-                  <Text accessibilityRole="header" style={styles.subtitle}>
+            {review.hasGift && open && stage !== 'keys' && (
+                <View style={registrationStyles.card}>
+                  <Text accessibilityRole="header" style={registrationStyles.subtitle}>
                     Gift funds
                   </Text>
-                  <Text style={styles.body}>
+                  <Text style={registrationStyles.body}>
                     These identities and funds will set up your connection in
                     the approval transaction.
                   </Text>
@@ -1387,17 +1219,17 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                       {gift.currencies?.map(currency => (
                         <Text
                           key={`${currency.systemId}:${currency.currencyId}`}
-                          style={styles.body}>
+                          style={registrationStyles.body}>
                           {currency.amount} {currency.name}
                         </Text>
                       ))}
                       {!gift.identities?.length && !gift.currencies?.length && (
-                        <Text style={styles.secondary}>
+                        <Text style={registrationStyles.muted}>
                           No assets remain to claim. Continue to confirm the
                           gift review.
                         </Text>
                       )}
-                      <Text style={styles.secondary}>
+                      <Text style={registrationStyles.muted}>
                         Gifted identities become available after signing,
                         recovery, and revocation control have transferred to you
                         and confirmed.
@@ -1408,7 +1240,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
               )}
 
             {choosingIdentity && (
-              <View style={styles.card}>
+              <View style={registrationStyles.card}>
                 <List.Item
                   title="Your identity"
                   description={
@@ -1416,8 +1248,8 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                     selectedIdentity?.identityID ||
                     'Choose an identity'
                   }
-                  titleStyle={styles.eyebrow}
-                  descriptionStyle={styles.body}
+                  titleStyle={registrationStyles.eyebrow}
+                  descriptionStyle={registrationStyles.body}
                   titleNumberOfLines={0}
                   descriptionNumberOfLines={0}
                   style={styles.selection}
@@ -1440,7 +1272,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                       : () => setPicker({field: 'user'})
                   }
                 />
-                <Text style={styles.secondary}>
+                <Text style={registrationStyles.muted}>
                   This identity stores your encrypted approval and signs the
                   response.
                 </Text>
@@ -1453,9 +1285,9 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
             )}
 
             {choosingIdentity && selectedIdentity && optionalStorageOffered && !usingSharedStorage && (
-              <View style={styles.card}>
-                <Text style={styles.subtitle}>Optional shared storage</Text>
-                <Text style={styles.body}>
+              <View style={registrationStyles.card}>
+                <Text style={registrationStyles.subtitle}>Optional shared storage</Text>
+                <Text style={registrationStyles.body}>
                   This app offers shared storage. You can approve the connection without sharing a storage identity.
                 </Text>
                 <Button mode="outlined" disabled={loading} onPress={() => {
@@ -1467,30 +1299,30 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
               </View>
             )}
             {choosingIdentity && selectedIdentity && usingSharedStorage && (
-              <View style={styles.card}>
-                <Text style={styles.body}>
+              <View style={registrationStyles.card}>
+                <Text style={registrationStyles.body}>
                   The app can sign transactions with the storage identity,
                   including spending funds sent to it. A storage identity you
                   select from your wallet must be empty. You keep independent
                   signing, recovery, and revocation control.
                 </Text>
                 {storageBindings.some(binding => binding.storageSystemID && binding.storageSystemID !== review.systemId) && (
-                  <Text style={styles.secondary}>
+                  <Text style={registrationStyles.muted}>
                     Changes on another storage system require a separate transaction and fee. Storage access can take effect there before your app approval.
                   </Text>
                 )}
                 {storageLookupPending && (
-                  <Text style={styles.secondary}>
+                  <Text style={registrationStyles.muted}>
                     Checking this identity’s existing app storage…
                   </Text>
                 )}
                 {unavailableStorage?.size > 0 && (
-                  <Text style={styles.secondary}>
+                  <Text style={registrationStyles.muted}>
                     Storage reserved for another or unidentified app is unavailable. Reclaim it in Connected apps to use it here.
                   </Text>
                 )}
                 {storageIDsLocked && (
-                  <Text style={styles.secondary}>
+                  <Text style={registrationStyles.muted}>
                     This instance will use the same shared storage as your
                     existing app connection.
                   </Text>
@@ -1527,7 +1359,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                   initiallyOpen>
                   {storageBindings.map((binding, index) => (
                     <View key={index} style={styles.storageSelection}>
-                      <Text accessibilityRole="header" style={styles.subtitle}>
+                      <Text accessibilityRole="header" style={registrationStyles.subtitle}>
                         Storage {index + 1}
                       </Text>
                       {binding.storageSystemID && binding.storageSystemID !== review.systemId && (
@@ -1545,8 +1377,8 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                             description={
                               identityName(binding[field], binding.storageSystemID) || 'Choose identity'
                             }
-                            titleStyle={styles.eyebrow}
-                            descriptionStyle={styles.body}
+                            titleStyle={registrationStyles.eyebrow}
+                            descriptionStyle={registrationStyles.body}
                             titleNumberOfLines={0}
                             descriptionNumberOfLines={0}
                             style={styles.selection}
@@ -1606,7 +1438,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                   {storageIncomplete &&
                     !storageLookupPending &&
                     !storageLookupFailed && (
-                      <Text style={styles.secondary}>
+                      <Text style={registrationStyles.muted}>
                         {balanceCheck?.error || (balancePending
                           ? 'Checking the storage identity balance…'
                           : 'Choose an identity for each storage role to continue.')}
@@ -1616,7 +1448,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
               </View>
             )}
 
-            <View style={styles.card}>
+            <View style={registrationStyles.card}>
               <Disclosure
                 key={`${jobId}:${sessionKey}:details`}
                 title="Request details"
@@ -1637,15 +1469,15 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                   </DetailRow>
                 )}
                 {review.delegateAuthorities?.length > 0 && (
-                  <View style={styles.section}>
-                    <Text style={styles.eyebrow}>Signing requirements</Text>
-                    <Text style={styles.body}>
+                  <View style={registrationStyles.section}>
+                    <Text style={registrationStyles.eyebrow}>Signing requirements</Text>
+                    <Text style={registrationStyles.body}>
                       {review.delegateThreshold} of{' '}
                       {review.delegateAuthorities.length} signatures required.
                       Approval includes all eligible keys below.
                     </Text>
                     {review.delegateAuthorities.map(authority => (
-                      <Text selectable key={authority} style={styles.secondary}>
+                      <Text selectable key={authority} style={registrationStyles.muted}>
                         {authority}
                       </Text>
                     ))}
@@ -1655,8 +1487,8 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                   {new Date(review.expiryTime * 1000).toLocaleString()}
                 </DetailRow>
                 {storageBindings.map((binding, index) => (
-                  <View key={index} style={styles.section}>
-                    <Text style={styles.subtitle}>Storage {index + 1}</Text>
+                  <View key={index} style={registrationStyles.section}>
+                    <Text style={registrationStyles.subtitle}>Storage {index + 1}</Text>
                     <DetailRow label="Storage system">{binding.storageSystemID || review.systemId}</DetailRow>
                     {STORAGE_IDENTITY_FIELDS.map(
                       ([field, label]) =>
@@ -1669,9 +1501,9 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                   </View>
                 ))}
                 {offers.length > 0 && (
-                  <View style={styles.section}>
-                    <Text style={styles.subtitle}>Offered identities</Text>
-                    <Text style={styles.secondary}>
+                  <View style={registrationStyles.section}>
+                    <Text style={registrationStyles.subtitle}>Offered identities</Text>
+                    <Text style={registrationStyles.muted}>
                       Suggestions from the app. You choose which identities to
                       use.
                     </Text>
@@ -1686,15 +1518,11 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                 )}
               </Disclosure>
             </View>
-            {(closed || selectionsLocked) && selectedIdentity && (
+            {selectionsLocked && selectedIdentity && (
               <Button
                 contentStyle={styles.buttonContent}
                 disabled={loading}
-                onPress={() =>
-                  navigation.navigate('LinkedAppInstances', {
-                    user: selectedIdentity,
-                  })
-                }>
+                onPress={() => navigation.navigate('LinkedAppInstances')}>
                 Linked apps
               </Button>
             )}
@@ -1750,28 +1578,6 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
 }
 
 const styles = StyleSheet.create({
-  section: {gap: 8, minWidth: 0},
-  card: {...reviewStyles.card, marginBottom: 0, gap: 12},
-  title: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: Colors.quaternaryColor,
-    flexShrink: 1,
-  },
-  subtitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    color: Colors.quaternaryColor,
-    flexShrink: 1,
-  },
-  eyebrow: {fontSize: 14, lineHeight: 20, color: '#596579', flexShrink: 1},
-  body: {
-    fontSize: 16,
-    lineHeight: 23,
-    color: Colors.quaternaryColor,
-    flexShrink: 1,
-  },
-  secondary: {fontSize: 14, lineHeight: 21, color: '#596579', flexShrink: 1},
   // Emphasize the delegator without changing the surrounding text's size.
   emphasis: {fontWeight: '600'},
   password: {backgroundColor: Colors.secondaryColor},

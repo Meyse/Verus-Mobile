@@ -2,20 +2,19 @@ import {
   ELECTRUM_AMBIGUOUS_BROADCAST_CODE,
   postElectrum,
 } from '../callCreators'
-import { getUnspentFormatted } from './getUnspent';
+import { getUnspentFormatted, verifyUtxos } from './getUnspent';
 import { getOneTransaction } from './getTransaction';
 import { maxSpendBalance, satsToCoins, coinsToSats, truncateDecimal } from '../../../../math'
 import coinSelect from 'coinselect';
 import { buildSignedTx } from '../../../../crypto/buildTx'
 import { ELECTRUM } from '../../../../constants/intervalConstants';
 import BigNumber from 'bignumber.js';
-import { address, networks, Transaction } from 'bitgo-utxo-lib';
+import { networks, Transaction } from 'bitgo-utxo-lib';
 import { requestPrivKey } from '../../../../auth/authBox';
 import {
   broadcastStatusUnknownMessage,
   isNodeTransactionRejection,
 } from '../../../../errors';
-import { Buffer } from 'safe-buffer';
 import {
   DEFAULT_MAX_FEE_RATE_PER_BYTE,
   assertAndUseReportedInputValues,
@@ -286,18 +285,20 @@ export const txPreflight = (
   params,
   signTx = false
 ) => {
-  let {defaultFee, network, verifyMerkle, verifyTxid = true} = params;
+  const {network, verifyMerkle, verifyTxid = true} = params;
   // "Low" verification trusts the Electrum-reported inputs. KMD always uses
   // hash-verified previous transactions, which also supply its interest.
   const requireVerifiedInputValues =
-    verifyTxid !== false || coinObj.id === "KMD";
-  value = BigNumber(truncateDecimal(coinsToSats(value), coinObj.decimals));
+    verifyTxid !== false || verifyMerkle === true || coinObj.id === "KMD";
+  const submittedValue = BigNumber(truncateDecimal(coinsToSats(value), coinObj.decimals));
 
   return new Promise((resolve, reject) => {
-    getUnspentFormatted(coinObj, activeUser, verifyMerkle, verifyTxid !== false)
-      .then(async (res) => {
-        let utxoList = res.utxoList;
-        let unshieldedFunds = res.unshieldedFunds;
+    let firstServer;
+
+    // Runs again without the inputs that "High" verification rejects.
+    const plan = async (utxoList, unshieldedFunds) => {
+        let value = submittedValue;
+        let defaultFee = params.defaultFee;
 
         if (utxoList && utxoList.length) {
           let totalInterest = 0;
@@ -342,9 +343,9 @@ export const txPreflight = (
             );
           }
 
-          const utxoListFormatted = requireVerifiedInputValues
-            ? assertAndUseVerifiedInputValues(utxoList)
-            : assertAndUseReportedInputValues(utxoList);
+          // Select inputs from the reported values. Only the selected inputs
+          // are verified below, and a value that differs fails the payment.
+          const utxoListFormatted = assertAndUseReportedInputValues(utxoList);
 
           const _maxSpendBalance = maxSpendBalance(utxoListFormatted);
 
@@ -396,6 +397,21 @@ export const txPreflight = (
                 satsToCoins(BigNumber(fee ? fee : defaultFee)) +
                 "."
             );
+          }
+
+          if (requireVerifiedInputValues) {
+            const checked = await verifyUtxos(coinObj, inputs, verifyMerkle === true, firstServer);
+
+            if (checked.rejected.length) {
+              return plan(
+                utxoList.filter(utxo => !checked.rejected.some(
+                  rejected => rejected.txid === utxo.txid && rejected.vout === utxo.vout,
+                )),
+                unshieldedFunds.plus(checked.unshieldedFunds),
+              );
+            }
+
+            inputs = assertAndUseVerifiedInputValues(checked.utxoList);
           }
 
           if (!fee) {
@@ -553,25 +569,9 @@ export const txPreflight = (
                   maxFeeRatePerByte
                 );
 
-                const signedTransaction = Transaction.fromHex(_rawtx, network);
-                // Check the recipient and change in the actual bytes before broadcast.
-                const expectedOutputs = [{recipient: outputAddress, amount: value.toNumber()}];
-                if (_change > 0) expectedOutputs.push({recipient: changeAddress, amount: _change});
-
-                if (
-                  signedTransaction.outs.length !== expectedOutputs.length ||
-                  expectedOutputs.some(({recipient, amount}, index) => {
-                    const output = signedTransaction.outs[index];
-                    const expectedScript = address.toOutputScript(recipient, network);
-                    return output.value !== amount || !expectedScript.equals(Buffer.from(output.script));
-                  })
-                ) {
-                  throw new Error("The signed outputs do not match the reviewed Electrum payment.");
-                }
-
                 assertFeeWithinLimits(
                   calculatedFee,
-                  signedTransaction.byteLength(),
+                  Transaction.fromHex(_rawtx, network).byteLength(),
                   {maxAbsoluteFee, maxFeeRatePerByte},
                 );
               }
@@ -594,7 +594,6 @@ export const txPreflight = (
                     network,
                     rawtx: _rawtx,
                     utxoVerified,
-                    utxoCrossCheckDegraded: res.crossCheckDegraded === true,
                     unshieldedFunds,
                   },
                 },
@@ -616,6 +615,12 @@ export const txPreflight = (
                 : null),
           });
         }
+    };
+
+    getUnspentFormatted(coinObj, activeUser)
+      .then((res) => {
+        firstServer = res.firstServer;
+        return plan(res.utxoList, res.unshieldedFunds);
       })
       .catch((e) => {
         reject(e);

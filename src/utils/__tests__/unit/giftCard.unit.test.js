@@ -10,7 +10,9 @@ jest.mock('../../identityUpdate/verifiedSubmission', () => ({
   assertIdentityUpdateContext: jest.fn(),
   getIdentityUpdateLockContext: jest.fn(async context => ({chainId: context.systemId, nextBlockHeight: 101})),
   validateIdentityUpdateContext: jest.fn(async () => 100),
-  assertIdentityUpdateSigningAuthority: jest.fn(async () => []),
+  inspectIdentityUpdateContext: jest.fn(async context => ({
+    identitySnapshots: [], lockContext: {chainId: context.systemId, nextBlockHeight: 101},
+  })),
 }));
 const mockRootCoin = {
   id: 'VRSC',
@@ -119,7 +121,7 @@ jest.mock('../../api/channels/vrpc/callCreators', () => ({
     ...input, script: '00', satoshis: 10000,
   }))),
   getUsedUtxos: (...args) => jest.requireActual('../../api/channels/vrpc/requests/getAddressUtxos').getUsedUtxos(...args),
-  getVerifiedFundingUtxos: jest.fn(async (_system, inputs) => inputs),
+  getSignedFundingUtxos: jest.fn((_system, inputs) => inputs),
   getTransaction: mockGetTransaction,
   sendRawTransaction: mockSendRawTransaction,
 }));
@@ -2111,8 +2113,10 @@ describe('gift card helpers', () => {
   });
 
   it('persists signed gift-card funding before broadcasting it', async () => {
-    const {validateIdentityUpdateContext} = require('../../identityUpdate/verifiedSubmission');
-    validateIdentityUpdateContext.mockResolvedValueOnce(100).mockResolvedValueOnce(105);
+    const {inspectIdentityUpdateContext} = require('../../identityUpdate/verifiedSubmission');
+    inspectIdentityUpdateContext.mockResolvedValueOnce({
+      identitySnapshots: [], lockContext: {chainId: mockRootCoin.system_id, nextBlockHeight: 106},
+    });
     mockSendRawTransaction.mockResolvedValueOnce({
       result: 'gift-identity-txid',
     });
@@ -2494,7 +2498,6 @@ describe('gift card helpers', () => {
   it('does not broadcast when expiry is reached during durable persistence', async () => {
     const {getIdentityUpdateLockContext} = require('../../identityUpdate/verifiedSubmission');
     getIdentityUpdateLockContext.mockResolvedValueOnce({chainId: mockRootCoin.system_id, nextBlockHeight: 101})
-      .mockResolvedValueOnce({chainId: mockRootCoin.system_id, nextBlockHeight: 101})
       .mockResolvedValueOnce({chainId: mockRootCoin.system_id, nextBlockHeight: 1200});
     const persistPendingBroadcast = jest.fn().mockResolvedValue();
     await expect(broadcastGiftCardFunding({

@@ -5,6 +5,7 @@ import { GetRawTransactionRequest, toBase58Check } from "verus-typescript-primit
 import { identityOutputAmounts, decodeVerifiedTransaction } from "../../../../identityManagement/identityFunds";
 import { satsToCoins } from "../../../../math";
 import VrpcProvider from "../../../../vrpc/vrpcInterface"
+import { getVerifiedParents } from "../../../../vrpc/verifiedParentTransaction";
 
 export const getAddressUtxos = (systemId, addresses, includeFriendlyNames) => {
   return VrpcProvider.getEndpoint(systemId).getAddressUtxos({
@@ -50,16 +51,18 @@ export const getUsedUtxos = (txHex, candidates) => {
 
 /** Read the real script and native amount for each selected outpoint. */
 export const getFundingPrevouts = async (systemId, candidates) => {
-  // Group selected outpoints into one RPC batch, fetching each parent only once.
-  const txids = [...new Set(candidates.map(input => input.txid))];
-  const responses = await VrpcProvider.getEndpoint(systemId).requestMany(
-    txids.map(txid => new GetRawTransactionRequest(systemId, txid, 0)),
-  );
+  // Group selected outpoints into one RPC batch, fetching each parent only once per session.
+  const parents = await getVerifiedParents(
+    systemId,
+    candidates.map(input => input.txid),
+    async txids => {
+      const responses = await VrpcProvider.getEndpoint(systemId).requestMany(
+        txids.map(txid => new GetRawTransactionRequest(systemId, txid, 0)),
+      );
 
-  const parents = new Map(txids.map((txid, i) => [
-    txid,
-    decodeVerifiedTransaction(txid, responses[i]),
-  ]));
+      return txids.map((txid, i) => decodeVerifiedTransaction(txid, responses[i]));
+    },
+  );
   const outpoints = new Set();
 
   return candidates.map(candidate => {
@@ -117,6 +120,11 @@ const spendableOutputAmounts = (output, systemId, source) => {
     throw new Error('Unexpected funding source destination.');
   }
 
+  // A signature commits to the spent amount and script only for V3 smart outputs.
+  if (unpacked.master && [unpacked.master, ...(unpacked.params || [])].some(cc => cc.version < 3)) {
+    throw new Error('Cannot spend a legacy (pre-V3) smart transaction output.');
+  }
+
   return Object.entries(unpacked.values).map(([currency, value]) => [
     currency,
     new BigNumber(value.toString(10)),
@@ -124,14 +132,19 @@ const spendableOutputAmounts = (output, systemId, source) => {
 };
 
 /**
- * Bind every verified output to the chosen payer before planning or signing.
- * Identity funding accepts only simple single-owner outputs. An ordinary send
- * passes `anySpendableOutput` to accept whatever the send filter accepts.
+ * Bind every funding output to the chosen payer before planning or signing,
+ * using only the script and native amount that the wallet will sign. A server
+ * that misreports either one obtains an invalid signature, so no previous
+ * transaction is fetched. Identity funding accepts only simple single-owner
+ * outputs. An ordinary send passes `anySpendableOutput` to accept whatever
+ * the send filter accepts.
  */
-export const getVerifiedFundingUtxos = async (systemId, candidates, source, options = {}) => {
-  const inputs = await getFundingPrevouts(systemId, candidates);
+export const getSignedFundingUtxos = (systemId, candidates, source, options = {}) => {
+  return candidates.map(input => {
+    if (!Number.isSafeInteger(input.satoshis) || input.satoshis < 0) {
+      throw new Error('Invalid funding input amount.');
+    }
 
-  return inputs.map(input => {
     const output = {script: Buffer.from(input.script, 'hex'), value: input.satoshis};
     const amounts = options.anySpendableOutput === true
       ? spendableOutputAmounts(output, systemId, source)

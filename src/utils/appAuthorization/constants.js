@@ -1,17 +1,13 @@
+// Derived by `deriveAuthorizationState` from the saved job and the chain.
+// Nothing but `cancelled` and `delivered` is stored.
 export const AUTHORIZATION_STATUS = Object.freeze({
-  RECEIVED: 'received',
-  GIFT_REVIEW: 'gift_review',
-  READY: 'ready_for_authorization',
-  WAITING_FOR_STORAGE: 'waiting_for_storage_confirmation',
-  WAITING_FOR_GRANT: 'waiting_for_grant_confirmation',
-  WAITING_FOR_REMOVAL: 'waiting_for_removal_confirmation',
-  RESPONSE_READY: 'response_ready',
-  COMPLETE: 'complete',
-  EXPIRED: 'expired',
+  REVIEW: 'review',
+  WAITING: 'waiting',
+  CONFIRMED: 'confirmed',
+  DELIVERED: 'delivered',
   CANCELLED: 'cancelled',
+  EXPIRED: 'expired',
 });
-
-export const GRANT_RECEIPT_KEY = 'grant';
 
 export const STORAGE_ACCESS_STATE = Object.freeze({
   SHARED: 'shared',
@@ -26,7 +22,3 @@ export const STORAGE_ACCESS_STATE = Object.freeze({
 export const IDENTITY_SIGNATURE_VERSION = 2;
 export const IDENTITY_SIGNATURE_HEADER_BYTES = 7;
 export const IDENTITY_COMPACT_SIGNATURE_BYTES = 66;
-
-// A rebuild keeps the transactions it replaced until they expire, so a late
-// confirmation of any of them is still recognised. Further rebuilds wait.
-export const MAX_SUPERSEDED_TRANSACTIONS = 3;

@@ -1,9 +1,19 @@
+import {GetIdentityRequest} from 'verus-typescript-primitives';
 import {loadIdentityRevision} from 'verusid-ts-client';
-import {getFriendlyNameMap} from '../api/channels/verusid/requests/getFriendlyNameMap';
+import VrpcProvider from '../vrpc/vrpcInterface';
+import {convertFqnToDisplayFormat} from '../fullyqualifiedname';
 import {identityLabel} from '../../containers/Services/ServiceComponents/VerusIdService/IdentityRegistration/presentation';
 import {loadAuthorizationCredentials} from './credentials';
-import {authorizationSource, withAuthorizationReadScope} from './controls';
-import {assertAuthorizationContext, loadAuthorizationJobs} from './jobs';
+import {
+  authorizationSource,
+  withAuthorizationReadScope,
+} from './controls';
+import {identityKey} from './identityState';
+import {
+  assertAuthorizationContext,
+  authorizationChainState,
+  loadAuthorizationJobs,
+} from './jobs';
 import {STORAGE_ACCESS_STATE} from './constants';
 import {authorizationStorageOwnerKey} from './reviewSelections';
 import {
@@ -11,16 +21,33 @@ import {
   listAuthorizationStorageAccess,
 } from './storageManagement';
 
-const identityKey = identity => `${identity.systemID}:${identity.identityID}`;
+// Re-entering the screen reuses the last inventory for a short time. It lives
+// in memory only; a refresh or a completed action reads again.
+const INVENTORY_MAX_AGE_MS = 60000;
+let lastInventory = null;
+
+export const invalidateConnectedApps = () => {
+  lastInventory = null;
+};
 
 /**
  * Collect display rows across the profile's linked identities. Current encrypted
  * credentials supply approvals; the local journal only identifies the app for
  * storage records retained after an instance's approval was removed.
  */
-export const loadConnectedApps = async (identities, context) => {
-  assertAuthorizationContext(context);
+export const loadConnectedApps = async (
+  identities,
+  requestContext,
+  {fresh = false} = {},
+) => {
+  assertAuthorizationContext(requestContext);
   if (!identities.length) return {apps: [], errors: [], unassignedStorage: []};
+  // One load derives the profile's keys and reads each storage identity once.
+  const context = {
+    ...requestContext,
+    walletKeys: new Map(),
+    storageControls: new Map(),
+  };
   const apps = new Map();
   const errors = [];
   const storageRows = new Map();
@@ -29,6 +56,7 @@ export const loadConnectedApps = async (identities, context) => {
   const namesBySystem = new Map();
   const users = new Map();
   let jobs = [];
+  let journal = null;
 
   for (const identity of identities) {
     const names = namesBySystem.get(identity.systemID) || {};
@@ -46,35 +74,39 @@ export const loadConnectedApps = async (identities, context) => {
 
   try {
     // Retain only display associations, not requests, gift keys or responses.
-    jobs = Object.values(await loadAuthorizationJobs(context))
+    const saved = Object.values(await loadAuthorizationJobs(context));
+    // A saved request that progressed may have changed what is approved.
+    journal = saved.map(job => [job.id, job.revision]);
+    jobs = saved
       .filter(job => job.network === context.network)
       .map(job => {
         const delegateSystemID = job.systemId;
-        const partialStorage = job.grantConfirmed || job.giftConfirmed
+        // Storage on another chain is updated before the grant. Until the
+        // request is delivered it may be shared without a linked owner.
+        const partialStorage =
+          job.delivered || authorizationChainState(job.id, context).grant
           ? []
-          : (job.authorizationPlan?.foreignStorageUpdates || [])
+          : (job.storageBindings || [])
               .filter(
-                batch =>
-                  job.transactions?.[`storage-${batch.systemID}`] &&
-                  job.managedStorageSystems?.includes(batch.systemID),
+                binding =>
+                  binding.storageSystemID &&
+                  binding.storageSystemID !== delegateSystemID &&
+                  job.receipts?.some(
+                    receipt => receipt.systemId === binding.storageSystemID,
+                  ),
               )
-              .flatMap(batch =>
-                batch.updates.map(update => `${batch.systemID}:${update.identityID}`),
-              );
+              .map(binding => `${binding.storageSystemID}:${binding.storageID}`);
         return {
           id: job.id,
           partialStorage,
-          users: [job.selectedIdentity, ...(job.targets?.users || [])]
+          users: [job.selectedIdentity]
             .filter(Boolean)
             .map(({identityID, systemID}) => ({identityID, systemID})),
-          appID: job.appId || job.targets?.appID,
-          appSystemID: job.appSystemId || job.targets?.appSystemID,
+          appID: job.appId,
+          appSystemID: job.appSystemId,
           delegateSystemID,
-          grantIDs: job.grantID ? [job.grantID] : job.targets?.grantIDs || [],
-          storage: [
-            ...(job.storageBindings || []),
-            ...(job.targets?.storage || []),
-          ].map(binding => ({
+          grantIDs: job.grantID ? [job.grantID] : [],
+          storage: (job.storageBindings || []).map(binding => ({
             storageID: binding.storageID,
             storageSystemID: binding.storageSystemID ?? delegateSystemID,
           })),
@@ -85,8 +117,24 @@ export const loadConnectedApps = async (identities, context) => {
     if (error.code === 'SESSION_CHANGED') throw error;
     errors.push({
       message: `Saved app information could not be read. ${error.message}`,
-      blocksRemoval: true,
     });
+  }
+
+  const cacheKey =
+    journal &&
+    JSON.stringify([
+      context.sessionScope,
+      context.network,
+      identities,
+      journal,
+    ]);
+  if (
+    !fresh &&
+    cacheKey &&
+    lastInventory?.key === cacheKey &&
+    Date.now() - lastInventory.at < INVENTORY_MAX_AGE_MS
+  ) {
+    return lastInventory.result;
   }
 
   const appGroup = (appID, systemID) => {
@@ -124,142 +172,148 @@ export const loadConnectedApps = async (identities, context) => {
     return app;
   };
 
-  // Native key access stays serial. Each user has its own bounded read phase so
-  // an unavailable identity does not hide another identity's valid connections.
-  for (const user of users.values()) {
-    try {
-      const binding = {identityID: user.identityID, systemID: user.systemID};
-      const {view, storage} = await withAuthorizationReadScope(
-        context,
-        async scoped => {
-          const current = await loadIdentityRevision(
-            authorizationSource(binding.systemID, scoped),
-            binding,
-          );
-          // Ordinary linked IDs need not have a credential channel. Skip them
-          // without opening keys; an app grant requires this private address.
-          if (!current.identity.privateaddress)
-            return {view: null, storage: []};
-          // Listing tolerates a stored value it cannot decode. The rest of
-          // the identity's approvals stay visible and revocable.
-          const view = await loadAuthorizationCredentials(binding, scoped, {
-            tolerateUnreadable: true,
-          });
-          const storage = await listAuthorizationStorageAccess(
-            binding,
-            scoped,
-            view,
-          );
-          return {view, storage};
-        },
-      );
-      assertAuthorizationContext(context);
-      if (!view) continue;
+  // The inventory is only displayed, so its read phases skip the closing
+  // re-read. Listing storage can adjust wallet links: it runs after its
+  // identity's display-only phase, one identity at a time, on fresh reads.
+  let linking = Promise.resolve();
+  const oneAtATime = task => {
+    const result = linking.then(task);
+    linking = result.catch(() => {});
+    return result;
+  };
 
-      const recordProblems = [
-        ...(view.unreadable?.length
-          ? [
-              `${view.unreadable.length} stored app record${
-                view.unreadable.length === 1 ? '' : 's'
-              } could not be read and ${
-                view.unreadable.length === 1 ? 'is' : 'are'
-              } not shown.`,
-            ]
-          : []),
-        ...new Set((storage.problems || []).map(problem => problem.message)),
-      ];
-      if (recordProblems.length) {
-        const removalWarning = `${user.title}: ${recordProblems.join(
-          ' ',
-        )} The approvals and storage listed here can still be removed.`;
-        errors.push({
-          user,
-          blocksRemoval: false,
-          removalWarning,
-          message: removalWarning,
-        });
-      }
-
-      for (const {record, identities} of view.grants) {
-        if (!identities) {
-          errors.push({
-            user,
-            blocksRemoval: false,
-            message: `${user.title}: An app approval’s identity history could not be loaded. Refresh to identify its app and instance. Storage access can still be managed below.`,
-          });
-          continue;
-        }
-        const systemID = record.getDelegateSystemID(view.rootSystemID);
-        const app = appGroup(
-          identities.appID,
-          record.getDelegatorSystemID(view.rootSystemID),
+  // Each user has its own bounded read phase, so an unavailable identity does
+  // not hide another identity's valid connections.
+  const loaded = await Promise.all(
+    [...users.values()].map(async user => {
+      try {
+        const binding = {identityID: user.identityID, systemID: user.systemID};
+        const view = await withAuthorizationReadScope(
+          {...context, displayOnly: true},
+          async scoped => {
+            const current = await loadIdentityRevision(
+              authorizationSource(binding.systemID, scoped),
+              binding,
+            );
+            // Ordinary linked IDs need not have a credential channel. Skip
+            // them without opening keys; a grant requires this address.
+            return current.identity.privateaddress
+              ? loadAuthorizationCredentials(binding, scoped)
+              : null;
+          },
         );
-        const key = `${systemID}:${identities.delegateID}`;
-        if (!app.instances.has(key))
-          app.instances.set(key, {
-            key,
-            delegateID: identities.delegateID,
-            systemID,
-            users: new Map(),
-          });
-        app.instances.get(key).users.set(identityKey(user), user);
+        if (!view) return {user};
+        return {
+          user,
+          view,
+          ...(await oneAtATime(() =>
+            listAuthorizationStorageAccess(binding, context, view),
+          )),
+        };
+      } catch (error) {
+        return {user, error};
       }
+    }),
+  );
+  assertAuthorizationContext(context);
 
-      for (const binding of storage) {
-        // Removing storage access affects every app using S. Share its owners
-        // across app groups so one removal can clear all affected user records.
-        const row = storageRow(binding.storageID, binding.storageSystemID);
-        row.hasCredentials = true;
-        row.users.set(identityKey(user), user);
-        let appID = binding.appID;
-        let systemID = binding.appSystemID;
-        if (!appID) {
-          const matches = jobs.filter(
-            job =>
-              job.users.some(
-                owner =>
-                  owner.identityID === user.identityID &&
-                  owner.systemID === user.systemID,
-              ) &&
-              job.delegateSystemID === user.systemID &&
-              (!binding.appSystemID || job.appSystemID === binding.appSystemID) &&
-              job.grantIDs.includes(binding.grantID) &&
-              job.appSystemID &&
-              job.appID,
-          );
-          const associations = new Map(
-            matches.map(job => {
-              const app = {appID: job.appID, systemID: job.appSystemID};
-              return [`${app.systemID}:${app.appID}`, app];
-            }),
-          );
-          if (associations.size === 1)
-            ({appID, systemID} = associations.values().next().value);
-        }
-
-        if (binding.recordProblem) row.recordProblem = binding.recordProblem;
-
-        if (appID) {
-          const app = assignStorage(row, appID, systemID);
-          if (binding.approvalUnknown) app.approvalUnknown = true;
-        }
-      }
-    } catch (error) {
-      assertAuthorizationContext(context);
+  for (const {user, view, storage, problems, error} of loaded) {
+    if (error) {
       if (error.code === 'SESSION_CHANGED') throw error;
       unreadUsers.add(identityKey(user));
-      // One unreadable identity never blocks removing app keys from storage or
-      // revoking approvals held by the identities that could be read. Only
-      // this identity's own records are left in place.
-      const removalWarning = `${user.title}: App records for this identity could not be read, so they will not be cleaned up when app access is removed.`;
       errors.push({
         user,
-        blocksRemoval: false,
-        removalWarning,
         message: `${user.title}: ${
           error.message || 'Unable to read app access.'
-        } Its app records will not be cleaned up when app access is removed.`,
+        } Its approvals and storage are not shown.`,
       });
+      continue;
+    }
+    if (!view) continue;
+
+    const recordProblems = [
+      ...(view.unreadable.length
+        ? [
+            `${view.unreadable.length} stored app record${
+              view.unreadable.length === 1 ? '' : 's'
+            } could not be read and ${
+              view.unreadable.length === 1 ? 'is' : 'are'
+            } not shown.`,
+          ]
+        : []),
+      ...new Set(problems.map(problem => problem.message)),
+    ];
+    if (recordProblems.length) {
+      errors.push({
+        user,
+        message: `${user.title}: ${recordProblems.join(
+          ' ',
+        )} The approvals and storage listed here can still be removed.`,
+      });
+    }
+
+    for (const {record, identities} of view.grants) {
+      if (!identities) {
+        errors.push({
+          user,
+          message: `${user.title}: An app approval’s identity history could not be loaded. Refresh to identify its app and instance. Storage access can still be managed below.`,
+        });
+        continue;
+      }
+      const systemID = record.getDelegateSystemID(view.rootSystemID);
+      const app = appGroup(
+        identities.appID,
+        record.getDelegatorSystemID(view.rootSystemID),
+      );
+      const key = `${systemID}:${identities.delegateID}`;
+      if (!app.instances.has(key))
+        app.instances.set(key, {
+          key,
+          delegateID: identities.delegateID,
+          systemID,
+          users: new Map(),
+        });
+      app.instances.get(key).users.set(identityKey(user), user);
+    }
+
+    for (const binding of storage) {
+      // Removing storage access affects every app using S. Share its owners
+      // across app groups so one removal can clear all affected user records.
+      const row = storageRow(binding.storageID, binding.storageSystemID);
+      row.hasCredentials = true;
+      row.users.set(identityKey(user), user);
+      let appID = binding.appID;
+      let systemID = binding.appSystemID;
+      if (!appID) {
+        const matches = jobs.filter(
+          job =>
+            job.users.some(
+              owner =>
+                owner.identityID === user.identityID &&
+                owner.systemID === user.systemID,
+            ) &&
+            job.delegateSystemID === user.systemID &&
+            (!binding.appSystemID || job.appSystemID === binding.appSystemID) &&
+            job.grantIDs.includes(binding.grantID) &&
+            job.appSystemID &&
+            job.appID,
+        );
+        const associations = new Map(
+          matches.map(job => {
+            const app = {appID: job.appID, systemID: job.appSystemID};
+            return [`${app.systemID}:${app.appID}`, app];
+          }),
+        );
+        if (associations.size === 1)
+          ({appID, systemID} = associations.values().next().value);
+      }
+
+      if (binding.recordProblem) row.recordProblem = binding.recordProblem;
+
+      if (appID) {
+        const app = assignStorage(row, appID, systemID);
+        if (binding.approvalUnknown) app.approvalUnknown = true;
+      }
     }
   }
 
@@ -329,11 +383,11 @@ export const loadConnectedApps = async (identities, context) => {
   // Storage control is independent of an app approval. Fetch each S once and
   // leave failed reads on the row so another app's controls remain available.
   if (storageRows.size)
-    await withAuthorizationReadScope(context, scoped =>
+    await withAuthorizationReadScope({...context, displayOnly: true}, scoped =>
       Promise.all(
         [...storageRows.values()].map(async row => {
           try {
-            const {status, adoptable, authorityControlled, removalWarning} =
+            const {status, adoptable, authorityControlled} =
               await inspectAuthorizationStorageAccess(row, scoped);
             // Wallet-only storage with nothing left to remove is only useful
             // if it can be added to the wallet. When it cannot, the wallet
@@ -347,7 +401,6 @@ export const loadConnectedApps = async (identities, context) => {
             if (adoptable !== undefined) row.adoptable = adoptable;
             if (authorityControlled !== undefined)
               row.authorityControlled = authorityControlled;
-            if (removalWarning) row.removalWarning = removalWarning;
           } catch (error) {
             assertAuthorizationContext(context);
             if (error.code === 'SESSION_CHANGED') throw error;
@@ -357,10 +410,11 @@ export const loadConnectedApps = async (identities, context) => {
       ),
     );
 
-  // Resolve display names together, sharing overlapping lookups within each
-  // system. Failures keep recognizable address labels and never change access.
+  // Resolve display names with one batched read per system. Failures keep
+  // recognizable address labels and never change access.
   const addressesBySystem = new Map();
   const includeAddress = (systemID, address) => {
+    if (namesBySystem.get(systemID)?.[address]) return;
     if (!addressesBySystem.has(systemID))
       addressesBySystem.set(systemID, new Set());
     addressesBySystem.get(systemID).add(address);
@@ -376,61 +430,44 @@ export const loadConnectedApps = async (identities, context) => {
     [...addressesBySystem].map(async ([systemID, included]) => {
       const addresses = [...included];
       const names = namesBySystem.get(systemID) || {};
+      namesBySystem.set(systemID, names);
       try {
-        await getFriendlyNameMap(
-          systemID,
-          {identity: {identityaddress: addresses[0]}},
-          addresses,
-          {names, pending: new Map()},
+        const responses = await VrpcProvider.getEndpoint(systemID).requestMany(
+          addresses.map(address => new GetIdentityRequest(systemID, address)),
         );
+        responses.forEach((response, index) => {
+          const found = response?.result;
+          if (
+            !response?.error &&
+            found?.fullyqualifiedname &&
+            found.identity?.identityaddress === addresses[index]
+          ) {
+            names[addresses[index]] = convertFqnToDisplayFormat(
+              found.fullyqualifiedname,
+            );
+          }
+        });
       } catch (error) {
-        assertAuthorizationContext(context);
-        if (error.code === 'SESSION_CHANGED') throw error;
         errors.push({
           message:
             'Some identity names could not be loaded. Their addresses are shown instead.',
         });
       }
-      namesBySystem.set(systemID, names);
     }),
   );
   assertAuthorizationContext(context);
 
   const sortByTitle = (left, right) => left.title.localeCompare(right.title);
-  const displayStorage = storage => {
-    // Owners whose records the removal will leave in place. They are listed
-    // last so the action runs as an identity whose records can be read.
-    const isUnread = owner => unreadUsers.has(identityKey(owner));
-    const owners = [...storage.users.values()].sort(
-      (left, right) =>
-        isUnread(left) - isUnread(right) || sortByTitle(left, right),
-    );
-    const unread = owners.filter(isUnread);
-    const removalWarning = [
-      storage.removalWarning,
-      unread.length
-        ? `App records for ${unread
-            .map(owner => owner.title || owner.identityID)
-            .join(', ')} could not be read and will not be cleaned up.`
-        : null,
-      storage.recordProblem,
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    return {
-      ...storage,
-      title: identityLabel(
-        storage.storageID,
-        namesBySystem.get(storage.storageSystemID),
-        'Storage',
-      ),
-      users: owners,
-      ...(unread.length ? {unreadUsers: unread} : {}),
-      ...(removalWarning ? {removalWarning} : {}),
-    };
-  };
-  return {
+  const displayStorage = storage => ({
+    ...storage,
+    title: identityLabel(
+      storage.storageID,
+      namesBySystem.get(storage.storageSystemID),
+      'Storage',
+    ),
+    users: [...storage.users.values()].sort(sortByTitle),
+  });
+  const result = {
     apps: [...apps.values()]
       .map(app => {
         const names = namesBySystem.get(app.systemID) || {};
@@ -465,4 +502,8 @@ export const loadConnectedApps = async (identities, context) => {
       .map(displayStorage)
       .sort(sortByTitle),
   };
+  // A result with a failed read is shown but never reused.
+  lastInventory =
+    cacheKey && !errors.length ? {key: cacheKey, at: Date.now(), result} : null;
+  return result;
 };

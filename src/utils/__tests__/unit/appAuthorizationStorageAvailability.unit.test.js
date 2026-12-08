@@ -24,10 +24,15 @@ jest.mock('../../appAuthorization/controls', () => ({
 }));
 jest.mock('../../appAuthorization/credentials', () => ({
   loadAuthorizationCredentials: (...args) => mockLoadCredentials(...args),
+  assertAuthorizationCredentialsComplete: view => {
+    if (view.unreadable?.length) throw new Error('A stored app record could not be read.');
+    return view;
+  },
 }));
 jest.mock('../../appAuthorization/jobs', () => ({
   assertAuthorizationContext: context => context.assertActive?.(),
   readAuthorizationJobs: () => mockJobs,
+  authorizationChainState: () => ({receipts: {}, grant: false}),
 }));
 // Views in this file carry their already resolved relationships.
 jest.mock('../../appAuthorization/storageManagement', () => ({
@@ -88,8 +93,6 @@ test('reads every other linked owner with the strict credential read', async () 
   const unavailable = await unavailableFor(view());
 
   expect([...unavailable]).toEqual([`${systemID}:bob-storage`]);
-  expect(unavailable.unreadableOwners).toEqual([]);
-  // No tolerance option ever reaches the read that decides storage ownership.
   expect(mockLoadCredentials).toHaveBeenCalledWith(bob, context);
 });
 
@@ -124,9 +127,6 @@ test.each([
 
     expect(unavailable.has(`${systemID}:bob-storage`)).toBe(true);
     expect(unavailable.has(`${systemID}:alice-storage`)).toBe(false);
-    expect(unavailable.unreadableOwners).toEqual([
-      {...bob, reason: failure.message},
-    ]);
     // The set still only contains storage keys.
     expect(unavailable.size).toBe(1);
 
@@ -163,28 +163,15 @@ test('storage an unreadable owner used in a saved request is not offered', async
   mockJobs = {
     saved: {
       network: 'mainnet',
-      approved: true,
-      grantConfirmed: true,
+      delivered: true,
       appId: 'notes',
       appSystemId: systemID,
       systemId: systemID,
       selectedIdentity: bob,
-      storageBindings: [{storageID: 'requested'}],
-      authorizationPlan: {
-        foreignStorageUpdates: [
-          {systemID: 'other-chain', updates: [{identityID: 'remote'}]},
-        ],
-      },
-    },
-    removal: {
-      network: 'mainnet',
-      kind: 'removal',
-      systemId: systemID,
-      selectedIdentity: alice,
-      targets: {
-        users: [bob],
-        storage: [{storageID: 'removed', storageSystemID: systemID}],
-      },
+      storageBindings: [
+        {storageID: 'requested'},
+        {storageID: 'remote', storageSystemID: 'other-chain'},
+      ],
     },
     otherNetwork: {
       network: 'testnet',
@@ -199,7 +186,6 @@ test('storage an unreadable owner used in a saved request is not offered', async
   const unavailable = await unavailableFor(view());
 
   expect([...unavailable].sort()).toEqual([
-    `${systemID}:removed`,
     `${systemID}:requested`,
     'other-chain:remote',
   ]);
@@ -214,7 +200,6 @@ test('a strict record conflict in another owner is skipped fail-closed, in the s
 
   const unavailable = await unavailableFor(view());
   expect(unavailable.has(`${systemID}:bob-storage`)).toBe(true);
-  expect(unavailable.unreadableOwners).toHaveLength(1);
 
   await expect(
     unavailableFor({...view(binding('alice-storage')), conflicting: true}),
@@ -243,4 +228,22 @@ test('a saved chain key this build does not know is skipped instead of failing t
 
   expect([...unavailable]).toEqual([]);
   expect(mockLoadCredentials).toHaveBeenCalledTimes(1);
+});
+
+test('an owner whose records are only partly readable vouches for nothing', async () => {
+  mockService.storage_ids = {
+    VRSC: {
+      'bob-storage': {
+        userIdentityIDs: ['bob'],
+        delegators: {bob: {identityID: 'notes', systemID}},
+      },
+    },
+  };
+  mockLoadCredentials.mockResolvedValue({
+    ...view(binding('bob-storage')),
+    unreadable: [{stage: 'decryption', reason: 'Authentication failed'}],
+  });
+
+  expect((await unavailableFor(view())).has(`${systemID}:bob-storage`)).toBe(true);
+  await expect(loadStorageOwnerView(bob, context)).rejects.toThrow('could not be read');
 });

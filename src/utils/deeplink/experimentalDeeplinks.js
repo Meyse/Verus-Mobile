@@ -33,18 +33,6 @@ export const hasExperimentalGenericRequestDetails = request =>
     isExperimentalGenericRequestDetailKey(detail.getIAddressKey()),
   );
 
-/**
- * True when the envelope names an app/delegator identity
- * (GenericEnvelope.FLAG_HAS_APP_OR_DELEGATOR_ID). This alone does not make a
- * request delegated: an app-scoped request signed by an identity the wallet
- * itself controls carries the same flag and is an established request type.
- * Whether a request actually relies on a delegate grant is decided, and gated
- * on this setting, where the grant is used (appEncryptionAuthorization.js).
- */
-export const isDelegatedGenericRequest = request =>
-  typeof request?.hasAppOrDelegatorID === 'function' &&
-  request.hasAppOrDelegatorID() === true;
-
 /** With Experimental deeplinks off the wallet honours no experimental detail type. */
 export const assertExperimentalGenericRequestAllowed = (request, state) => {
   if (

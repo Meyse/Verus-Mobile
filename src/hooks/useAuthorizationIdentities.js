@@ -1,4 +1,4 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {useSelector} from 'react-redux';
 import {requestServiceStoredData} from '../utils/auth/authBox';
 import {VERUSID_SERVICE_ID} from '../utils/constants/services';
@@ -10,10 +10,13 @@ const EMPTY_IDENTITIES = Object.freeze([]);
 
 // Shared by approval and management. This is a display inventory only; current
 // independent control and recipient constraints are checked at submission.
+// Every write to the service document, including each job update, replaces
+// `stored`. While `paused`, a loaded inventory is kept and read again once.
 export const useAuthorizationIdentities = (
   context,
   refresh = 0,
   includeStorage = false,
+  paused = false,
 ) => {
   const stored = useSelector(
     state => state.services.stored[VERUSID_SERVICE_ID],
@@ -24,8 +27,21 @@ export const useAuthorizationIdentities = (
         .length > 0,
   );
   const [inventory, setInventory] = useState(null);
+  const loaded = useRef(null);
 
   useEffect(() => {
+    // Skip a read whose result is already shown. While paused, new stored
+    // data and refresh requests wait; a different scope is always read.
+    const shown = loaded.current;
+    if (
+      shown?.context === context &&
+      shown.testnet === testnet &&
+      shown.includeStorage === includeStorage &&
+      (paused || (shown.stored === stored && shown.refresh === refresh))
+    ) {
+      return;
+    }
+
     let active = true;
 
     requestServiceStoredData(VERUSID_SERVICE_ID)
@@ -85,6 +101,7 @@ export const useAuthorizationIdentities = (
         }
 
         if (active) {
+          loaded.current = {stored, context, refresh, testnet, includeStorage};
           setInventory({
             context,
             testnet,
@@ -108,7 +125,7 @@ export const useAuthorizationIdentities = (
     return () => {
       active = false;
     };
-  }, [stored, context, refresh, testnet, includeStorage]);
+  }, [stored, context, refresh, testnet, includeStorage, paused]);
 
   // Bind display data at render time: effects run too late to prevent the first
   // render of a new profile from exposing the previous profile's identities.

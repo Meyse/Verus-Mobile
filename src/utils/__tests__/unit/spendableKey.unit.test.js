@@ -5,7 +5,9 @@ jest.mock('../../identityUpdate/verifiedSubmission', () => ({
   assertIdentityUpdateContext: jest.fn(),
   getIdentityUpdateLockContext: jest.fn(async context => ({chainId: context.systemId, nextBlockHeight: 101})),
   validateIdentityUpdateContext: jest.fn(async () => 100),
-  assertIdentityUpdateSigningAuthority: jest.fn(async () => []),
+  inspectIdentityUpdateContext: jest.fn(async context => ({
+    identitySnapshots: [], lockContext: {chainId: context.systemId, nextBlockHeight: 101},
+  })),
 }));
 const mockRootCoin = {
   id: 'VRSC',
@@ -157,7 +159,7 @@ const mockFindCoinObj = jest.fn((key, _userName, useSystemId) => {
 });
 const mockDeriveKeyPair = jest.fn();
 const mockGetAddressUtxos = jest.fn();
-const mockGetVerifiedFundingUtxos = jest.fn(async (_systemId, inputs) => inputs);
+const mockGetSignedFundingUtxos = jest.fn((_systemId, inputs) => inputs);
 const mockGetInfo = jest.fn();
 const mockGetTransaction = jest.fn();
 const mockSendRawTransaction = jest.fn();
@@ -243,7 +245,7 @@ jest.mock('../../api/channels/vrpc/callCreators', () => ({
 jest.mock('../../api/channels/vrpc/requests/getAddressUtxos', () => ({
   ...jest.requireActual('../../api/channels/vrpc/requests/getAddressUtxos'),
   getFundingPrevouts: jest.fn(async (_systemId, inputs) => inputs),
-  getVerifiedFundingUtxos: (...args) => mockGetVerifiedFundingUtxos(...args),
+  getSignedFundingUtxos: (...args) => mockGetSignedFundingUtxos(...args),
 }));
 
 jest.mock('../../api/channels/verusid/callCreators', () => ({
@@ -1157,7 +1159,7 @@ describe('spendable key claim utilities', () => {
   });
 
   it('pays every verified reserve balance even when the index omits a currency', async () => {
-    mockGetVerifiedFundingUtxos.mockResolvedValueOnce([
+    mockGetSignedFundingUtxos.mockReturnValueOnce([
       rootFeeUtxo, rootTokenUtxo, rootSecondTokenUtxo,
     ]);
 
@@ -1186,7 +1188,7 @@ describe('spendable key claim utilities', () => {
       },
     });
 
-    expect(mockGetVerifiedFundingUtxos).toHaveBeenCalledWith(
+    expect(mockGetSignedFundingUtxos).toHaveBeenCalledWith(
       mockRootCoin.system_id,
       expect.any(Array),
       mockRootClaimAddress,
@@ -2160,8 +2162,10 @@ describe('spendable key claim utilities', () => {
   });
 
   it('broadcasts identity updates and locally signed sweeps', async () => {
-    const {validateIdentityUpdateContext} = require('../../identityUpdate/verifiedSubmission');
-    validateIdentityUpdateContext.mockResolvedValueOnce(100).mockResolvedValueOnce(105);
+    const {inspectIdentityUpdateContext} = require('../../identityUpdate/verifiedSubmission');
+    inspectIdentityUpdateContext.mockResolvedValueOnce({
+      identitySnapshots: [], lockContext: {chainId: mockRootCoin.system_id, nextBlockHeight: 106},
+    });
     const persistPendingBroadcast = jest.fn().mockResolvedValue();
     const result = await broadcastSpendableKeyClaim({
       ownerAccountHash: mockOwnerAccountHash,

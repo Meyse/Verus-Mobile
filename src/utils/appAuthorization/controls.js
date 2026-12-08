@@ -21,6 +21,7 @@ import {requestPrivKey} from '../auth/authBox';
 import {CoinDirectory} from '../CoinData/CoinDirectory';
 import {ELECTRUM, VRPC} from '../constants/intervalConstants';
 import VrpcProvider from '../vrpc/vrpcInterface';
+import {identityKey, sameRevision} from './identityState';
 
 // A local admission bound, not a protocol limit. A cyclic authority graph is
 // supported, but an arbitrarily large graph must not monopolize the wallet.
@@ -72,6 +73,24 @@ export const walletAuthorizationKeys = (account, testnet) => {
   return keys;
 };
 
+/**
+ * This profile's candidate signing keys on a network. A load that passes a
+ * `walletKeys` map in its context derives them once.
+ */
+export const profileAuthorizationKeys = (testnet, context) => {
+  const cached = context?.walletKeys?.get(!!testnet);
+  if (cached) return cached;
+  const keys = walletAuthorizationKeys(
+    store.getState().authentication.activeAccount,
+    !!testnet,
+  );
+  context?.walletKeys?.set(!!testnet, keys);
+  return keys;
+};
+
+export const profileAuthorizationKeyIDs = (testnet, context) =>
+  new Set(profileAuthorizationKeys(testnet, context).map(key => key.keyID));
+
 /** Keep each operation on its original profile, network and selected identity. */
 export const authorizationContext = (context = {}, user) => {
   const initial = store.getState();
@@ -82,7 +101,7 @@ export const authorizationContext = (context = {}, user) => {
   const walletKeys = JSON.stringify(
     initial.authentication.activeAccount?.keys || {},
   );
-  const selected = user && `${user.systemID}:${user.identityID}`;
+  const selected = user && identityKey(user);
 
   const assertActive = () => {
     context.assertActive?.();
@@ -96,7 +115,7 @@ export const authorizationContext = (context = {}, user) => {
       context.signal?.aborted ||
       JSON.stringify(account.testnetOverrides || {}) !== network ||
       JSON.stringify(account.keys || {}) !== walletKeys ||
-      (user && selected !== `${user.systemID}:${user.identityID}`)
+      (user && selected !== identityKey(user))
     ) {
       throw Object.assign(
         new Error(
@@ -190,7 +209,10 @@ export const authorizationSource = (systemID, context = {}) => {
   const client = VrpcProvider.getVerusIdInterface(systemID);
   let readScope;
   if (context.authorizationSources) {
-    readScope = createAuthorizationReadScope(client.interface);
+    // Display-only phases skip the closing re-read; every action re-verifies.
+    readScope = createAuthorizationReadScope(client.interface, {
+      displayOnly: context.displayOnly === true,
+    });
     client.interface = readScope.rpc;
   }
   // An omitted grant system always means the network root, even when its
@@ -220,10 +242,16 @@ export const authorizationRelatedSource = (systemID, referenceSource, context) =
   return source;
 };
 
-const sameRevision = (left, right) =>
-  left.txid === right.txid &&
-  left.vout === right.vout &&
-  left.blockheight === right.blockheight;
+/** The endpoint must serve the named system. Returns its current tip. */
+export const assertAuthorizationChain = async (
+  source,
+  systemID,
+  message = 'Unable to verify the configured storage network.',
+) => {
+  const info = await source.rpc.getInfo();
+  if (info?.error || info?.result?.chainid !== systemID) throw new Error(message);
+  return info.result;
+};
 
 // The wallet lacks a private key the identity requires. Callers that only
 // decide whether to adopt an identity can tell this apart from a failed read.
@@ -238,10 +266,7 @@ export const assertUsableKeys = async (
   signKey,
   signingIDs,
 ) => {
-  const candidates = walletAuthorizationKeys(
-    store.getState().authentication.activeAccount,
-    !!coin.testnet,
-  );
+  const candidates = profileAuthorizationKeys(coin.testnet, context);
   const missing = new Set(required);
 
   if (
@@ -377,16 +402,9 @@ export const inspectIndependentIdentityControl = async (
   requestContext = {},
 ) => {
   try {
-    const {source, requiredKeys} = await readIndependentIdentityControl(
-      user,
-      requestContext,
-    );
-    const available = new Set(
-      walletAuthorizationKeys(
-        store.getState().authentication.activeAccount,
-        !!source.coin.testnet,
-      ).map(key => key.keyID),
-    );
+    const {context, source, requiredKeys} =
+      await readIndependentIdentityControl(user, requestContext);
+    const available = profileAuthorizationKeyIDs(source.coin.testnet, context);
     return [...requiredKeys].every(keyID => available.has(keyID));
   } catch (error) {
     if (error.code === 'IDENTITY_CONTROL_UNAVAILABLE') return false;
@@ -433,11 +451,6 @@ export const assertIndependentIdentityControl = async (
   return identities.get(user.identityID);
 };
 
-// The caller must await the complete check before using any collected keys; the
-// callback never changes the subject identity or includes its R/C-only keys.
-export const withIndependentIdentitySigningKeys = (user, context, signKey) =>
-  assertIndependentIdentityControl(user, context, signKey);
-
 /** Prove current wallet control of shared storage without pinning its authorities. */
 export const assertAuthorizationStorageControl = async (
   binding,
@@ -451,18 +464,19 @@ export const assertAuthorizationStorageControl = async (
   const delegateSource = authorizationSource(defaultSystemID ?? systemID, context);
   const source = authorizationRelatedSource(systemID, delegateSource, context);
   const remoteStorage = systemID !== delegateSource.systemID;
+  const unverified =
+    'Unable to verify the storage identity on its specified system.';
   const [current, tip] = await Promise.all([
     loadIdentityRevision(source, {identityID, systemID}),
-    remoteStorage ? source.rpc.getInfo() : undefined,
+    remoteStorage
+      ? assertAuthorizationChain(source, systemID, unverified)
+      : undefined,
   ]);
   if (
     remoteStorage &&
-    (tip?.error ||
-      tip?.result?.chainid !== systemID ||
-      !Number.isSafeInteger(tip.result.blocks) ||
-      current.blockheight > tip.result.blocks)
+    (!Number.isSafeInteger(tip.blocks) || current.blockheight > tip.blocks)
   ) {
-    throw new Error('Unable to verify the storage identity on its specified system.');
+    throw new Error(unverified);
   }
   context.assertActive();
 
@@ -484,10 +498,9 @@ export const assertAuthorizationStorageControl = async (
     current.identity.minimumsignatures,
   );
   const delegateKeys = new Set(appKeyIDs.map(keyID => keyID.toLowerCase()));
-  const userKey = walletAuthorizationKeys(
-    store.getState().authentication.activeAccount,
-    !!source.coin.testnet,
-  ).find(key => primaryKeys.has(key.keyID) && !delegateKeys.has(key.keyID));
+  const userKey = profileAuthorizationKeys(source.coin.testnet, context).find(
+    key => primaryKeys.has(key.keyID) && !delegateKeys.has(key.keyID),
+  );
 
   if (!userKey) {
     throw new Error(

@@ -1,5 +1,5 @@
 import BigNumber from 'bignumber.js';
-import {captureIdentityUpdateContext, assertIdentityUpdateContext, validateIdentityUpdateContext, assertIdentityUpdateSigningAuthority} from '../identityUpdate/verifiedSubmission';
+import {captureIdentityUpdateContext, assertIdentityUpdateContext, validateIdentityUpdateContext, inspectIdentityUpdateContext} from '../identityUpdate/verifiedSubmission';
 import {
   EVALS,
   IdentityScript,
@@ -27,7 +27,7 @@ import {
 import {
   getFundingPrevouts,
   getUsedUtxos,
-  getVerifiedFundingUtxos,
+  getSignedFundingUtxos,
 } from '../api/channels/vrpc/requests/getAddressUtxos';
 import {
   getFriendlyNameMap,
@@ -1246,8 +1246,8 @@ const buildSweepTransaction = async ({
   if (!availableUtxos.length) return null;
 
   // The address index supplies candidates. Build every currency payment from
-  // the actual outputs on the bearer key, including any unreported reserves.
-  const fundingUtxos = await getVerifiedFundingUtxos(
+  // the scripts that will be signed, including any unreported reserves.
+  const fundingUtxos = getSignedFundingUtxos(
     system.systemId,
     availableUtxos,
     system.claimAddress,
@@ -1744,25 +1744,19 @@ const prepareSpendableKeyClaimBroadcast = async (
     let identitySnapshots = [];
 
     if (transaction.type === 'identity') {
-      let activeHeight = await validateIdentityUpdateContext({...operationContext, systemId: transaction.systemId}, {
+      // One read group checks the live state and resolves the signing authorities.
+      const inspected = await inspectIdentityUpdateContext({...operationContext, systemId: transaction.systemId}, {
         hex: transaction.txHex, utxos: transaction.inputs, fundingApproval: transaction.fundingApproval,
-      });
-      verifyPendingIdentityFunding(transaction, {chainId: transaction.systemId, nextBlockHeight: activeHeight + 1});
-      identitySnapshots = await assertIdentityUpdateSigningAuthority({...operationContext, systemId: transaction.systemId}, {
-        hex: transaction.txHex, utxos: transaction.inputs, fundingApproval: transaction.fundingApproval,
-      }, transaction.keys);
-      // Authority inspection performs network reads. Refresh the active height
-      // and bind those authority snapshots immediately before signing.
-      activeHeight = await validateIdentityUpdateContext({...operationContext, systemId: transaction.systemId, identitySnapshots}, {
-        hex: transaction.txHex, utxos: transaction.inputs, fundingApproval: transaction.fundingApproval,
-      });
+      }, {keys: transaction.keys});
+      identitySnapshots = inspected.identitySnapshots;
+      verifyPendingIdentityFunding(transaction, inspected.lockContext);
       rawTx = signUpdateIdentityTx(
         transaction.systemId,
         transaction.txHex,
         transaction.inputs,
         transaction.keys,
         transaction.fundingApproval,
-        {chainId: transaction.systemId, nextBlockHeight: activeHeight + 1},
+        inspected.lockContext,
       );
     } else if (transaction.type === 'sweep') {
       rawTx = signSweepTransaction(transaction);

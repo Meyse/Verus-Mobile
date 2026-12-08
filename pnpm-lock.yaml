@@ -8,7 +8,7 @@ overrides:
   '@bitgo/utxo-lib': github:VerusCoin/BitGoJS#1603126ee9b19d922b76050ed5965b7bc9bd0fa7
   verus-typescript-primitives: github:VerusCoin/verus-typescript-primitives#4e086099d9f0ee91e198c890a06b6caff046052e
   verusd-rpc-ts-client: github:VerusCoin/verusd-rpc-ts-client#f3dcd552d6940422e875f8f657ee3d8e2097b37b
-  verusid-ts-client: github:VerusCoin/verusid-ts-client#59d85f157ae78606e2523266bfc20c519762ddd0
+  verusid-ts-client: github:VerusCoin/verusid-ts-client#e90be5cdabbe6a5917f0920d7c5d677161dad961
   word-wrap: 1.2.4
   bs58check: 2.1.2
   braces: 3.0.3
@@ -422,8 +422,8 @@ importers:
         specifier: github:VerusCoin/verusd-rpc-ts-client#f3dcd552d6940422e875f8f657ee3d8e2097b37b
         version: https://codeload.github.com/VerusCoin/verusd-rpc-ts-client/tar.gz/f3dcd552d6940422e875f8f657ee3d8e2097b37b
       verusid-ts-client:
-        specifier: github:VerusCoin/verusid-ts-client#59d85f157ae78606e2523266bfc20c519762ddd0
-        version: https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/59d85f157ae78606e2523266bfc20c519762ddd0
+        specifier: github:VerusCoin/verusid-ts-client#e90be5cdabbe6a5917f0920d7c5d677161dad961
+        version: https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/e90be5cdabbe6a5917f0920d7c5d677161dad961
       vm-browserify:
         specifier: 0.0.4
         version: 0.0.4
@@ -5399,8 +5399,8 @@ packages:
     resolution: {gitHosted: true, integrity: sha512-qplcZnFHB1qcNL7026QTcBG6Wgd7plP6mNwK5TzqJt3jBsuB725ntGILgX+0nTxbux3+1leer/aoQp24KIX+Fw==, tarball: https://codeload.github.com/VerusCoin/verusd-rpc-ts-client/tar.gz/f3dcd552d6940422e875f8f657ee3d8e2097b37b}
     version: 0.1.0
 
-  verusid-ts-client@https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/59d85f157ae78606e2523266bfc20c519762ddd0:
-    resolution: {gitHosted: true, integrity: sha512-PRqmlhVy/L5w8i2nSO8JKwEgo1qK6Hlwf1JKej+HaxDxE411djlFIMavw3nPGWw10WUgQ197DihBEutwwjJ5wQ==, tarball: https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/59d85f157ae78606e2523266bfc20c519762ddd0}
+  verusid-ts-client@https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/e90be5cdabbe6a5917f0920d7c5d677161dad961:
+    resolution: {gitHosted: true, integrity: sha512-aFOoOmnfi6uCvd9JMXQjjexe1oTpCns5qH25BVDZLnQ+q6ddy+4zkJaJ1WcMIdWrxuI4qzNqC3hwEy4Ud6TtsA==, tarball: https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/e90be5cdabbe6a5917f0920d7c5d677161dad961}
     version: 0.1.0
 
   vlq@1.0.1:
@@ -11564,7 +11564,7 @@ snapshots:
       - debug
       - supports-color
 
-  verusid-ts-client@https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/59d85f157ae78606e2523266bfc20c519762ddd0:
+  verusid-ts-client@https://codeload.github.com/VerusCoin/verusid-ts-client/tar.gz/e90be5cdabbe6a5917f0920d7c5d677161dad961:
     dependencies:
       '@bitgo/utxo-lib': https://codeload.github.com/VerusCoin/BitGoJS/tar.gz/1603126ee9b19d922b76050ed5965b7bc9bd0fa7
       axios: 1.18.0

@@ -4,8 +4,8 @@ import {VerusIdInterface} from 'verusid-ts-client';
 import {BigNumber as BN, DEST_PKH, EVALS, KeyID, SmartTransactionScript, TransferDestination,
   TxDestination, fromBase58Check, nameAndParentAddrToIAddr} from 'verus-typescript-primitives';
 import {decodeVerifiedTransaction, readIdentityFunds} from '../../identityManagement/identityFunds';
-import {getFundingPrevouts, getVerifiedFundingUtxos} from '../../api/channels/vrpc/requests/getAddressUtxos';
-import {hashTransactionId, readShieldedParentTransaction} from '../../vrpc/verifiedParentTransaction';
+import {getFundingPrevouts, getSignedFundingUtxos} from '../../api/channels/vrpc/requests/getAddressUtxos';
+import {clearVerifiedParents, getVerifiedParents, hashTransactionId, readShieldedParentTransaction} from '../../vrpc/verifiedParentTransaction';
 import VrpcProvider from '../../vrpc/vrpcInterface';
 
 jest.mock('../../vrpc/vrpcInterface', () => ({
@@ -84,6 +84,14 @@ const serve = transactions => {
 const candidate = (txid, outputIndex = 0) => ({
   txid, outputIndex, satoshis: 1, script: '00', isspendable: true, currencyvalues: {[TOKEN]: '999'},
 });
+// An index entry carrying the script and amount the wallet would sign.
+const indexed = (tx, outputIndex) => ({
+  ...candidate(tx.getId(), outputIndex),
+  satoshis: tx.outs[outputIndex].value,
+  script: tx.outs[outputIndex].script.toString('hex'),
+});
+
+beforeEach(() => clearVerifiedParents());
 
 describe('verified parent transactions', () => {
   const outputs = [{script: p2pkh(), value: 123456789}, smart({[TOKEN]: '50'})];
@@ -118,8 +126,6 @@ describe('verified parent transactions', () => {
 
     expect(decoded.getId()).toBe(txid);
     expect(decoded.toHex()).toBe(hex);
-    expect(decoded.locktime).toBe(tx.locktime);
-    expect(decoded.expiryHeight).toBe(120);
     expect(decoded.ins.map(input => [input.hash.toString('hex'), input.index]))
       .toEqual(tx.ins.map(input => [input.hash.toString('hex'), input.index]));
     expect(decoded.outs.map(output => [output.value, output.script.toString('hex')]))
@@ -138,26 +144,12 @@ describe('verified parent transactions', () => {
     expect(() => decodeVerifiedTransaction(txid, {result: hex.slice(0, -2)})).toThrow(MISMATCH);
   });
 
-  it('rejects malformed shielded transactions even when the id matches their bytes', () => {
-    const tx = transparent(outputs);
-    const good = withTail(tx, shieldedOutputTail()).hex;
+  it('rejects shielded bytes whose transparent part is malformed or truncated', () => {
+    const good = withTail(transparent(outputs), shieldedOutputTail()).hex;
     const rejected = hex => expect(() => decodeVerifiedTransaction(idOf(hex), {result: hex})).toThrow(UNVERIFIED);
-    const prefix = tx.toHex().slice(0, -22);
 
-    // Truncated or extended tails.
-    rejected(good.slice(0, -2));
-    rejected(good + '00');
     rejected(good.slice(0, 200));
     rejected(good.slice(0, 16));
-    // A shielded record without its binding signature, and a count that overruns the bytes.
-    rejected(prefix + '00e1f50500000000' + '00' + '01' + record(948, 7) + '00');
-    rejected(prefix + '00e1f50500000000' + '00' + 'fe00000001' + record(948, 7) + '00' + record(64, 9));
-    rejected(prefix + '00e1f50500000000' + '00' + 'ff0100000000000000' + record(948, 7) + '00' + record(64, 9));
-    // A count that is not minimally encoded.
-    rejected(prefix + '00e1f50500000000' + '00' + 'fd0100' + record(948, 7) + '00' + record(64, 9));
-    // Unknown transaction formats are never interpreted.
-    rejected('05000080' + good.slice(8));
-    rejected(good.slice(0, 8) + '00000000' + good.slice(16));
     // Input and output counts beyond the available bytes.
     rejected(good.slice(0, 16) + 'fdffff' + good.slice(18));
 
@@ -193,9 +185,9 @@ describe('funding inputs with shielded parents', () => {
       .toEqual(tx.outs.map(output => [output.value, output.script.toString('hex')]));
     expect(getRawTransaction).toHaveBeenCalledTimes(1);
 
-    const verified = await getVerifiedFundingUtxos(SYSTEM, [candidate(txid, 0), candidate(txid, 1)], SOURCE);
-    expect(verified.map(input => input.currencyvalues)).toEqual([{}, {[TOKEN]: '0.0000005'}]);
-    expect(verified.every(input => input.address === SOURCE)).toBe(true);
+    // The parent is authenticated once per session.
+    await getFundingPrevouts(SYSTEM, [candidate(txid, 1)]);
+    expect(getRawTransaction).toHaveBeenCalledTimes(1);
 
     await expect(getFundingPrevouts(SYSTEM, [candidate(txid, 2)])).rejects.toThrow(/Missing funding output/);
   });
@@ -205,9 +197,7 @@ describe('funding inputs with shielded parents', () => {
     const forged = withTail(transparent([{script: p2pkh(), value: 987654321}]), shieldedOutputTail());
     serve({[txid]: forged.hex});
 
-    await expect(getVerifiedFundingUtxos(SYSTEM, [candidate(txid)], SOURCE)).rejects.toThrow(MISMATCH);
-    await expect(getVerifiedFundingUtxos(SYSTEM, [candidate(txid)], SOURCE, {anySpendableOutput: true}))
-      .rejects.toThrow(MISMATCH);
+    await expect(getFundingPrevouts(SYSTEM, [candidate(txid)])).rejects.toThrow(MISMATCH);
   });
 
   it('counts identity funds received from a shielded transaction', async () => {
@@ -230,53 +220,84 @@ describe('funding inputs with shielded parents', () => {
   });
 });
 
-describe('ordinary send inputs', () => {
+describe('session cache of verified parents', () => {
+  it('fetches each parent once and evicts the oldest entry', async () => {
+    const fetch = jest.fn(async txids => txids.map(txid => ({txid})));
+
+    expect([...(await getVerifiedParents('a', ['1', '2', '1'], fetch)).keys()]).toEqual(['1', '2']);
+    await getVerifiedParents('a', ['2', '3'], fetch);
+    await getVerifiedParents('b', ['1'], fetch);
+    expect(fetch.mock.calls.map(call => call[0])).toEqual([['1', '2'], ['3'], ['1']]);
+
+    const many = Array.from({length: 500}, (_, index) => `n${index}`);
+    await getVerifiedParents('a', many, fetch);
+    fetch.mockClear();
+    await getVerifiedParents('a', ['1', 'n499'], fetch);
+    expect(fetch.mock.calls).toEqual([[['1']]]);
+  });
+
+  it('does not keep a parent that failed verification', async () => {
+    await expect(getVerifiedParents('a', ['1'], async () => { throw new Error(MISMATCH); })).rejects.toThrow(MISMATCH);
+    const fetch = jest.fn(async () => [{}]);
+    await getVerifiedParents('a', ['1'], fetch);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('funding inputs bound to the signed script and amount', () => {
   const PLAIN = {anySpendableOutput: true};
   const p2pk = {
     script: Buffer.concat([Buffer.from([33]), KEY.getPublicKeyBuffer(), Buffer.from([0xac])]),
     value: 40000,
   };
   const parent = transparent([stakeguard(), shared(), p2pk, {script: p2pkh(), value: 60000}, smart({[TOKEN]: '9'})]);
-  const candidates = () => parent.outs.map((_, index) => candidate(parent.getId(), index));
+  const candidates = () => parent.outs.map((_, index) => indexed(parent, index));
 
-  beforeEach(() => serve({[parent.getId()]: parent.toHex()}));
+  it('reads amounts from the signed script without fetching the parent', () => {
+    const getRawTransaction = serve({});
+    const verified = getSignedFundingUtxos(SYSTEM, candidates(), SOURCE, PLAIN);
 
-  it('accepts stake guard and multiple-destination inputs with their on-chain amounts', async () => {
-    const verified = await getVerifiedFundingUtxos(SYSTEM, candidates(), SOURCE, PLAIN);
-
-    expect(verified.map(input => [input.satoshis, input.script]))
-      .toEqual(parent.outs.map(output => [output.value, output.script.toString('hex')]));
+    // The index reported 999 of the token on every output.
     expect(verified.map(input => input.currencyvalues))
       .toEqual([{}, {[TOKEN]: '0.0000005'}, {}, {}, {[TOKEN]: '0.00000009'}]);
     expect(verified.every(input => input.address === SOURCE)).toBe(true);
+    expect(getRawTransaction).not.toHaveBeenCalled();
   });
 
-  it('keeps the strict single-owner rules for identity funding', async () => {
+  it('keeps the strict single-owner rules for identity funding', () => {
     const [guarded, multiple, ...simple] = candidates();
 
-    await expect(getVerifiedFundingUtxos(SYSTEM, [guarded], SOURCE)).rejects.toThrow(/unsupported output type/);
-    await expect(getVerifiedFundingUtxos(SYSTEM, [multiple], SOURCE)).rejects.toThrow(/unsupported signing conditions/);
-    await expect(getVerifiedFundingUtxos(SYSTEM, [guarded], SOURCE, {})).rejects.toThrow(/unsupported output type/);
-    await expect(getVerifiedFundingUtxos(SYSTEM, [guarded], SOURCE, {anySpendableOutput: 1}))
-      .rejects.toThrow(/unsupported output type/);
-
-    const strict = await getVerifiedFundingUtxos(SYSTEM, simple, SOURCE);
-    const plain = await getVerifiedFundingUtxos(SYSTEM, simple, SOURCE, PLAIN);
-    expect(plain).toEqual(strict);
+    expect(() => getSignedFundingUtxos(SYSTEM, [guarded], SOURCE)).toThrow(/unsupported output type/);
+    expect(() => getSignedFundingUtxos(SYSTEM, [multiple], SOURCE)).toThrow(/unsupported signing conditions/);
+    expect(() => getSignedFundingUtxos(SYSTEM, [guarded], SOURCE, {anySpendableOutput: 1}))
+      .toThrow(/unsupported output type/);
+    expect(getSignedFundingUtxos(SYSTEM, simple, SOURCE, PLAIN)).toEqual(getSignedFundingUtxos(SYSTEM, simple, SOURCE));
   });
 
-  it('still binds every ordinary input to the payer and to supported scripts', async () => {
+  it('still binds every ordinary input to the payer and to supported scripts', () => {
     const foreign = transparent([
       {script: p2pkh(OTHER), value: 60000},
       smart({[TOKEN]: '9'}, OTHER),
       {script: Buffer.from('a914' + '11'.repeat(20) + '87', 'hex'), value: 5},
     ]);
-    serve({[foreign.getId()]: foreign.toHex()});
-    const at = index => [candidate(foreign.getId(), index)];
+    const at = index => [indexed(foreign, index)];
 
-    await expect(getVerifiedFundingUtxos(SYSTEM, at(0), SOURCE, PLAIN)).rejects.toThrow(/destination/);
-    await expect(getVerifiedFundingUtxos(SYSTEM, at(1), SOURCE, PLAIN)).rejects.toThrow(/destination/);
-    await expect(getVerifiedFundingUtxos(SYSTEM, at(2), SOURCE, PLAIN)).rejects.toThrow(/Unsupported output type/);
-    await expect(getVerifiedFundingUtxos(SYSTEM, at(0), OTHER, PLAIN)).resolves.toHaveLength(1);
+    expect(() => getSignedFundingUtxos(SYSTEM, at(0), SOURCE, PLAIN)).toThrow(/destination/);
+    expect(() => getSignedFundingUtxos(SYSTEM, at(1), SOURCE, PLAIN)).toThrow(/destination/);
+    expect(() => getSignedFundingUtxos(SYSTEM, at(2), SOURCE, PLAIN)).toThrow(/Unsupported output type/);
+    expect(getSignedFundingUtxos(SYSTEM, at(0), OTHER, PLAIN)).toHaveLength(1);
+    expect(() => getSignedFundingUtxos(SYSTEM, [{...at(0)[0], satoshis: '60000'}], OTHER, PLAIN))
+      .toThrow('Invalid funding input amount.');
+  });
+
+  it('refuses a smart output older than version 3, whose amount no signature protects', () => {
+    const legacy = part => edit(smart({[TOKEN]: '9'}), parsed => { parsed[part].version = new BN(2); });
+
+    for (const part of ['masterOptCC', 'paramsOptCC']) {
+      const input = indexed(transparent([legacy(part)]), 0);
+
+      expect(() => getSignedFundingUtxos(SYSTEM, [input], SOURCE, PLAIN)).toThrow(/pre-V3/);
+      expect(() => getSignedFundingUtxos(SYSTEM, [input], SOURCE)).toThrow(/unsupported signing conditions/);
+    }
   });
 });

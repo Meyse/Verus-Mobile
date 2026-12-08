@@ -6,16 +6,10 @@ const mockDispatch = jest.fn();
 const mockRenderGeneric = jest.fn();
 const mockFindAuthorization = jest.fn();
 const mockCreateAuthorization = jest.fn();
-const mockLoadPending = jest.fn();
 const mockFindPreparedResponse = jest.fn();
 const mockExperimentalGate = jest.fn();
 
 jest.mock('react-native', () => ({View: 'View'}));
-jest.mock('react-native-paper', () => ({Text: 'Text'}));
-jest.mock('../../../components/Button', () => 'Button');
-jest.mock('../../deeplink/pendingDeeplinkStorage', () => ({
-  getPendingDeeplinkRequest: (...args) => mockLoadPending(...args), savePendingDeeplinkRequest: jest.fn(),
-}));
 jest.mock('../../appAuthorization/jobs', () => ({
   createAuthorizationJob: (...args) => mockCreateAuthorization(...args),
   findAuthorizationJob: (...args) => mockFindAuthorization(...args),
@@ -69,7 +63,6 @@ jest.mock('../../../actions/actions/alert/dispatchers/alert', () => ({createAler
 jest.mock('../../../actions/actions/sendModal/dispatchers/sendModal', () => ({openAuthenticateUserModal: (...args) => mockOpenAuth(...args)}));
 jest.mock('../../../actions/actionCreators', () => ({
   resetDeeplinkData: requestId => ({type: 'RESET_DEEPLINK', ...(requestId == null ? {} : {expectedRequestId: requestId})}),
-  setDeeplinkData: (id, data, fromService, passthrough) => ({type: 'SET_DEEPLINK_DATA', payload: {id, data, fromService, passthrough}}),
 }));
 jest.mock('../../vrpc/vrpcInterface', () => ({initEndpoint: jest.fn()}));
 jest.mock('../../api/channels/vrpc/callCreators', () => ({getInfo: async () => ({result: {blocks: 100, chainid: 'system-id'}})}));
@@ -87,7 +80,6 @@ jest.mock('../../deeplink/requestAccounts', () => ({assertRequestNetworkMatchesA
 const React = require('react');
 const {act, create} = require('react-test-renderer');
 const DeepLink = require('../../../containers/DeepLink/DeepLink').default;
-const {protectAuthorizationTransport} = require('../../deeplink/privateRequestTransport');
 const hex = value => Buffer.from(value).toString('hex');
 const deferred = () => {
   let resolve, reject;
@@ -118,7 +110,6 @@ beforeEach(() => {
   mockValidate.mockReset().mockResolvedValue(true);
   mockFindAuthorization.mockResolvedValue(null);
   mockCreateAuthorization.mockResolvedValue({id: 'authorization-job'});
-  mockLoadPending.mockResolvedValue({requestBufferString: hex('authorization')});
   mockFindPreparedResponse.mockReset().mockResolvedValue(null);
   mockExperimentalGate.mockReset();
   props = {navigation: {dispatch: jest.fn(), navigate: jest.fn(), replace: jest.fn()}};
@@ -133,7 +124,7 @@ afterEach(() => {
 });
 
 it('routes the handshake to its durable job without selecting an authentication signer first', async () => {
-  mockState.deeplink.data = {authorizationPendingId: 'saved-authorization'};
+  mockState.deeplink.data = hex('authorization');
   await mount();
   expect(mockValidate).toHaveBeenCalledTimes(1);
   expect(mockCreateAuthorization).toHaveBeenCalledTimes(1);
@@ -141,41 +132,23 @@ it('routes the handshake to its durable job without selecting an authentication 
   expect(mockRenderGeneric).not.toHaveBeenCalled();
 });
 
-it('opens the new payload when an identical-looking private handle replaces the first', async () => {
-  const first = protectAuthorizationTransport(hex('original'), false, true);
-  const next = protectAuthorizationTransport(hex('replacement'), false, true);
-  mockState.deeplink.data = first;
-  const view = await mount();
-
-  mockState.deeplink = {id: 'generic', data: next, requestId: 2};
-  await act(async () => view.update(<DeepLink {...props} />));
-
-  expect(mockValidate.mock.calls.map(([request]) => request.marker)).toEqual([
-    'original', 'replacement',
-  ]);
-  expect(view.root.findByType('GenericRequestHome').props.deeplinkData).toBe(hex('replacement'));
-});
-
 it('resumes an existing submitted job without applying a fresh approval expiry check', async () => {
   mockFindAuthorization.mockResolvedValue({id: 'submitted-job'});
-  mockState.deeplink.data = {authorizationPendingId: 'saved-authorization'};
+  mockState.deeplink.data = hex('authorization');
   await mount();
   expect(mockValidate).not.toHaveBeenCalled();
   expect(mockCreateAuthorization).not.toHaveBeenCalled();
   expect(props.navigation.replace).toHaveBeenCalledWith('AppAuthorizationRequestInfo', {jobId: 'submitted-job'});
 });
 
-it('preserves the encrypted request while a new user creates a profile', async () => {
+it('tells a user without a profile to create one and reopen the link', async () => {
   mockState.authentication = {signedIn: false, accounts: [], activeAccount: null};
-  mockState.deeplink.data = {authorizationPendingId: 'saved-authorization'};
-  const view = await mount();
+  mockState.deeplink.data = hex('authorization');
+  await mount();
   expect(mockCreateAuthorization).not.toHaveBeenCalled();
-  await act(async () => view.root.findByType('Button').props.onPress());
-  expect(mockDispatch).toHaveBeenCalledWith({type: 'SET_DEEPLINK_DATA', payload: {
-    id: 'generic', data: {authorizationPendingId: 'saved-authorization'}, fromService: null,
-    passthrough: {resumeAuthorizationAfterSetup: true, authorizationTestnet: false},
-  }});
-  expect(props.navigation.navigate).toHaveBeenCalledWith('SignedOutNoKeyStack', {screen: 'CreateProfile'});
+  expect(mockRenderGeneric).not.toHaveBeenCalled();
+  expect(mockAlert).toHaveBeenCalledWith('Cannot continue', expect.stringContaining('Create a mainnet profile first'));
+  expect(mockDispatch).toHaveBeenCalledWith({type: 'RESET_DEEPLINK'});
 });
 
 it('routes a completed delegated rescan directly to delivery with the exact prepared bytes', async () => {

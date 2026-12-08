@@ -33,11 +33,12 @@ const {
 } = require('../../../hooks/useAuthorizationIdentities');
 const {VERUSID_SERVICE_ID} = require('../../constants/services');
 const context = {assertActive: jest.fn()};
-const Inventory = ({includeStorage, requestContext = context}) => {
+const Inventory = ({includeStorage, requestContext = context, refresh = 0, paused}) => {
   const identities = useAuthorizationIdentities(
     requestContext,
-    0,
+    refresh,
     includeStorage,
+    paused,
   );
   return <InventoryRows identities={identities} />;
 };
@@ -233,3 +234,28 @@ it.each(['network', 'storage visibility'])(
     );
   },
 );
+
+it('reads a loaded inventory again once, after the running operation has finished', async () => {
+  await mount({paused: true});
+  // The first read never waits for the operation.
+  expect(mockReadStored).toHaveBeenCalledTimes(1);
+  expect(rows().map(row => row.identityID)).toEqual(['user']);
+
+  // Each job write replaces the encrypted document.
+  mockData = {linked_ids: {VRSC: {user: 'User.VRSC@', added: 'Added.VRSC@'}}};
+  for (const revision of [2, 3]) {
+    mockState.services = {stored: {[VERUSID_SERVICE_ID]: {revision}}};
+    await act(async () => view.update(<Inventory paused refresh={revision} />));
+  }
+  expect(mockReadStored).toHaveBeenCalledTimes(1);
+  expect(rows().map(row => row.identityID)).toEqual(['user']);
+
+  await act(async () => view.update(<Inventory refresh={3} />));
+  expect(mockReadStored).toHaveBeenCalledTimes(2);
+  expect(rows().map(row => row.identityID)).toEqual(['added', 'user']);
+
+  // Nothing changed, so pausing and resuming reads nothing.
+  await act(async () => view.update(<Inventory paused refresh={3} />));
+  await act(async () => view.update(<Inventory refresh={3} />));
+  expect(mockReadStored).toHaveBeenCalledTimes(2);
+});

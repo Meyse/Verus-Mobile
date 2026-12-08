@@ -32,7 +32,7 @@ const owners = new Map();
  * Identify a delegated operation within this wallet profile. Re-signing the
  * same request on the same system yields the same ID and finds its saved steps.
  */
-export const delegatedOperationID = request => {
+const delegatedOperationID = request => {
   if (
     !request.isSigned() ||
     !request.hasAppOrDelegatorID() ||

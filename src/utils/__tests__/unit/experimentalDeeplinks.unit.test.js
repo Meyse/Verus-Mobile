@@ -21,7 +21,6 @@ const {
 const {
   EXPERIMENTAL_DEEPLINK_DISABLED_MESSAGE,
   assertExperimentalGenericRequestAllowed,
-  isDelegatedGenericRequest,
   isExperimentalGenericRequestDetailKey,
 } = require('../../deeplink/experimentalDeeplinks');
 
@@ -141,7 +140,6 @@ describe('experimental deeplink gating', () => {
     it.each(cases)('leaves an ordinary signed %s request unaffected when the setting is disabled', (_, detail) => {
       const request = build(detail);
       expect(request.isSigned()).toBe(true);
-      expect(isDelegatedGenericRequest(request)).toBe(false);
       expect(() => assertExperimentalGenericRequestAllowed(request, disabledState)).not.toThrow();
       expect(() => assertExperimentalGenericRequestAllowed(request, enabledState)).not.toThrow();
       expect(() => assertExperimentalGenericRequestAllowed(request, undefined)).not.toThrow();
@@ -152,7 +150,6 @@ describe('experimental deeplink gating', () => {
       (_, detail) => {
         const request = build(detail, {signed: false});
         expect(request.isSigned()).toBe(false);
-        expect(isDelegatedGenericRequest(request)).toBe(false);
         expect(() => assertExperimentalGenericRequestAllowed(request, disabledState)).not.toThrow();
       },
     );
@@ -162,7 +159,7 @@ describe('experimental deeplink gating', () => {
     // grant is read (appEncryptionAuthorization.js).
     it.each(cases)('does not block an app-scoped %s request at ingress when the setting is disabled', (_, detail) => {
       const request = build(detail, {delegated: true});
-      expect(isDelegatedGenericRequest(request)).toBe(true);
+      expect(request.hasAppOrDelegatorID()).toBe(true);
       expect(() => assertExperimentalGenericRequestAllowed(request, disabledState)).not.toThrow();
       expect(() => assertExperimentalGenericRequestAllowed(request, undefined)).not.toThrow();
     });
@@ -171,13 +168,6 @@ describe('experimental deeplink gating', () => {
       expect(() =>
         assertExperimentalGenericRequestAllowed(build(detail, {delegated: true}), enabledState),
       ).not.toThrow();
-    });
-
-    it('classifies only the envelope app/delegator flag as delegated', () => {
-      expect(isDelegatedGenericRequest(null)).toBe(false);
-      expect(isDelegatedGenericRequest({details: []})).toBe(false);
-      expect(isDelegatedGenericRequest({hasAppOrDelegatorID: () => false})).toBe(false);
-      expect(isDelegatedGenericRequest({hasAppOrDelegatorID: () => true})).toBe(true);
     });
   });
 });

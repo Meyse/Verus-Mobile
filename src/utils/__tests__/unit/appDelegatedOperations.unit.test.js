@@ -60,10 +60,10 @@ const {
   GenericResponse,
   SaplingPaymentAddress,
   VerifiableSignatureData,
+  fromBase58Check,
   toIAddress,
 } = require('verus-typescript-primitives');
 const {
-  delegatedOperationID,
   reserveDelegatedExecution,
   releaseDelegatedSigningReservation,
   recordDelegatedTransaction,
@@ -152,13 +152,33 @@ beforeEach(() => {
   mockState = {authentication: {sessionEpoch: 1}, deeplink: {requestId: 1}};
 });
 
-it('uses signer/system and raw data, ignoring signature encoding while separating fresh salts', () => {
+// The ID under which a request's operation is saved.
+const delegatedOperationID = request =>
+  require('crypto')
+    .createHash('sha256')
+    .update(
+      Buffer.concat([
+        Buffer.from('VerusMobileDelegatedOperation/v1\0'),
+        ...[request.signature.systemID, request.signature.identityID].map(
+          compact => fromBase58Check(compact.toIAddress()).hash,
+        ),
+        request.getRawDataSha256(),
+      ]),
+    )
+    .digest('hex');
+
+it('uses signer/system and raw data, ignoring signature encoding while separating fresh salts', async () => {
   const request = makeRequest();
-  const id = delegatedOperationID(request);
+  await reserveDelegatedExecution(request, user, 'first');
+  const saved = () => Object.keys(mockData.delegatedOperations.operations);
+  const [id] = saved();
+  expect(id).toBe(delegatedOperationID(request));
   request.signature.signatureAsVch = Buffer.from([2, 3]);
-  expect(delegatedOperationID(request)).toBe(id);
+  await reserveDelegatedExecution(request, user, 'second');
+  expect(saved()).toEqual([id]);
   request.salt = Buffer.alloc(32, 2);
-  expect(delegatedOperationID(request)).not.toBe(id);
+  await reserveDelegatedExecution(request, user, 'first');
+  expect(saved()).toHaveLength(2);
 });
 
 it('allows one concurrent execution of a step and later distinct steps in the same flow', async () => {
@@ -338,7 +358,7 @@ it('drops an encryption step payload only after its exact final response is froz
     1,
     encryptedResult(),
   );
-  const id = delegatedOperationID(request);
+  const [id] = Object.keys(mockData.delegatedOperations.operations);
   const step =
     mockData.delegatedOperations.operations[id].steps['app-encryption:1'];
   expect(step.resultHex).toBe(result.responseDetail.toBuffer().toString('hex'));

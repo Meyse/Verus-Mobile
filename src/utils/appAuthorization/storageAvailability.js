@@ -6,8 +6,16 @@ import {CoinDirectory} from '../CoinData/CoinDirectory';
 import {requestServiceStoredData} from '../auth/authBox';
 import {VERUSID_SERVICE_ID} from '../constants/services';
 import {authorizationSource} from './controls';
-import {loadAuthorizationCredentials} from './credentials';
-import {assertAuthorizationContext, readAuthorizationJobs} from './jobs';
+import {identityKey as keyOf} from './identityState';
+import {
+  assertAuthorizationCredentialsComplete,
+  loadAuthorizationCredentials,
+} from './credentials';
+import {
+  assertAuthorizationContext,
+  authorizationChainState,
+  readAuthorizationJobs,
+} from './jobs';
 import {authorizationStorageOwnerKey} from './reviewSelections';
 import {readStorageRelationships} from './storageManagement';
 import {
@@ -45,7 +53,10 @@ export const loadStorageOwnerView = async (
     }
   }
 
-  return loadAuthorizationCredentials(user, context);
+  // Only a complete view can vouch for which app uses a storage identity.
+  return assertAuthorizationCredentialsComplete(
+    await loadAuthorizationCredentials(user, context),
+  );
 };
 
 /**
@@ -55,8 +66,7 @@ export const loadStorageOwnerView = async (
  * One linked identity that cannot be read (revoked, shared with a foreign key,
  * a corrupt record, an unreachable chain) no longer fails the review. It also
  * never frees storage: everything this wallet knows that owner to use is
- * returned as unavailable, and the returned set's `unreadableOwners` lists
- * the owners that were skipped.
+ * returned as unavailable.
  */
 export const loadUnavailableAppStorage = async (
   app,
@@ -73,7 +83,12 @@ export const loadUnavailableAppStorage = async (
   const jobs = service.authorizationJobs
     ? readAuthorizationJobs(service, context)
     : {};
-  const unavailable = pendingStorageForOtherApps(jobs, app, context.network);
+  const unavailable = pendingStorageForOtherApps(
+    jobs,
+    app,
+    context.network,
+    job => authorizationChainState(job.id, context).grant,
+  );
   const sameJobApp = job =>
     isSameStorageApp(app, job.appId, job.appSystemId || job.systemId);
 
@@ -83,13 +98,9 @@ export const loadUnavailableAppStorage = async (
   const ownersByStorage = new Map();
   const unreadableOwners = [];
   const ownJobs = Object.values(jobs).filter(
-    job =>
-      job.approved &&
-      job.kind !== 'removal' &&
-      job.network === context.network,
+    job => job.grantID && job.network === context.network,
   );
 
-  const keyOf = owner => `${owner.systemID}:${owner.identityID}`;
   const addOwner = (storage, ownerID) => {
     if (!ownersByStorage.has(storage)) {
       ownersByStorage.set(storage, new Set());
@@ -201,10 +212,7 @@ export const loadUnavailableAppStorage = async (
     } catch (error) {
       assertAuthorizationContext(context);
       if (error.code === 'SESSION_CHANGED') throw error;
-      unreadableOwners.push({
-        ...owner,
-        reason: error.message || 'Unable to read app access.',
-      });
+      unreadableOwners.push(owner);
     }
   }
 
@@ -228,25 +236,14 @@ export const loadUnavailableAppStorage = async (
     for (const job of Object.values(jobs)) {
       if (
         job.network !== context.network ||
-        ![job.selectedIdentity, ...(job.targets?.users || [])].some(
-          item => item && keyOf(item) === keyOf(owner),
-        )
+        !job.selectedIdentity ||
+        keyOf(job.selectedIdentity) !== keyOf(owner)
       ) {
         continue;
       }
 
-      for (const binding of [
-        ...(job.storageBindings || []),
-        ...(job.targets?.storage || []),
-      ]) {
-        if (binding?.storageID) {
-          unavailable.add(storageBindingKey(binding, job.systemId));
-        }
-      }
-      for (const batch of job.authorizationPlan?.foreignStorageUpdates || []) {
-        for (const update of batch.updates || []) {
-          unavailable.add(`${batch.systemID}:${update.identityID}`);
-        }
+      for (const binding of job.storageBindings || []) {
+        unavailable.add(storageBindingKey(binding, job.systemId));
       }
     }
   }
@@ -254,35 +251,33 @@ export const loadUnavailableAppStorage = async (
   // A foreign storage handoff can confirm before the main grant. Match its
   // receipt to the current local owner when the registry lacks an app identity.
   for (const job of ownJobs) {
-    if (job.grantConfirmed || !job.selectedIdentity) continue;
+    if (job.delivered || !job.selectedIdentity) continue;
 
-    for (const batch of job.authorizationPlan?.foreignStorageUpdates || []) {
+    for (const binding of job.storageBindings || []) {
+      const systemID = binding.storageSystemID || job.systemId;
       if (
-        !job.managedStorageSystems?.includes(batch.systemID) ||
-        !job.transactions?.[`storage-${batch.systemID}`]
+        systemID === job.systemId ||
+        !job.receipts?.some(receipt => receipt.systemId === systemID)
       ) {
         continue;
       }
 
       const ownerID = authorizationStorageOwnerKey(
         job.selectedIdentity,
-        batch.systemID,
+        systemID,
       );
+      const storage = `${systemID}:${binding.storageID}`;
+      const entry = registry.get(storage);
 
-      for (const update of batch.updates) {
-        const storage = `${batch.systemID}:${update.identityID}`;
-        const entry = registry.get(storage);
-
-        if (
-          !entry?.userIdentityIDs?.includes(ownerID) ||
-          entry.delegators?.[ownerID]
-        ) {
-          continue;
-        }
-
-        addOwner(storage, ownerID);
-        if (!sameJobApp(job)) unavailable.add(storage);
+      if (
+        !entry?.userIdentityIDs?.includes(ownerID) ||
+        entry.delegators?.[ownerID]
+      ) {
+        continue;
       }
+
+      addOwner(storage, ownerID);
+      if (!sameJobApp(job)) unavailable.add(storage);
     }
   }
 
@@ -296,10 +291,5 @@ export const loadUnavailableAppStorage = async (
   }
 
   assertAuthorizationContext(context);
-  // Not a member of the set: callers only test membership and size.
-  Object.defineProperty(unavailable, 'unreadableOwners', {
-    value: unreadableOwners,
-    enumerable: false,
-  });
   return unavailable;
 };

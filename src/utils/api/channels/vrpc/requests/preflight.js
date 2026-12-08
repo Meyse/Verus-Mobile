@@ -6,7 +6,7 @@ import { Transaction, networks, smarttxs } from "@bitgo/utxo-lib";
 import { calculateCurrencyTransferFee } from "./calculateCurrencyTransferFee";
 import { getInfo } from "./getInfo";
 import { fundRawTransaction } from "./fundRawTransaction";
-import { getSpendableUtxos, getUsedUtxos, getVerifiedFundingUtxos } from "./getAddressUtxos";
+import { getSpendableUtxos, getUsedUtxos, getSignedFundingUtxos } from "./getAddressUtxos";
 import { getCurrency, getIdentity } from "../../verusid/callCreators";
 import { getSystemNameFromSystemId } from "../../../../CoinData/CoinData";
 import { estimateConversion } from "./estimateConversion";
@@ -535,8 +535,8 @@ export const preflightCurrencyTransfer = async (coinObj, channelId, activeUser, 
 
     if (fundRes.error) throw new Error(fundRes.error.message);
 
-    // Only the inputs selected by the funder need a previous-transaction lookup.
-    const inputs = await getVerifiedFundingUtxos(
+    // Amounts are read from the same script and satoshis that are signed.
+    const inputs = getSignedFundingUtxos(
       systemId,
       getUsedUtxos(fundRes.result.hex, utxoList),
       source,

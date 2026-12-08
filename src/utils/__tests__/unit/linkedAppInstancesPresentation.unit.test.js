@@ -2,9 +2,8 @@ let mockState;
 let mockInventory;
 let mockInnerNavigation;
 const mockLoadConnectedApps = jest.fn();
-const mockRevoke = jest.fn();
-const mockCancelJob = jest.fn();
-const mockRemoveStorageAccess = jest.fn();
+const mockRemoveAccess = jest.fn();
+const mockInvalidate = jest.fn();
 const mockAddToWallet = jest.fn();
 const mockGetIdentity = jest.fn();
 const mockFriendlyNames = jest.fn();
@@ -80,7 +79,6 @@ jest.mock('react-native-vector-icons/MaterialCommunityIcons', () => 'Icon');
 jest.mock('react-redux', () => ({
   useSelector: selector => selector(mockState),
 }));
-jest.mock('../../../components/Button', () => 'Button');
 jest.mock('../../../components/VerusIdDetailsModal/VerusIdDetailsModal', () => 'VerusIdDetailsModal');
 jest.mock('../../../hooks/useAuthorizationIdentities', () => ({
   useAuthorizationIdentities: () => mockInventory,
@@ -108,14 +106,11 @@ jest.mock('../../appAuthorization/jobs', () => ({
 }));
 jest.mock('../../appAuthorization/connectedApps', () => ({
   loadConnectedApps: (...args) => mockLoadConnectedApps(...args),
-}));
-jest.mock('../../appAuthorization/workflow', () => ({
-  revokeAuthorization: (...args) => mockRevoke(...args),
-  cancelAuthorization: (...args) => mockCancelJob(...args),
+  invalidateConnectedApps: (...args) => mockInvalidate(...args),
 }));
 jest.mock('../../appAuthorization/storageManagement', () => ({
   addAuthorizationStorageToWallet: (...args) => mockAddToWallet(...args),
-  removeAuthorizationStorageAccess: (...args) => mockRemoveStorageAccess(...args),
+  removeAccess: (...args) => mockRemoveAccess(...args),
 }));
 jest.mock('../../api/channels/verusid/requests/getIdentity', () => ({
   getIdentity: (...args) => mockGetIdentity(...args),
@@ -179,8 +174,8 @@ const app = {
 let view;
 const textContent = node => typeof node === 'string'
   ? node : (node.children || []).map(textContent).join('');
-const button = label => view.root.findAllByType('Button')
-  .find(node => node.props.children === label);
+const button = label => view.root.findAllByType('Pressable')
+  .find(node => textContent(node) === label);
 const row = title => view.root.findAllByType('ListItem')
   .find(node => node.props.title === title);
 const screen = () => (
@@ -206,10 +201,6 @@ const open = async title => {
   expect(row(title)).toBeDefined();
   await act(async () => row(title).props.onPress());
 };
-const openCategory = async title => {
-  await open(app.title);
-  await open(title);
-};
 const confirm = async label => {
   act(() => button(label).props.onPress());
   const options = Alert.alert.mock.calls.at(-1)[2];
@@ -219,14 +210,14 @@ const refresh = async () => {
   await act(async () => view.root.findByType('ScrollView')
     .props.refreshControl.props.onRefresh());
 };
-const showRetainedStorage = async changes => {
+const showStorage = async changes => {
   mockLoadConnectedApps.mockResolvedValue({
     apps: [{...app, instances: [], storage: [{...app.storage[0], ...changes}]}],
     errors: [],
     unassignedStorage: [],
   });
   await mount();
-  await openCategory('Storage identities');
+  await open(app.title);
 };
 
 beforeEach(() => {
@@ -240,10 +231,11 @@ beforeEach(() => {
   }));
   mockLoadConnectedApps.mockReset().mockResolvedValue({apps: [app], errors: [], unassignedStorage: []});
   mockRefreshJobs.mockReset().mockResolvedValue({});
-  mockRevoke.mockReset().mockResolvedValue({pending: true, jobId: 'revoke-job'});
-  mockCancelJob.mockReset().mockResolvedValue({status: 'cancelled', kind: 'removal'});
-  mockRemoveStorageAccess.mockReset().mockResolvedValue({pending: true, jobId: 'storage-job'});
-  mockAddToWallet.mockReset().mockResolvedValue({pending: false});
+  mockRemoveAccess.mockReset().mockResolvedValue({
+    txid: 'removal-txid',
+    sent: [{systemID: 'system', txid: 'removal-txid'}],
+  });
+  mockAddToWallet.mockReset().mockResolvedValue(undefined);
   mockGetIdentity.mockReset().mockResolvedValue({result: storageDefinition, error: null});
   mockFriendlyNames.mockReset().mockResolvedValue({[storageIDs[0]]: 'Notes storage 1@'});
 });
@@ -253,738 +245,271 @@ afterEach(() => {
   jest.restoreAllMocks();
 });
 
-test('starts with apps, then separates storage and instances without choosing a user ID', async () => {
+test('lists apps, then shows one app with its instances and its storage on a single screen', async () => {
   await mount();
   expect(view.root.findAllByType('ListItem')).toHaveLength(1);
-  expect(row(app.title)).toBeDefined();
-  expect(textContent(view.root)).not.toContain('Choose identity');
   expect(textContent(view.root)).not.toContain('My first ID@');
   expect(button('Revoke instance')).toBeUndefined();
-  expect(button('Remove app access')).toBeUndefined();
-  expect(button('Refresh')).toBeUndefined();
   expect(view.root.findByType('ScrollView').props.accessibilityActions)
     .toContainEqual({name: 'refresh', label: 'Refresh app access'});
 
   await open(app.title);
-  expect(row('Storage identities')).toBeDefined();
-  expect(row('App instances')).toBeDefined();
-  expect(button('Refresh')).toBeUndefined();
-  await open('App instances');
-  expect(textContent(view.root)).toContain('Notes instance 1@');
-  expect(textContent(view.root)).toContain('Notes instance 2@');
-  expect(button('Remove app access')).toBeUndefined();
+  const text = textContent(view.root);
+  for (const title of ['App instances', 'Notes instance 1@', 'Notes instance 2@',
+    'Storage identities', 'Notes storage 1@', 'Notes storage 2@']) {
+    expect(text).toContain(title);
+  }
+  expect(view.root.findAllByType('ListItem')).toHaveLength(0);
   act(() => mockInnerNavigation.goBack());
-  expect(row('Storage identities')).toBeDefined();
-  await open('Storage identities');
-  expect(textContent(view.root)).toContain('Notes storage 1@');
-  expect(textContent(view.root)).toContain('Notes storage 2@');
-  expect(button('Revoke instance')).toBeUndefined();
+  expect(row(app.title)).toBeDefined();
+  // Moving between the two screens never reads the inventory again.
   expect(mockLoadConnectedApps).toHaveBeenCalledTimes(1);
+  expect(mockLoadConnectedApps).toHaveBeenCalledWith(mockInventory, expect.any(Object), {fresh: false});
 });
 
-test('omits storage navigation when an app has no storage identities', async () => {
-  mockLoadConnectedApps.mockResolvedValue({apps: [{...app, storage: []}], errors: [], unassignedStorage: []});
+test('storage without app information opens the same screen with only its storage section', async () => {
+  const storage = {...app.storage[0], status: STORAGE_ACCESS_STATE.WALLET_ONLY, hasCredentials: false};
+  mockLoadConnectedApps.mockResolvedValue({apps: [], errors: [], unassignedStorage: [storage]});
   await mount();
-  await open(app.title);
-  expect(row('Storage identities')).toBeUndefined();
-  expect(row('App instances')).toBeDefined();
+  await open(storage.title);
+  expect(textContent(view.root)).toContain('Storage to review');
+  expect(textContent(view.root)).not.toContain('App instances');
+  expect(button('Add to wallet')).toBeDefined();
 });
 
-test('load failures use the registration error and scroll it into view', async () => {
+test('a load failure uses the registration error, and a refresh bypasses the cached inventory', async () => {
   mockLoadConnectedApps.mockRejectedValue(new Error('Unable to read encrypted app approvals.'));
   await mount();
-  const scroll = view.root.findByType('ScrollView');
-  const alert = scroll.findByProps({accessibilityRole: 'alert'});
-  expect(alert).toBe(scroll.children[0]);
+  const alert = view.root.findByProps({accessibilityRole: 'alert'});
   expect(alert.props.style).toEqual([registrationStyles.notice, registrationStyles.error]);
   expect(textContent(alert)).toBe('Unable to read encrypted app approvals.');
-  expect(textContent(view.root)).not.toContain('No connected apps');
-  expect(Keyboard.dismiss).toHaveBeenCalledTimes(1);
   expect(mockScrollTo).toHaveBeenCalledWith({y: 0, animated: true});
-  expect(button('Refresh')).toBeDefined();
 
   mockLoadConnectedApps.mockResolvedValue({apps: [app], errors: [], unassignedStorage: []});
-  await act(async () => button('Refresh').props.onPress());
+  await refresh();
   expect(row(app.title)).toBeDefined();
-  expect(button('Refresh')).toBeUndefined();
   expect(view.root.findAllByProps({accessibilityRole: 'alert'})).toHaveLength(0);
+  expect(mockRefreshJobs).toHaveBeenCalledTimes(1);
+  expect(mockLoadConnectedApps).toHaveBeenLastCalledWith(mockInventory, expect.any(Object), {fresh: true});
 });
 
-test('partial discovery failures remain visible alongside successfully loaded apps', async () => {
+test('partial discovery failures stay visible and never disable actions', async () => {
   mockLoadConnectedApps.mockResolvedValue({
     apps: [app], errors: [{message: 'Could not read another linked identity.'}], unassignedStorage: [],
   });
   await mount();
-  expect(row(app.title)).toBeDefined();
+  await open(app.title);
   expect(textContent(view.root.findByProps({accessibilityRole: 'alert'})))
     .toContain('Could not read another linked identity.');
+  expect(view.root.findAllByProps({accessibilityLabel: 'Revoke Notes instance 1@'})[0].props.disabled).toBe(false);
 });
 
-test.each([
-  [true, 'Could not read another linked identity.'],
-  [false, 'An app identity name could not be resolved.'],
-])('partial discovery with blocksRemoval=%s preserves browsing and applies action restrictions', async (blocksRemoval, message) => {
-  mockLoadConnectedApps.mockResolvedValue({
-    apps: [app], errors: [{message, blocksRemoval}], unassignedStorage: [],
-  });
-  await mount();
-  await openCategory('App instances');
-  expect(button('Revoke instance').props.disabled).toBe(blocksRemoval);
-  act(() => button('Revoke instance').props.onPress());
-  expect(Alert.alert).toHaveBeenCalledTimes(blocksRemoval ? 0 : 1);
+const revokeButton = () =>
+  view.root.findAllByType('Pressable').find(
+    node => node.props.accessibilityLabel === 'Revoke Notes instance 1@',
+  );
+const confirmRevoke = async () => {
+  act(() => revokeButton().props.onPress());
+  const options = Alert.alert.mock.calls.at(-1)[2];
+  await act(async () => options.find(option => option.style === 'destructive').onPress());
+};
 
-  act(() => mockInnerNavigation.goBack());
-  await open('Storage identities');
-  expect(button('Remove app access').props.disabled).toBe(blocksRemoval);
-  act(() => button('Remove app access').props.onPress());
-  expect(Alert.alert).toHaveBeenCalledTimes(blocksRemoval ? 0 : 2);
-  expect(mockRevoke).not.toHaveBeenCalled();
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-});
-
-test('a failed refresh keeps known apps browsable but blocks removal from stale inventory', async () => {
+test('revoking an instance submits one removal, marks the row and does not reload the inventory', async () => {
   await mount();
-  await openCategory('App instances');
-  mockLoadConnectedApps.mockRejectedValueOnce(new Error('Connection interrupted.'));
-  await refresh();
-  expect(textContent(view.root)).toContain('Notes instance 1@');
-  expect(button('Revoke instance').props.disabled).toBe(true);
-  act(() => button('Revoke instance').props.onPress());
+  await open(app.title);
+  await confirmRevoke();
+
+  expect(mockRemoveAccess).toHaveBeenCalledTimes(1);
+  expect(mockRemoveAccess).toHaveBeenCalledWith(
+    users[0],
+    {grant: {appID, appSystemID: 'app-chain', delegateID: delegateIDs[0], delegateSystemID: 'system'}},
+    expect.objectContaining({relatedUsers: users}),
+  );
+  expect(textContent(view.root)).toContain('Revocation submitted (removal-txid)');
+  expect(textContent(view.root)).toContain('Submitted. Refresh after it confirms.');
+  expect(mockInvalidate).toHaveBeenCalledTimes(1);
+  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(1);
+
+  // A second tap on the submitted row does nothing.
+  expect(revokeButton().props.disabled).toBe(true);
+  Alert.alert.mockClear();
+  act(() => revokeButton().props.onPress());
   expect(Alert.alert).not.toHaveBeenCalled();
-  expect(mockRevoke).not.toHaveBeenCalled();
+  expect(mockRemoveAccess).toHaveBeenCalledTimes(1);
 });
 
-test.each([
-  ['App instances', 'Revoke instance', mockRevoke],
-  ['Storage identities', 'Remove app access', mockRemoveStorageAccess],
-])('requires confirmation before %s changes, and cancelling does nothing', async (category, label) => {
+test('a submitted row stays marked until the inventory shows a change', async () => {
   await mount();
-  await openCategory(category);
-  act(() => button(label).props.onPress());
-  const actions = Alert.alert.mock.calls.at(-1)[2];
-  const cancel = actions.find(action => action.style === 'cancel');
-  expect(cancel).toBeDefined();
-  await act(async () => cancel.onPress?.());
-  expect(mockRevoke).not.toHaveBeenCalled();
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
+  await open(app.title);
+  await confirmRevoke();
+
+  // Still unconfirmed: the same row comes back and stays marked.
+  await refresh();
+  expect(revokeButton().props.disabled).toBe(true);
+
+  // One approving identity is gone: the row is free again.
+  mockLoadConnectedApps.mockResolvedValue({
+    apps: [{...app, instances: [{...app.instances[0], users: [users[1]]}, app.instances[1]]}],
+    errors: [], unassignedStorage: [],
+  });
+  await refresh();
+  expect(revokeButton().props.disabled).toBeFalsy();
+  expect(textContent(view.root)).not.toContain('Submitted. Refresh after it confirms.');
 });
 
-test('revokes one delegate across its approving identities without touching storage or sibling delegates', async () => {
+test('an instance approved by several identities can be revoked for one of them alone', async () => {
   await mount();
-  await openCategory('App instances');
-  await confirm('Revoke instance');
-  expect(mockRevoke).toHaveBeenCalledTimes(1);
-  expect(mockRevoke).toHaveBeenCalledWith(
-    users[0], appID, delegateIDs[0],
-    expect.objectContaining({appSystemID: 'app-chain', delegateSystemID: 'system', relatedUsers: users}),
+  await open(app.title);
+  const only = view.root.findAllByType('Pressable').find(
+    node => node.props.accessibilityLabel === 'Revoke for My other ID@ only',
   );
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-});
+  act(() => only.props.onPress());
+  const options = Alert.alert.mock.calls.at(-1)[2];
+  await act(async () => options.find(option => option.style === 'destructive').onPress());
 
-test('removes access from one storage identity and explains its return to the wallet', async () => {
-  await mount();
-  await openCategory('Storage identities');
-  await confirm('Remove app access');
-  expect(Alert.alert.mock.calls.at(-1)[1]).toMatch(/all apps/i);
-  expect(Alert.alert.mock.calls.at(-1)[1]).toMatch(/wallet/i);
-  expect(mockRemoveStorageAccess).toHaveBeenCalledTimes(1);
-  expect(mockRemoveStorageAccess).toHaveBeenCalledWith(
-    users[0], {storageIDs: [{storageID: storageIDs[0], storageSystemID: 'system'}]},
-    expect.objectContaining({assertActive: expect.any(Function), relatedUsers: users}),
+  expect(mockRemoveAccess).toHaveBeenCalledWith(
+    users[1],
+    expect.objectContaining({grant: expect.any(Object)}),
+    expect.objectContaining({relatedUsers: [users[1]]}),
   );
-  expect(mockRevoke).not.toHaveBeenCalled();
+  // The second instance has one approving identity and no per-identity action.
+  expect(view.root.findAllByType('Pressable').filter(
+    node => /only$/.test(node.props.accessibilityLabel || ''),
+  )).toHaveLength(4);
 });
 
-test.each([
-  ['App instances', 'Revoke instance', mockRevoke],
-  ['Storage identities', 'Remove app access', mockRemoveStorageAccess],
-])('repeated %s failures reveal each error at the top', async (category, label, action) => {
-  action.mockRejectedValue(new Error('Please retry after reconnecting.'));
+test('repeating a removal that already confirmed says so and reads the inventory once more', async () => {
+  mockRemoveAccess.mockResolvedValue({alreadyRemoved: true});
   await mount();
-  await openCategory(category);
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    await confirm(label);
-    expect(action).toHaveBeenCalledTimes(attempt);
-    expect(textContent(view.root.findByProps({accessibilityRole: 'alert'})))
-      .toBe('Please retry after reconnecting.');
-    expect(mockScrollTo).toHaveBeenCalledTimes(attempt);
-  }
+  await open(app.title);
+  await confirmRevoke();
+
+  expect(textContent(view.root)).toContain('This access was already removed.');
+  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(2);
+  expect(mockLoadConnectedApps).toHaveBeenLastCalledWith(mockInventory, expect.any(Object), {fresh: true});
+  expect(revokeButton().props.disabled).toBeFalsy();
+});
+
+test('declining the fee is not an error and leaves the row available', async () => {
+  mockRemoveAccess.mockRejectedValue(
+    Object.assign(new Error('Declined'), {code: 'AUTHORIZATION_FEES_DECLINED'}),
+  );
+  await mount();
+  await open(app.title);
+  await confirmRevoke();
+
+  expect(textContent(view.root)).toContain('Removal cancelled. Nothing was sent.');
+  expect(view.root.findAllByProps({accessibilityRole: 'alert'})).toHaveLength(0);
+  expect(revokeButton().props.disabled).toBeFalsy();
+  expect(mockInvalidate).not.toHaveBeenCalled();
+});
+
+test('a failed removal shows its error with the identity named as the wallet knows it', async () => {
+  mockRemoveAccess.mockRejectedValue(
+    new Error('App records for user-two could not be read, so nothing was changed. Identity is not active'),
+  );
+  await mount();
+  await open(app.title);
+  await confirmRevoke();
+
+  expect(textContent(view.root.findByProps({accessibilityRole: 'alert'}))).toBe(
+    'App records for My other ID@ could not be read, so nothing was changed. Identity is not active',
+  );
+  expect(revokeButton().props.disabled).toBeFalsy();
+  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(1);
+});
+
+test('removing storage access submits the same removal for that identity and explains the next step', async () => {
+  await mount();
+  await open(app.title);
+  const remove = view.root.findAllByType('Pressable').find(
+    node => node.props.accessibilityLabel === 'Remove app access to Notes storage 1@',
+  );
+  act(() => remove.props.onPress());
+  expect(Alert.alert.mock.calls.at(-1)[1]).toContain('add the identity to your wallet');
+  const options = Alert.alert.mock.calls.at(-1)[2];
+  await act(async () => options.find(option => option.style === 'destructive').onPress());
+
+  expect(mockRemoveAccess).toHaveBeenCalledWith(
+    users[0],
+    {storageIDs: [{storageID: storageIDs[0], storageSystemID: 'system'}]},
+    expect.objectContaining({relatedUsers: users}),
+  );
+  expect(textContent(view.root)).toContain('Removal submitted (removal-txid). After it confirms, refresh and choose Add to wallet.');
+  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(1);
+});
+
+test('wallet-only storage without records is added to the wallet with no transaction prompt', async () => {
+  await showStorage({status: STORAGE_ACCESS_STATE.WALLET_ONLY, hasCredentials: false});
+  expect(button('Remove app access')).toBeUndefined();
+  await act(async () => button('Add to wallet').props.onPress());
+
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(mockAddToWallet).toHaveBeenCalledWith(
+    users[0],
+    {storageIDs: [{storageID: storageIDs[0], storageSystemID: 'system'}]},
+    expect.objectContaining({relatedUsers: users}),
+  );
+  expect(mockRemoveAccess).not.toHaveBeenCalled();
+  expect(textContent(view.root)).toContain('now linked to your wallet');
+  expect(mockInvalidate).toHaveBeenCalledTimes(1);
+});
+
+test('adding storage with a pending authorization asks before stopping it', async () => {
+  await showStorage({
+    status: STORAGE_ACCESS_STATE.WALLET_ONLY, hasCredentials: false,
+    partialAuthorizationJobIds: ['partial'],
+  });
+  act(() => button('Add to wallet').props.onPress());
+  expect(mockAddToWallet).not.toHaveBeenCalled();
+  await act(async () => Alert.alert.mock.calls.at(-1)[2][1].onPress());
+  expect(mockAddToWallet).toHaveBeenCalledWith(
+    users[0], expect.any(Object),
+    expect.objectContaining({partialAuthorizationJobIds: ['partial']}),
+  );
+});
+
+test('one action opens a storage identity: management where the wallet can act, read-only otherwise', async () => {
+  await showStorage({});
+  act(() => button('Manage identity').props.onPress());
+  expect(mockParentNavigate).toHaveBeenCalledWith('IdentityManagement', {
+    screen: 'IdentityModify',
+    params: {chain: 'VRSCTEST', identityAddress: storageIDs[0], displayName: 'Notes storage 1@'},
+  });
+  expect(view.root.findAllByType('VerusIdDetailsModal')).toHaveLength(0);
+  act(() => view.unmount());
+
+  await showStorage({status: STORAGE_ACCESS_STATE.NEEDS_RECOVERY});
+  expect(button('Manage identity')).toBeUndefined();
+  expect(button('Remove app access')).toBeUndefined();
+  act(() => button('View identity').props.onPress());
+  const modal = view.root.findByType('VerusIdDetailsModal');
+  await expect(modal.props.loadVerusId()).resolves.toBe(storageDefinition);
+  expect(mockGetIdentity).toHaveBeenCalledWith('system', storageIDs[0]);
 });
 
 test('a confirmation from a previous profile cannot revoke the new profile’s connection', async () => {
   await mount();
-  await openCategory('App instances');
-  act(() => button('Revoke instance').props.onPress());
-  const oldConfirmation = Alert.alert.mock.calls.at(-1)[2]
-    .find(option => option.style === 'destructive');
-  mockState.authentication.sessionEpoch = 2;
+  await open(app.title);
+  act(() => revokeButton().props.onPress());
+  const options = Alert.alert.mock.calls.at(-1)[2];
+  mockState = {...mockState, authentication: {sessionEpoch: 2}};
   await act(async () => view.update(screen()));
-  await act(async () => oldConfirmation.onPress());
-  expect(mockRevoke).not.toHaveBeenCalled();
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
+  await act(async () => options.find(option => option.style === 'destructive').onPress());
+  expect(mockRemoveAccess).not.toHaveBeenCalled();
 });
 
-test('late results from a previous profile cannot replace the current app list', async () => {
-  let rejectOldLoad;
-  mockLoadConnectedApps.mockImplementationOnce(() => new Promise((resolve, reject) => {
-    rejectOldLoad = reject;
-  }));
+test('an inventory change during loading is followed by a read of the latest identities', async () => {
+  let finish;
+  mockLoadConnectedApps.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
   await mount();
-  mockState.authentication.sessionEpoch = 2;
-  await act(async () => view.update(screen()));
-  await act(async () => rejectOldLoad(new Error('Old profile read failed.')));
-  expect(textContent(view.root)).not.toContain('Old profile read failed.');
-  expect(row(app.title)).toBeDefined();
-});
-
-test('an in-flight removal cannot publish completion into another profile', async () => {
-  let finishRemoval;
-  mockRevoke.mockImplementationOnce(() => new Promise(resolve => {
-    finishRemoval = resolve;
-  }));
-  await mount();
-  await openCategory('App instances');
-  act(() => button('Revoke instance').props.onPress());
-  const confirmation = Alert.alert.mock.calls.at(-1)[2]
-    .find(option => option.style === 'destructive');
-  let removal;
-  act(() => { removal = confirmation.onPress(); });
-  expect(mockRevoke).toHaveBeenCalledTimes(1);
-
-  mockState.authentication.sessionEpoch = 2;
-  await act(async () => view.update(screen()));
-  expect(() => mockRevoke.mock.calls[0][3].assertActive()).toThrow();
-  await act(async () => {
-    finishRemoval({pending: true, jobId: 'old-profile-job'});
-    await removal;
-  });
-  expect(row(app.title)).toBeDefined();
-  expect(textContent(view.root)).not.toContain('Removal submitted');
-  expect(textContent(view.root)).not.toContain('Waiting for confirmation');
-  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(2);
-});
-
-test('refreshes connections on demand without losing the current category', async () => {
-  await mount();
-  await openCategory('App instances');
-  await refresh();
-  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(2);
-  expect(button('Revoke instance')).toBeDefined();
-});
-
-test('an inventory change during loading discards old rows and reads the latest identities', async () => {
-  let finishOldRead;
-  let finishCurrentRead;
-  mockLoadConnectedApps
-    .mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }))
-    .mockImplementationOnce(() => new Promise(resolve => { finishCurrentRead = resolve; }));
-  await mount();
-  mockInventory = [...mockInventory, {
-    key: 'system:new-user', identityID: 'new-user', systemID: 'system',
-    title: 'Newly linked ID@', isStorage: false,
-  }];
+  const first = mockInventory;
+  mockInventory = [mockInventory[0]];
   await act(async () => view.update(screen()));
   expect(mockLoadConnectedApps).toHaveBeenCalledTimes(1);
+  await act(async () => finish({apps: [app], errors: [], unassignedStorage: []}));
 
-  await act(async () => finishOldRead({apps: [app], errors: [], unassignedStorage: []}));
   expect(mockLoadConnectedApps).toHaveBeenCalledTimes(2);
-  expect(mockLoadConnectedApps).toHaveBeenLastCalledWith(mockInventory, expect.any(Object));
-  expect(row(app.title)).toBeUndefined();
-  expect(textContent(view.root)).toContain('Loading connected apps');
-
-  const currentApp = {...app, title: 'Current app@'};
-  await act(async () => finishCurrentRead({apps: [currentApp], errors: [], unassignedStorage: []}));
-  expect(row(currentApp.title)).toBeDefined();
-  expect(row(app.title)).toBeUndefined();
-});
-
-test('submission cleanup keeps actions disabled until its follow-up inventory read finishes', async () => {
-  let finishRefresh;
-  await mount();
-  await openCategory('App instances');
-  mockLoadConnectedApps.mockImplementationOnce(() => new Promise(resolve => {
-    finishRefresh = resolve;
-  }));
-  await confirm('Revoke instance');
-  const siblingButton = () => view.root.findAllByType('Button')
-    .filter(node => node.props.children === 'Revoke instance')[1];
-  expect(siblingButton().props.disabled).toBe(true);
-  expect(textContent(view.root)).toContain('Loading connected apps');
-  act(() => siblingButton().props.onPress());
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
-
-  await act(async () => finishRefresh({apps: [app], errors: [], unassignedStorage: []}));
-  expect(siblingButton().props.disabled).toBe(false);
-  expect(button('Revoke instance').props.disabled).toBe(true);
-});
-
-test.each([
-  ['App instances', 'Revoke instance', 'revoke-job', mockRevoke],
-  ['Storage identities', 'Remove app access', 'storage-job', mockRemoveStorageAccess],
-])('completed %s removal allows a later authorization to reuse the same identity', async (category, label, jobId, action) => {
-  await mount();
-  await openCategory(category);
-  await confirm(label);
-  expect(button(label).props.disabled).toBe(true);
-
-  mockState.channelStore_verusid.authorizationJobs = {[jobId]: {status: 'complete'}};
-  await act(async () => view.update(screen()));
-  expect(button(label).props.disabled).toBe(false);
-  expect(textContent(view.root)).not.toContain('Waiting for confirmation');
-  expect(button('Refresh')).toBeUndefined();
-
-  action.mockResolvedValueOnce({pending: true, jobId: `${jobId}-again`});
-  await confirm(label);
-  expect(action).toHaveBeenCalledTimes(2);
-  expect(button(label).props.disabled).toBe(true);
-  expect(textContent(view.root)).toContain('Waiting for confirmation');
-});
-
-test('identity addresses and approving users stay behind the instance details disclosure', async () => {
-  await mount();
-  await openCategory('App instances');
-  expect(textContent(view.root)).not.toContain(delegateIDs[0]);
-  expect(textContent(view.root)).not.toContain(users[0].title);
-  const details = view.root.findAllByType('Pressable')
-    .find(node => node.props.accessibilityLabel === 'Instance details');
-  expect(details.props.accessibilityState.expanded).toBe(false);
-  act(() => details.props.onPress());
-  expect(textContent(view.root)).toContain(delegateIDs[0]);
-  expect(textContent(view.root)).toContain(users[0].title);
-  expect(textContent(view.root)).toContain(users[1].title);
-});
-
-test('a submitted removal stays disabled while confirmation is pending', async () => {
-  await mount();
-  await openCategory('Storage identities');
-  await confirm('Remove app access');
-  expect(button('Remove app access').props.disabled).toBe(true);
-  expect(textContent(view.root)).toContain('Waiting for confirmation');
-  expect(textContent(view.root)).toContain('You can leave this screen');
-  expect(button('Refresh')).toBeDefined();
-  act(() => button('Remove app access').props.onPress());
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
-  expect(mockRemoveStorageAccess).toHaveBeenCalledTimes(1);
-});
-
-test('makes a removal available for fresh fee review after expiry', async () => {
-  await mount();
-  await openCategory('App instances');
-  await confirm('Revoke instance');
-  mockState.channelStore_verusid.authorizationJobs = {
-    'revoke-job': {status: 'ready_for_authorization'},
-  };
-  await act(async () => view.update(screen()));
-  expect(button('Revoke instance').props.disabled).toBe(false);
-  expect(textContent(view.root)).toContain('The removal expired before confirmation.');
-  expect(mockRevoke).toHaveBeenCalledTimes(1);
-});
-
-test('a storage removal is pending under every app that shares that identity', async () => {
-  const otherApp = {
-    ...app,
-    key: 'system:another-app',
-    appID: 'another-app',
-    title: 'Another app@',
-    instances: [],
-    storage: [app.storage[0]],
-  };
-  mockLoadConnectedApps.mockResolvedValue({apps: [app, otherApp], errors: [], unassignedStorage: []});
-  await mount();
-  await openCategory('Storage identities');
-  await confirm('Remove app access');
-  act(() => mockInnerNavigation.goBack());
-  act(() => mockInnerNavigation.goBack());
-  await open(otherApp.title);
-  await open('Storage identities');
-  expect(button('Remove app access').props.disabled).toBe(true);
-  expect(textContent(view.root)).toContain('Waiting for confirmation');
-  act(() => button('Remove app access').props.onPress());
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
-  expect(mockRemoveStorageAccess).toHaveBeenCalledTimes(1);
-});
-
-test('back navigation returns through the app hierarchy before leaving Connected Apps', async () => {
-  await mount();
-  await openCategory('App instances');
-  act(() => mockInnerNavigation.goBack());
-  expect(row('App instances')).toBeDefined();
-  expect(mockParentBack).not.toHaveBeenCalled();
-  act(() => mockInnerNavigation.goBack());
-  expect(row(app.title)).toBeDefined();
-  act(() => view.root.findByType('HeaderBackButton').props.onPress());
-  expect(mockParentBack).toHaveBeenCalledTimes(1);
-});
-
-test.each([
-  [false, 'No active approval'],
-  [true, 'Approval status unavailable'],
-])('retained storage remains accessible when approvalUnknown=%s without inventing an approval', async (approvalUnknown, label) => {
-  mockLoadConnectedApps.mockResolvedValue({
-    apps: [{...app, instances: [], approvalUnknown}],
-    errors: [],
-    unassignedStorage: [],
-  });
-  await mount();
-  expect(row(app.title).props.description).toContain(label);
-  await open(app.title);
-  expect(textContent(view.root)).toContain(label);
-  expect(row('Storage identities')).toBeDefined();
-  await open('App instances');
-  expect(button('Revoke instance')).toBeUndefined();
-  expect(textContent(view.root)).toContain(approvalUnknown
-    ? 'Unable to check app approvals' : 'No authorized app instances');
-  act(() => mockInnerNavigation.goBack());
-  await open('Storage identities');
-  expect(textContent(view.root)).toContain(app.storage[0].title);
-  expect(mockRevoke).not.toHaveBeenCalled();
-});
-
-test('retained shared storage can remove its signing access after the app approval is gone', async () => {
-  await showRetainedStorage({
-    hasCredentials: false,
-    storageSystemID: 'storage-chain',
-    partialAuthorizationJobIds: ['partial-setup'],
-  });
-  expect(textContent(view.root)).toContain('Storage access remains');
-  expect(button('Remove app access')).toBeDefined();
-  expect(button('Add to wallet')).toBeUndefined();
-  await confirm('Remove app access');
-  expect(Alert.alert.mock.calls.at(-1)[1]).toContain('stops its pending app authorization');
-  expect(mockRemoveStorageAccess).toHaveBeenCalledWith(
-    users[0], {storageIDs: [{storageID: storageIDs[0], storageSystemID: 'storage-chain'}]},
-    expect.objectContaining({relatedUsers: users, partialAuthorizationJobIds: ['partial-setup']}),
-  );
-  expect(mockRevoke).not.toHaveBeenCalled();
-  expect(mockAddToWallet).not.toHaveBeenCalled();
-});
-
-test('requires confirmation to stop partial authorization when adding its wallet-only storage', async () => {
-  await showRetainedStorage({
-    status: STORAGE_ACCESS_STATE.WALLET_ONLY,
-    hasCredentials: false,
-    partialAuthorizationJobIds: ['partial-setup'],
-  });
-  act(() => button('Add to wallet').props.onPress());
-  expect(mockAddToWallet).not.toHaveBeenCalled();
-  const [title, message, actions] = Alert.alert.mock.calls.at(-1);
-  expect(title).toContain('stop authorization');
-  expect(message).toContain('already submitted can still confirm');
-  await act(async () => actions.find(action => action.text === 'Add to wallet').onPress());
-  expect(mockAddToWallet).toHaveBeenCalledWith(
-    users[0], {storageIDs: [{storageID: storageIDs[0], storageSystemID: 'system'}]},
-    expect.objectContaining({partialAuthorizationJobIds: ['partial-setup']}),
-  );
-});
-
-test('wallet-only retained storage is added with a fresh check and no destructive transaction prompt', async () => {
-  await showRetainedStorage({
-    status: STORAGE_ACCESS_STATE.WALLET_ONLY, hasCredentials: false,
-  });
-  expect(textContent(view.root)).toContain('App access removed');
-  expect(textContent(view.root)).toContain('without a transaction or fee');
-  expect(button('Remove app access')).toBeUndefined();
-  await act(async () => button('Add to wallet').props.onPress());
-  expect(mockAddToWallet).toHaveBeenCalledWith(
-    users[0], {storageIDs: [{storageID: storageIDs[0], storageSystemID: 'system'}]},
-    expect.objectContaining({assertActive: expect.any(Function), relatedUsers: users}),
-  );
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(mockRevoke).not.toHaveBeenCalled();
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-  expect(textContent(view.root)).toContain('No transaction was needed');
-});
-
-test('wallet-only storage with live credentials requires record cleanup before linking', async () => {
-  await showRetainedStorage({status: STORAGE_ACCESS_STATE.WALLET_ONLY});
-  expect(textContent(view.root)).toContain('App access removed');
-  expect(textContent(view.root)).toContain('Remove the remaining app records');
-  expect(button('Add to wallet')).toBeUndefined();
-  await confirm('Remove app access');
-  expect(mockRemoveStorageAccess).toHaveBeenCalledTimes(1);
-  expect(mockAddToWallet).not.toHaveBeenCalled();
-});
-
-test('manageable storage keeps the existing modify action inside its details', async () => {
-  await showRetainedStorage({});
-  expect(button('Manage identity')).toBeUndefined();
-  expect(button('View identity')).toBeUndefined();
-  const details = view.root.findAllByType('Pressable')
-    .find(node => node.props.accessibilityLabel === 'Storage details');
-  act(() => details.props.onPress());
-  act(() => button('Manage identity').props.onPress());
-  expect(mockParentNavigate).toHaveBeenCalledWith('IdentityManagement', {
-    screen: 'IdentityModify', params: {
-      chain: 'VRSCTEST', identityAddress: storageIDs[0], displayName: app.storage[0].title,
-    },
-  });
-  expect(view.root.findAllByType('VerusIdDetailsModal')).toHaveLength(0);
-});
-
-test.each([
-  [STORAGE_ACCESS_STATE.NEEDS_RECOVERY, 'Wallet cannot manage this identity'],
-  [STORAGE_ACCESS_STATE.UNAVAILABLE, 'Unable to check storage access'],
-])('%s storage provides read-only identity inspection without needing ownership', async (status, label) => {
-  await showRetainedStorage({status, hasCredentials: false});
-  expect(textContent(view.root)).toContain(label);
-  expect(button('Remove app access')).toBeUndefined();
-  expect(button('Add to wallet')).toBeUndefined();
-  const details = view.root.findAllByType('Pressable')
-    .find(node => node.props.accessibilityLabel === 'Storage details');
-  expect(details.props.accessibilityState.expanded).toBe(false);
-  expect(button('Manage identity')).toBeUndefined();
-  expect(button('View identity')).toBeDefined();
-  act(() => button('View identity').props.onPress());
-  const modal = view.root.findByType('VerusIdDetailsModal');
-  expect(modal.props.visible).toBe(true);
-  let definition;
-  let names;
-  await act(async () => {
-    definition = await modal.props.loadVerusId();
-    names = await modal.props.loadFriendlyNames();
-  });
-  expect(definition).toBe(storageDefinition);
-  expect(names).toEqual({[storageIDs[0]]: 'Notes storage 1@'});
-  expect(mockGetIdentity).toHaveBeenCalledTimes(1);
-  expect(mockGetIdentity).toHaveBeenCalledWith('system', storageIDs[0]);
-  expect(mockFriendlyNames).toHaveBeenCalledWith('system', storageDefinition);
-  expect(mockFriendlyNames.mock.calls[0][1]).toBe(definition);
-  expect(mockParentNavigate).not.toHaveBeenCalled();
-  act(() => modal.props.cancel());
-  expect(view.root.findAllByType('VerusIdDetailsModal')).toHaveLength(0);
-  if (status === STORAGE_ACCESS_STATE.UNAVAILABLE) {
-    expect(button('Refresh')).toBeDefined();
-    await act(async () => button('Refresh').props.onPress());
-    expect(mockLoadConnectedApps).toHaveBeenCalledTimes(2);
-  }
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(mockRevoke).not.toHaveBeenCalled();
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-  expect(mockAddToWallet).not.toHaveBeenCalled();
-});
-
-test('a pending identity inspection cannot expose results after the profile changes', async () => {
-  let finishRead;
-  mockGetIdentity.mockImplementationOnce(() => new Promise(resolve => {
-    finishRead = resolve;
-  }));
-  await showRetainedStorage({status: STORAGE_ACCESS_STATE.NEEDS_RECOVERY});
-  act(() => button('View identity').props.onPress());
-  const modal = view.root.findByType('VerusIdDetailsModal');
-  let reading;
-  act(() => { reading = modal.props.loadVerusId(); });
-  const rejected = expect(reading).rejects.toMatchObject({code: 'SESSION_CHANGED'});
-
-  mockState.authentication.sessionEpoch = 2;
-  await act(async () => view.update(screen()));
-  await act(async () => {
-    finishRead({result: storageDefinition, error: null});
-    await rejected;
-  });
-  expect(view.root.findAllByType('VerusIdDetailsModal')).toHaveLength(0);
-  expect(mockFriendlyNames).not.toHaveBeenCalled();
-  expect(mockParentNavigate).not.toHaveBeenCalled();
-  expect(row(app.title)).toBeDefined();
-});
-
-test.each([STORAGE_ACCESS_STATE.SHARED, STORAGE_ACCESS_STATE.WALLET_ONLY])(
-  '%s storage without a managing user remains inspectable without allowing mutation',
-  async status => {
-    await showRetainedStorage({status, users: [], hasCredentials: false});
-    expect(textContent(view.root)).toContain('managing user identity could not be found');
-    expect(button('Remove app access')).toBeUndefined();
-    expect(button('Add to wallet')).toBeUndefined();
-    expect(button('Manage identity')).toBeUndefined();
-    expect(button('View identity')).toBeDefined();
-    act(() => button('View identity').props.onPress());
-    expect(view.root.findByType('VerusIdDetailsModal').props.visible).toBe(true);
-    expect(mockParentNavigate).not.toHaveBeenCalled();
-    expect(mockRevoke).not.toHaveBeenCalled();
-    expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-    expect(mockAddToWallet).not.toHaveBeenCalled();
-  },
-);
-
-test('storage with missing app information has a review route without a fabricated app', async () => {
-  const storage = {
-    ...app.storage[0], status: STORAGE_ACCESS_STATE.UNAVAILABLE,
-    users: [], hasCredentials: false,
-  };
-  mockLoadConnectedApps.mockResolvedValue({apps: [], errors: [], unassignedStorage: [storage]});
-  await mount();
-  expect(textContent(view.root)).toContain('Storage to review');
-  expect(textContent(view.root)).not.toContain('No connected apps');
-  expect(row(app.title)).toBeUndefined();
-  expect(view.root.findAllByType('ListItem')).toHaveLength(1);
-  await open(storage.title);
-  expect(mockInnerNavigation.getState().routes.at(-1).params)
-    .toEqual({storageKey: storage.key});
-  expect(textContent(view.root)).toContain('Unable to check storage access');
-  expect(button('View identity')).toBeDefined();
-  expect(button('Refresh')).toBeDefined();
-  expect(button('Revoke instance')).toBeUndefined();
-  expect(button('Remove app access')).toBeUndefined();
-  expect(button('Add to wallet')).toBeUndefined();
-});
-
-test('an open storage review remains actionable when refresh resolves its app association', async () => {
-  const consoleErrors = jest.spyOn(console, 'error');
-  const storage = {
-    ...app.storage[0], status: STORAGE_ACCESS_STATE.UNAVAILABLE,
-    hasCredentials: false,
-  };
-  mockLoadConnectedApps.mockResolvedValueOnce({
-    apps: [], errors: [], unassignedStorage: [storage],
-  });
-  await mount();
-  await open(storage.title);
-  expect(button('Add to wallet')).toBeUndefined();
-
-  mockLoadConnectedApps.mockResolvedValue({
-    apps: [{
-      ...app, instances: [],
-      storage: [{...storage, status: STORAGE_ACCESS_STATE.WALLET_ONLY}],
-    }],
-    errors: [],
-    unassignedStorage: [],
-  });
-  await refresh();
-  expect(mockInnerNavigation.getState().routes.at(-1).params)
-    .toEqual({storageKey: storage.key});
-  expect(textContent(view.root)).toContain(storage.title);
-  expect(textContent(view.root)).toContain(`Storage used with ${app.title}`);
-  expect(textContent(view.root)).toContain('App access removed');
-  expect(textContent(view.root)).not.toContain('No shared storage');
-  expect(button('Add to wallet').props.disabled).toBe(false);
-  expect(consoleErrors.mock.calls.some(([message]) =>
-    typeof message === 'string' && message.includes('same key'))).toBe(false);
-  await act(async () => button('Add to wallet').props.onPress());
-  expect(mockAddToWallet).toHaveBeenCalledWith(
-    users[0], {storageIDs: [{storageID: storage.storageID, storageSystemID: storage.storageSystemID}]},
-    expect.objectContaining({relatedUsers: users}),
-  );
-  expect(Alert.alert).not.toHaveBeenCalled();
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-});
-
-test('Add to wallet cannot use a callback retained from a previous profile', async () => {
-  await showRetainedStorage({
-    status: STORAGE_ACCESS_STATE.WALLET_ONLY, hasCredentials: false,
-  });
-  const oldAdd = button('Add to wallet').props.onPress;
-  mockState.authentication.sessionEpoch = 2;
-  await act(async () => view.update(screen()));
-  await act(async () => oldAdd());
-  expect(mockAddToWallet).not.toHaveBeenCalled();
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-  expect(row(app.title)).toBeDefined();
-});
-
-test('failed fresh ownership checks show a top error and never fall back to a transaction', async () => {
-  mockAddToWallet.mockRejectedValue(new Error('Storage signing keys changed. Refresh its access.'));
-  await showRetainedStorage({
-    status: STORAGE_ACCESS_STATE.WALLET_ONLY, hasCredentials: false,
-  });
-  await act(async () => button('Add to wallet').props.onPress());
-  const scroll = view.root.findByType('ScrollView');
-  const alert = scroll.findByProps({accessibilityRole: 'alert'});
-  expect(alert).toBe(scroll.children[0]);
-  expect(textContent(alert)).toBe('Storage signing keys changed. Refresh its access.');
-  expect(mockScrollTo).toHaveBeenCalledWith({y: 0, animated: true});
-  expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
-  expect(mockRevoke).not.toHaveBeenCalled();
-  expect(Alert.alert).not.toHaveBeenCalled();
-});
-
-test.each([
-  ['App instances', 'Revoke instance', () => mockRevoke],
-  ['Storage identities', 'Remove app access', () => mockRemoveStorageAccess],
-])('declining the %s removal fee shows no error and leaves nothing pending', async (category, label, action) => {
-  action().mockRejectedValue(
-    Object.assign(new Error('Authorization update cancelled before signing.'), {
-      code: 'AUTHORIZATION_FEES_DECLINED',
-    }),
-  );
-  await mount();
-  await openCategory(category);
-  await confirm(label);
-
-  // The user's own decision is not a failure, and the action is free again.
-  expect(view.root.findByType('ScrollView').props.children).toBeDefined();
-  expect(textContent(view.root)).not.toContain('cancelled before signing');
-  expect(textContent(view.root)).toContain('Removal cancelled. Nothing was sent.');
-  expect(textContent(view.root)).not.toContain('Waiting for confirmation');
-  expect(button(label).props.disabled).toBe(false);
-  expect(button('Cancel removal')).toBeUndefined();
-});
-
-test('other pre-broadcast removal failures are still reported', async () => {
-  mockRevoke.mockRejectedValue(new Error('Credentials changed.'));
-  await mount();
-  await openCategory('App instances');
-  await confirm('Revoke instance');
-  expect(textContent(view.root)).toContain('Credentials changed.');
-  expect(button('Revoke instance').props.disabled).toBe(false);
-});
-
-test.each([
-  ['waiting_for_removal_confirmation', 'waiting for confirmation'],
-  ['ready_for_authorization', 'not completed'],
-])('a %s removal can be cancelled at once from Connected Apps', async (status, notice) => {
-  mockState.authentication.activeAccount = {accountHash: 'alice'};
-  mockState.channelStore_verusid.authorizationJobs = {
-    'old-removal': {id: 'old-removal', kind: 'removal', accountHash: 'alice', status},
-    // Finished or foreign jobs are never listed.
-    done: {id: 'done', kind: 'removal', accountHash: 'alice', status: 'complete'},
-    stopped: {id: 'stopped', kind: 'removal', accountHash: 'alice', status: 'cancelled'},
-    request: {id: 'request', accountHash: 'alice', status: 'received'},
-    other: {id: 'other', kind: 'removal', accountHash: 'bob', status},
-  };
-  await mount();
-  expect(textContent(view.root)).toContain(notice);
-  expect(view.root.findAllByType('Button').filter(
-    node => node.props.children === 'Cancel removal',
-  )).toHaveLength(1);
-
-  // Cancelling does not wait for a running inventory read.
-  let finishLoad;
-  mockLoadConnectedApps.mockReturnValue(new Promise(resolve => {
-    finishLoad = resolve;
-  }));
-  await act(async () => {
-    void view.root.findByType('ScrollView').props.refreshControl.props.onRefresh();
-  });
-  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(2);
-  await act(async () => button('Cancel removal').props.onPress());
-  expect(mockCancelJob).toHaveBeenCalledTimes(1);
-  expect(mockCancelJob.mock.calls[0].slice(0, 2)).toEqual(['old-removal', null]);
-  expect(textContent(view.root)).toContain('Removal cancelled in this wallet.');
-  await act(async () => finishLoad({apps: [app], errors: [], unassignedStorage: []}));
-
-  // The published journal no longer lists it.
-  const {'old-removal': _cancelled, ...remaining} =
-    mockState.channelStore_verusid.authorizationJobs;
-  mockState.channelStore_verusid.authorizationJobs = remaining;
-  await act(async () => view.update(screen()));
-  expect(button('Cancel removal')).toBeUndefined();
-});
-
-test('cancelling a removal submitted in this session frees its row', async () => {
-  mockState.authentication.activeAccount = {accountHash: 'alice'};
-  await mount();
-  await openCategory('App instances');
-  await confirm('Revoke instance');
-  expect(button('Revoke instance').props.disabled).toBe(true);
-
-  mockState.channelStore_verusid.authorizationJobs = {
-    'revoke-job': {
-      id: 'revoke-job', kind: 'removal', accountHash: 'alice',
-      status: 'waiting_for_removal_confirmation',
-    },
-  };
-  await act(async () => view.update(screen()));
-  await act(async () => button('Cancel removal').props.onPress());
-  expect(mockCancelJob.mock.calls[0][0]).toBe('revoke-job');
-  expect(button('Revoke instance').props.disabled).toBe(false);
-  expect(textContent(view.root)).not.toContain('Waiting for confirmation');
+  expect(mockLoadConnectedApps.mock.calls[0][0]).toBe(first);
+  expect(mockLoadConnectedApps.mock.calls[1][0]).toBe(mockInventory);
 });

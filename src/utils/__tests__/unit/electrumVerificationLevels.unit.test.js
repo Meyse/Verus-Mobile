@@ -4,6 +4,7 @@ import {getParsedTransactionId} from '../../api/channels/electrum/transactionId'
 import {electrumRequest, getMerkleRoot, postElectrum} from '../../api/channels/electrum/callCreators';
 import {requestPrivKey} from '../../auth/authBox';
 import {sendRawTx, txPreflight} from '../../api/channels/electrum/requests/pushTx';
+import {clearVerifiedParents} from '../../vrpc/verifiedParentTransaction';
 
 jest.mock('../../api/channels/electrum/callCreators', () => ({
   electrumRequest: jest.fn(),
@@ -26,13 +27,17 @@ const recipient = ECPair.makeRandom({network, rng: size => Buffer.alloc(size, 2)
 const source = wallet.getAddress();
 const user = {keys: {LTC: {electrum: {addresses: [source]}}}};
 
-const previous = new Transaction(network);
-previous.addInput(Buffer.alloc(32), 0);
-previous.addOutput(address.toOutputScript(source, network), 100000);
+const parentOf = (value, index = 0) => {
+  const tx = new Transaction(network);
+  tx.addInput(Buffer.alloc(32), index);
+  tx.addOutput(address.toOutputScript(source, network), value);
+  return tx;
+};
+const previous = parentOf(100000);
 const PARENT_TXID = getParsedTransactionId(previous);
 
+const LIST = 'list:50001:t';
 const PROOF = 'proof:50001:t';
-const HEADER = 'header:50001:t';
 const LOW = {verifyMerkle: false, verifyTxid: false};
 const MID = {verifyMerkle: false, verifyTxid: true};
 const HIGH = {verifyMerkle: true, verifyTxid: true};
@@ -40,9 +45,9 @@ const HIGH = {verifyMerkle: true, verifyTxid: true};
 const coinWith = endpoints => ({id: 'LTC', decimals: 8, fee: 10000, electrum_endpoints: endpoints});
 const requests = method => electrumRequest.mock.calls.filter(call => call[1] === method);
 
-let parentHex;
-let headerFrom;
-let warn;
+let parents;
+let unspent;
+let headerRoot;
 
 const reviewAndSend = async (coin, level) => {
   const settings = {network, defaultFee: coin.fee, ...level};
@@ -54,31 +59,25 @@ const reviewAndSend = async (coin, level) => {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  clearVerifiedParents();
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'error').mockImplementation(() => {});
 
-  parentHex = previous.toHex();
-  // By default every host answers with the header the proof expects.
-  headerFrom = toSkip => ({
-    result: {merkle_root: 'root'},
-    blockHeight: 6,
-    electrumUsed: {ip: toSkip ? 'header' : 'proof'},
-  });
+  parents = {[PARENT_TXID]: previous.toHex()};
+  unspent = [{tx_hash: PARENT_TXID, tx_pos: 0, value: 100000, height: 5}];
+  headerRoot = () => 'root';
 
-  electrumRequest.mockImplementation(async (coin, method, params, toSkip) => {
+  electrumRequest.mockImplementation(async (coin, method, params) => {
     if (method === 'listunspent') {
-      return {result: [{tx_hash: PARENT_TXID, tx_pos: 0, value: 100000, height: 5}], blockHeight: 6};
+      return {result: [...unspent], blockHeight: 6, electrumUsed: {ip: 'list', port: '50001', proto: 't'}};
     }
-    if (method === 'gettransaction') return {result: parentHex};
-    if (method === 'getblockinfo') return headerFrom(toSkip);
+    if (method === 'gettransaction') return {result: parents[params.txid]};
+    if (method === 'getblockinfo') return {result: {merkle_root: headerRoot(params.height)}, blockHeight: 6};
 
     throw new Error(`Unexpected Electrum request ${method}`);
   });
-  getMerkleRoot.mockResolvedValue({
-    result: {index: 1, height: 5, root: 'root'},
-    electrumUsed: {ip: 'proof'},
-  });
+  getMerkleRoot.mockImplementation(async (coin, txid, height) => ({result: {index: 1, height, root: 'root'}}));
   requestPrivKey.mockResolvedValue(wallet.toWIF());
   postElectrum.mockImplementation((_, __, {rawtx}) => Promise.resolve({
     result: getParsedTransactionId(Transaction.fromHex(rawtx, network)),
@@ -91,7 +90,7 @@ afterEach(() => {
 
 describe('Electrum UTXO verification levels', () => {
   it('low: skips previous transactions and still builds and sends', async () => {
-    const {review, sent} = await reviewAndSend(coinWith([PROOF, HEADER]), LOW);
+    const {review, sent} = await reviewAndSend(coinWith([LIST, PROOF]), LOW);
 
     expect(requests('gettransaction')).toHaveLength(0);
     expect(requests('getblockinfo')).toHaveLength(0);
@@ -104,23 +103,40 @@ describe('Electrum UTXO verification levels', () => {
     expect(signed.outs.map(output => output.value)).toEqual([50000, 40000]);
   });
 
-  it('mid: checks every input against its hashed previous transaction using one server', async () => {
-    const {review, sent} = await reviewAndSend(coinWith([PROOF]), MID);
+  it('mid: hashes the previous transaction once and does not fetch it again to send', async () => {
+    const {review, sent} = await reviewAndSend(coinWith([LIST]), MID);
 
-    // Once for the review and once when the payment is rebuilt for signing.
-    expect(requests('gettransaction')).toHaveLength(2);
+    // The payment is rebuilt for signing from a new listing and the parent verified at review.
+    expect(requests('listunspent')).toHaveLength(2);
+    expect(requests('gettransaction')).toHaveLength(1);
     expect(requests('getblockinfo')).toHaveLength(0);
     expect(getMerkleRoot).not.toHaveBeenCalled();
     expect(review.params.inputs[0]).toMatchObject({verifiedTxid: true, verifiedValueSats: 100000, verifiedMerkle: false});
     expect(sent.result).toMatchObject({value: '0.0005', utxoCrossChecked: false});
   });
 
+  it.each([MID, HIGH])('verifies only the inputs selected for the payment (%j)', async level => {
+    // Two further outputs, with their own parents, that the payment does not need.
+    for (const index of [1, 2]) {
+      const other = parentOf(100000, index);
+      parents[getParsedTransactionId(other)] = other.toHex();
+      unspent.push({tx_hash: getParsedTransactionId(other), tx_pos: 0, value: 100000, height: 5});
+    }
+
+    const {review} = await reviewAndSend(coinWith([LIST, PROOF]), level);
+
+    expect(review.params.inputs).toHaveLength(1);
+    expect(requests('gettransaction')).toEqual([
+      [expect.anything(), 'gettransaction', {txid: review.params.inputs[0].txid}],
+    ]);
+    // The proof is repeated when the payment is rebuilt for signing. Parents are not.
+    expect(getMerkleRoot).toHaveBeenCalledTimes(level.verifyMerkle ? 2 : 0);
+    expect(getMerkleRoot.mock.calls.every(call => call[1] === review.params.inputs[0].txid)).toBe(true);
+  });
+
   it('mid: fails when the previous transaction does not hash to the listed txid', async () => {
-    const other = new Transaction(network);
-    other.addInput(Buffer.alloc(32), 1);
-    other.addOutput(address.toOutputScript(source, network), 100000);
-    parentHex = other.toHex();
-    const coin = coinWith([PROOF]);
+    parents[PARENT_TXID] = parentOf(100000, 1).toHex();
+    const coin = coinWith([LIST]);
 
     await expect(
       txPreflight(coin, user, recipient, BigNumber('0.0005'), {network, defaultFee: coin.fee, ...MID}, 'electrum'),
@@ -128,51 +144,68 @@ describe('Electrum UTXO verification levels', () => {
     expect(postElectrum).not.toHaveBeenCalled();
   });
 
-  it('high: cross-checks the Merkle proof against a header from a second host', async () => {
-    const coin = coinWith([PROOF, 'proof:50002:s', HEADER]);
+  it.each([90000, 110000])('mid: fails when the listed value %d differs from the hashed previous output', async value => {
+    unspent[0].value = value;
+    const coin = coinWith([LIST]);
+
+    await expect(
+      txPreflight(coin, user, recipient, BigNumber('0.0005'), {network, defaultFee: coin.fee, ...MID}, 'electrum'),
+    ).rejects.toThrow('does not match the hash-verified previous transaction');
+  });
+
+  it('high: checks a Merkle proof from another server against the block header', async () => {
+    const coin = coinWith([LIST, PROOF]);
     const {review, sent} = await reviewAndSend(coin, HIGH);
 
-    expect(requests('gettransaction')).toHaveLength(2);
-    for (const call of requests('getblockinfo')) {
-      expect(call).toEqual([coin, 'getblockinfo', expect.objectContaining({height: 5}), [PROOF, 'proof:50002:s']]);
-    }
+    expect(requests('gettransaction')).toHaveLength(1);
+    expect(getMerkleRoot).toHaveBeenLastCalledWith(coin, PARENT_TXID, 5, [LIST]);
     expect(review.params.inputs[0]).toMatchObject({verifiedTxid: true, verifiedMerkle: true});
-    expect(review.params).toMatchObject({utxoVerified: true, utxoCrossCheckDegraded: false});
+    expect(review.params.utxoVerified).toBe(true);
     expect(sent.result).toMatchObject({value: '0.0005', utxoCrossChecked: true});
-    expect(warn).not.toHaveBeenCalled();
   });
 
   it.each([
-    ['only one host is configured', [PROOF]],
-    ['the second host cannot be reached', [PROOF, HEADER]],
-  ])('high: still sends with single-server verification when %s', async (_, endpoints) => {
-    headerFrom = toSkip => {
+    ['only one host is configured', [LIST]],
+    ['the second host cannot be reached', [LIST, PROOF]],
+  ])('high: still verifies and sends with one server when %s', async (_, endpoints) => {
+    getMerkleRoot.mockImplementation(async (coin, txid, height, toSkip) => {
       if (toSkip) throw new Error('No valid server found out of options provided');
-      return {result: {merkle_root: 'root'}, blockHeight: 6, electrumUsed: {ip: 'proof'}};
-    };
+      return {result: {index: 1, height, root: 'root'}};
+    });
 
     const {review, sent} = await reviewAndSend(coinWith(endpoints), HIGH);
 
-    // The inputs are hash-verified, but nothing claims a cross-check happened.
-    expect(review.params.inputs[0]).toMatchObject({
-      verifiedTxid: true,
-      verifiedValueSats: 100000,
-      verifiedMerkle: false,
-      merkleSingleServer: true,
-    });
-    expect(review.params).toMatchObject({utxoVerified: false, utxoCrossCheckDegraded: true});
+    expect(review.params.inputs[0]).toMatchObject({verifiedTxid: true, verifiedValueSats: 100000, verifiedMerkle: true});
     expect(postElectrum).toHaveBeenCalledTimes(1);
-    expect(sent.result).toMatchObject({value: '0.0005', utxoCrossChecked: false});
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('single electrum server'));
+    expect(sent.result).toMatchObject({value: '0.0005'});
   });
 
-  it('high: fails when the second host returns a conflicting header', async () => {
-    headerFrom = toSkip => ({
-      result: {merkle_root: toSkip ? 'conflicting-root' : 'root'},
-      blockHeight: 6,
-      electrumUsed: {ip: toSkip ? 'header' : 'proof'},
+  it('high: replaces a selected input whose proof does not match its header', async () => {
+    const other = parentOf(100000, 1);
+    const otherId = getParsedTransactionId(other);
+    parents[otherId] = other.toHex();
+    unspent.push({tx_hash: otherId, tx_pos: 0, value: 100000, height: 7});
+    const coin = coinWith([LIST, PROOF]);
+    const settings = {network, defaultFee: coin.fee, ...HIGH};
+
+    // Whichever input is selected first fails. The other one then pays.
+    let rejectedHeight;
+    getMerkleRoot.mockImplementation(async (_, txid, height) => {
+      rejectedHeight ??= height;
+      return {result: {index: 1, height, root: 'root'}};
     });
-    const coin = coinWith([PROOF, HEADER]);
+    headerRoot = height => (height === rejectedHeight ? 'conflicting-root' : 'root');
+
+    const {result: review} = await txPreflight(coin, user, recipient, BigNumber('0.0005'), settings, 'electrum');
+    expect(review.params.inputs).toHaveLength(1);
+    expect(review.params.inputs[0]).toMatchObject({verifiedMerkle: true});
+    expect(getMerkleRoot).toHaveBeenCalledTimes(2);
+    expect(getMerkleRoot.mock.calls[0][1]).not.toBe(getMerkleRoot.mock.calls[1][1]);
+  });
+
+  it('high: fails when the header contradicts the proof', async () => {
+    headerRoot = () => 'conflicting-root';
+    const coin = coinWith([LIST, PROOF]);
     const settings = {network, defaultFee: coin.fee, ...HIGH};
 
     const review = await txPreflight(coin, user, recipient, BigNumber('0.0005'), settings, 'electrum');
@@ -183,21 +216,7 @@ describe('Electrum UTXO verification levels', () => {
       ...settings, toAddress: recipient, fromAddress: source, value: '0.0005', fee: '0.0001',
     })).rejects.toThrow('No spendable funds found');
 
-    // The conflicting answer is never replaced by the proof server's own header.
-    expect(requests('getblockinfo').every(call => call[3] != null)).toBe(true);
     expect(requestPrivKey).not.toHaveBeenCalled();
-    expect(postElectrum).not.toHaveBeenCalled();
-  });
-
-  it('high: fails when the only reachable server contradicts its own proof', async () => {
-    headerFrom = () => ({result: {merkle_root: 'other-root'}, blockHeight: 6, electrumUsed: {ip: 'proof'}});
-    const coin = coinWith([PROOF]);
-
-    const review = await txPreflight(
-      coin, user, recipient, BigNumber('0.0005'), {network, defaultFee: coin.fee, ...HIGH}, 'electrum',
-    );
-
-    expect(review.err).toBe(true);
     expect(postElectrum).not.toHaveBeenCalled();
   });
 });

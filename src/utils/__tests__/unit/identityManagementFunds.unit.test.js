@@ -6,6 +6,9 @@ import {BigNumber as BN, CurrencyValueMap, DEST_ID, DEST_PKH, EVALS, Identity, I
   IdentityReservationScript, IdentityScript, NameReservation, SmartTransactionScript,
   TokenOutput, TransferDestination, TxDestination, fromBase58Check, nameAndParentAddrToIAddr, toBase58Check} from 'verus-typescript-primitives';
 import {addIdentityAmounts, assertIdentityFundingSource, identityOutputAmounts, readIdentityFunds} from '../../identityManagement/identityFunds';
+import {clearVerifiedParents} from '../../vrpc/verifiedParentTransaction';
+
+beforeEach(() => clearVerifiedParents());
 
 const SYSTEM = nameAndParentAddrToIAddr('VRSCTEST');
 const SUBJECT = nameAndParentAddrToIAddr('alice', SYSTEM);
@@ -158,6 +161,15 @@ test.each(['identity', 'identities'])('binds fee inputs to the payer while exemp
 });
 
 describe('complete identity fund snapshots', () => {
+  test('reads the index again but reuses the parent already verified this session', async () => {
+    const f = fixture([payment({[SYSTEM]: '123'})]);
+    await f.read();
+    const actual = await f.read();
+    expect(stringify(actual.balances)).toEqual({[SYSTEM]: '123'});
+    expect(f.endpoint.getAddressUtxos).toHaveBeenCalledTimes(2);
+    expect(f.endpoint.getRawTransaction).toHaveBeenCalledTimes(1);
+  });
+
   test('includes tagged native and reserve receipts in the verified identity balance', async () => {
     const f = fixture([payment({[SYSTEM]: '123'}, SUBJECT, true), payment({[TOKEN]: '9007199254740993'}, SUBJECT, true)]);
     const actual = await f.read();

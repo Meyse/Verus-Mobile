@@ -13,22 +13,45 @@ jest.mock('../../appAuthorization/credentials', () => ({
   loadAuthorizationCredentials: (...args) => mockLoadCredentials(...args),
 }));
 jest.mock('../../appAuthorization/storageManagement', () => ({
-  listAuthorizationStorageAccess: (...args) => mockListStorage(...args),
+  // Tests return the rows; record problems ride along as `rows.problems`.
+  listAuthorizationStorageAccess: async (...args) => {
+    const rows = await mockListStorage(...args);
+    return {storage: rows, problems: rows.problems || []};
+  },
   inspectAuthorizationStorageAccess: (...args) => mockInspectStorage(...args),
 }));
+let mockChain = {receipts: {}, grant: false};
 jest.mock('../../appAuthorization/jobs', () => ({
   assertAuthorizationContext: context => context.assertActive?.(),
   loadAuthorizationJobs: (...args) => mockLoadJobs(...args),
+  authorizationChainState: () => mockChain,
 }));
+const mockReadScope = jest.fn((context, action) => action(context));
 jest.mock('../../appAuthorization/controls', () => ({
   authorizationSource: systemID => ({systemID}),
-  withAuthorizationReadScope: (context, action) => action(context),
+  withAuthorizationReadScope: (...args) => mockReadScope(...args),
 }));
-jest.mock('../../api/channels/verusid/requests/getFriendlyNameMap', () => ({
-  getFriendlyNameMap: (...args) => mockNames(...args),
+// One batched name read per system, recorded as (systemID, addresses).
+jest.mock('../../vrpc/vrpcInterface', () => ({
+  __esModule: true,
+  default: {
+    getEndpoint: systemID => ({
+      requestMany: requests =>
+        mockNames(systemID, requests.map(request => request.nameOrAddress)),
+    }),
+  },
 }));
 
-const {loadConnectedApps} = require('../../appAuthorization/connectedApps');
+const {
+  invalidateConnectedApps,
+  loadConnectedApps,
+} = require('../../appAuthorization/connectedApps');
+const named = address => ({
+  result: {
+    fullyqualifiedname: `${address}@`,
+    identity: {identityaddress: address},
+  },
+});
 const {STORAGE_ACCESS_STATE} = require('../../appAuthorization/constants');
 const context = {network: 'testnet', assertActive: jest.fn()};
 const alice = {identityID: 'alice', systemID: 'chain', title: 'Alice@'};
@@ -73,6 +96,7 @@ const view = (grants = [], relationships = []) => ({
   rootSystemID: 'chain',
   grants,
   relationships,
+  unreadable: [],
 });
 
 beforeEach(() => {
@@ -93,10 +117,8 @@ beforeEach(() => {
   mockLoadJobs.mockReset().mockResolvedValue({});
   mockNames
     .mockReset()
-    .mockImplementation(async (_system, _identity, addresses, {names}) => {
-      for (const address of addresses) names[address] = `${address}@`;
-      return names;
-    });
+    .mockImplementation(async (_system, addresses) => addresses.map(named));
+  invalidateConnectedApps();
 });
 
 test('groups apps across user identities and deduplicates delegates and shared storage', async () => {
@@ -139,7 +161,7 @@ test('groups apps across user identities and deduplicates delegates and shared s
   expect(mockLoadCredentials).toHaveBeenCalledTimes(2);
   expect(mockListStorage).toHaveBeenCalledWith(
     {identityID: alice.identityID, systemID: alice.systemID},
-    context,
+    expect.objectContaining({network: context.network}),
     expect.objectContaining({grants: expect.any(Array)}),
   );
   expect(mockNames).toHaveBeenCalledTimes(1);
@@ -187,9 +209,11 @@ test('one app groups same-address delegates from different systems and resolves 
   mockLoadCredentials.mockImplementation(async user =>
     view([grant('notes', 'desktop', user.identityID, user.systemID, 'app-chain')]),
   );
-  mockNames.mockImplementation(async (systemID, _, addresses, {names}) => {
-    for (const address of addresses) names[address] = `${address}.${systemID}@`;
-  });
+  mockNames.mockImplementation(async (systemID, addresses) =>
+    addresses.map(address => named(`${address}.${systemID}`)).map((item, index) => ({
+      result: {...item.result, identity: {identityaddress: addresses[index]}},
+    })),
+  );
 
   const {apps, errors} = await loadConnectedApps([alice, remoteUser], context);
 
@@ -203,7 +227,7 @@ test('one app groups same-address delegates from different systems and resolves 
       {key: 'other-chain:desktop', title: 'desktop.other-chain@', users: [remoteUser]},
     ],
   });
-  expect(mockNames.mock.calls.map(([systemID, , addresses]) => [systemID, addresses])).toEqual([
+  expect(mockNames.mock.calls.map(([systemID, addresses]) => [systemID, addresses])).toEqual([
     ['app-chain', ['notes']],
     ['chain', ['desktop']],
     ['other-chain', ['desktop']],
@@ -248,7 +272,6 @@ test('storage removal carries every owner across apps while delegates keep their
 
 test.each([
   {appId: 'notes', appSystemId: 'chain', systemId: 'chain', grantID: 'old-grant'},
-  {targets: {appID: 'notes', appSystemID: 'chain', delegateID: 'desktop', grantIDs: ['old-grant']}},
 ])(
   'keeps storage under its app after revocation using display-only journal context',
   async saved => {
@@ -353,15 +376,16 @@ test('partially completed remote storage stays manageable by the chain-qualified
 });
 
 test.each([
-  ['confirmed storage only', true, true, undefined, 'chain:alice', true],
-  ['unconfirmed storage', true, false, undefined, 'chain:alice', false],
+  ['storage update broadcast', true, true, undefined, 'chain:alice', true],
+  ['no storage update', true, false, undefined, 'chain:alice', false],
   ['different storage update', false, true, undefined, 'chain:alice', false],
-  ['grant signed and unconfirmed', true, true, 'prepared', 'chain:alice', true],
+  ['grant broadcast and unconfirmed', true, true, 'pending', 'chain:alice', true],
   ['grant already confirmed', true, true, 'confirmed', 'chain:alice', false],
   ['different registry owner', true, true, undefined, 'elsewhere:alice', false],
-])('an unlinked user can manage a partial setup only for its confirmed storage change (%s)', async (
-  _label, matchingUpdate, confirmed, grantStatus, owner, actionable,
+])('an unlinked user can manage a partial setup only for its storage update on another chain (%s)', async (
+  _label, matchingUpdate, broadcast, grantStatus, owner, actionable,
 ) => {
+  mockChain = {receipts: {}, grant: grantStatus === 'confirmed'};
   const storageSystemID = 'storage-chain';
   mockLoadJobs.mockResolvedValue({
     partial: {
@@ -371,19 +395,14 @@ test.each([
       appId: 'notes',
       appSystemId: 'app-chain',
       systemId: 'chain',
-      storageBindings: [{storageID: 'storage', storageSystemID}],
-      transactions: {
-        [`storage-${storageSystemID}`]: {txid: 'storage-tx'},
-        ...(grantStatus ? {grant: {txid: 'grant-tx'}} : {}),
-      },
-      grantConfirmed: grantStatus === 'confirmed',
-      authorizationPlan: {
-        foreignStorageUpdates: [{
-          systemID: storageSystemID,
-          updates: [{identityID: matchingUpdate ? 'storage' : 'other-storage'}],
-        }],
-      },
-      managedStorageSystems: confirmed ? [storageSystemID] : [],
+      storageBindings: [{
+        storageID: 'storage',
+        storageSystemID: matchingUpdate ? storageSystemID : 'chain',
+      }],
+      receipts: [
+        ...(broadcast ? [{txid: 'storage-tx', systemId: storageSystemID}] : []),
+        ...(grantStatus ? [{txid: 'grant-tx', systemId: 'chain'}] : []),
+      ],
     },
   });
   const result = await loadConnectedApps([{
@@ -409,7 +428,6 @@ test.each([
 
 test.each([
   {storageBindings: [{storageID: 'storage'}]},
-  {targets: {storage: [{storageID: 'storage', storageSystemID: 'chain'}]}},
 ])(
   'retains an app for local storage after all portable records were removed',
   async saved => {
@@ -536,17 +554,11 @@ test('does not describe retained app approvals as absent when the user records c
 
   expect(result.apps[0].approvalUnknown).toBe(true);
   expect(result.apps[0].storage).toHaveLength(1);
-  // An unreadable owner is a warning. It never disables removal.
-  expect(result.errors[0].blocksRemoval).toBe(false);
-  expect(result.errors[0].removalWarning).toContain('will not be cleaned up');
-  expect(result.apps[0].storage[0]).toMatchObject({
-    users: [alice],
-    unreadUsers: [alice],
-    removalWarning: expect.stringContaining('Alice@'),
-  });
+  expect(result.errors[0].message).toContain('Alice@: RPC unavailable');
+  expect(result.apps[0].storage[0].users).toEqual([alice]);
 });
 
-test('lists readable owners first so removal runs as an identity whose records can be read', async () => {
+test('lists every owner of shared storage, including one whose records cannot be read', async () => {
   const aaron = {identityID: 'aaron', systemID: 'chain', title: 'Aaron@'};
   mockLoadCredentials.mockImplementation(async user => {
     if (user.identityID === aaron.identityID) throw new Error('Identity revoked');
@@ -562,13 +574,14 @@ test('lists readable owners first so removal runs as an identity whose records c
     context,
   );
 
-  expect(result.errors.every(failure => !failure.blocksRemoval)).toBe(true);
-  expect(result.apps[0].storage[0].users).toEqual([bob, aaron]);
-  expect(result.apps[0].storage[0].unreadUsers).toEqual([aaron]);
+  expect(result.errors).toEqual([
+    expect.objectContaining({user: aaron, message: expect.stringContaining('Identity revoked')}),
+  ]);
+  expect(result.apps[0].storage[0].users).toEqual([aaron, bob]);
   expect(result.apps[0].instances[0].users).toEqual([bob]);
 });
 
-test('reads tolerantly and reports undecodable entries and bad records without blocking removal', async () => {
+test('reports undecodable entries and bad records while listing what was read', async () => {
   const loaded = view([grant()], [{...storage(), recordProblem: 'Conflicting records.'}]);
   loaded.unreadable = [{stage: 'decryption', reason: 'Authentication failed'}];
   loaded.relationships.problems = [{message: 'Conflicting records.'}];
@@ -578,16 +591,14 @@ test('reads tolerantly and reports undecodable entries and bad records without b
 
   expect(mockLoadCredentials).toHaveBeenCalledWith(
     {identityID: alice.identityID, systemID: alice.systemID},
-    context,
-    {tolerateUnreadable: true},
+    expect.objectContaining({displayOnly: true}),
   );
   expect(result.apps[0].instances).toHaveLength(1);
-  expect(result.apps[0].storage[0].removalWarning).toBe('Conflicting records.');
+  expect(result.apps[0].storage[0].recordProblem).toBe('Conflicting records.');
   expect(result.errors).toEqual([
     expect.objectContaining({
       user: alice,
-      blocksRemoval: false,
-      removalWarning: expect.stringMatching(
+      message: expect.stringMatching(
         /1 stored app record could not be read.*Conflicting records\..*can still be removed/,
       ),
     }),
@@ -697,30 +708,6 @@ test('propagates profile changes while inspecting retained storage', async () =>
   );
 });
 
-test('retains the app association for each user in a grouped instance revocation', async () => {
-  mockListStorage.mockResolvedValue([{...storage(), appID: undefined}]);
-  mockLoadJobs.mockResolvedValue({
-    saved: {
-      network: context.network,
-      selectedIdentity: alice,
-      systemId: 'chain',
-      targets: {
-        appID: 'notes',
-        appSystemID: 'chain',
-        delegateID: 'desktop',
-        grantIDs: ['grant'],
-        users: [alice, bob],
-      },
-    },
-  });
-
-  const result = await loadConnectedApps([bob], context);
-
-  expect(result.errors).toEqual([]);
-  expect(result.apps[0].instances).toEqual([]);
-  expect(result.apps[0].storage[0].users).toEqual([bob]);
-});
-
 test.each([
   {network: 'mainnet'},
   {selectedIdentity: bob},
@@ -788,9 +775,7 @@ test('keeps unrelated app rows when one linked identity cannot be read', async (
     {
       user: alice,
       message:
-        'Alice@: RPC unavailable Its app records will not be cleaned up when app access is removed.',
-      removalWarning: expect.stringContaining('could not be read'),
-      blocksRemoval: false,
+        'Alice@: RPC unavailable Its approvals and storage are not shown.',
     },
   ]);
 });
@@ -830,7 +815,6 @@ test('continues using live approvals if saved display history cannot be read', a
 
   expect(result.apps[0].appID).toBe('notes');
   expect(result.errors[0].message).toContain('Journal unavailable');
-  expect(result.errors[0].blocksRemoval).toBe(true);
 });
 
 test('never suppresses a session change while reading another user', async () => {
@@ -840,7 +824,6 @@ test('never suppresses a session change while reading another user', async () =>
   mockLoadCredentials.mockRejectedValue(changed);
 
   await expect(loadConnectedApps([alice, bob], context)).rejects.toBe(changed);
-  expect(mockLoadCredentials).toHaveBeenCalledTimes(1);
 });
 
 test('rechecks the active profile after asynchronous name resolution', async () => {
@@ -869,7 +852,6 @@ test('keeps discovered access available when display name lookup fails', async (
   expect(result.errors[0].message).toContain(
     'identity names could not be loaded',
   );
-  expect(result.errors[0].blocksRemoval).not.toBe(true);
 });
 
 test('ordinary linked identities without a credential channel do not block app management', async () => {
@@ -926,7 +908,83 @@ test('keeps storage manageable when a grant’s identity history cannot be resol
     storage: [expect.objectContaining({storageID: 'storage', users: [alice]})],
   });
   expect(result.errors[0]).toMatchObject({
-    blocksRemoval: false,
     message: expect.stringContaining('Refresh to identify'),
   });
+});
+
+test('resolves every name with one batched, deduplicated read per system', async () => {
+  mockLoadCredentials.mockImplementation(async () =>
+    view(
+      [grant('notes', 'desktop'), grant('notes', 'phone'), grant('calendar', 'desktop')],
+      [storage('notes', 'storage'), storage('calendar', 'storage')],
+    ),
+  );
+
+  const result = await loadConnectedApps([alice, bob], context);
+
+  expect(result.errors).toEqual([]);
+  expect(mockNames).toHaveBeenCalledTimes(1);
+  expect(mockNames.mock.calls[0][0]).toBe('chain');
+  expect([...mockNames.mock.calls[0][1]].sort()).toEqual(
+    ['calendar', 'desktop', 'notes', 'phone', 'storage'],
+  );
+});
+
+test('reuses the inventory for the same account and identities until it is refreshed or invalidated', async () => {
+  mockLoadCredentials.mockResolvedValue(view([grant()], [storage()]));
+  const scoped = {...context, sessionScope: {accountHash: 'alice', sessionEpoch: 1}};
+
+  const first = await loadConnectedApps([alice], scoped);
+  expect(await loadConnectedApps([alice], scoped)).toBe(first);
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(1);
+  expect(mockNames).toHaveBeenCalledTimes(1);
+
+  // Another identity list, another account, a refresh and a completed action
+  // each read again.
+  await loadConnectedApps([alice, bob], scoped);
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(3);
+  await loadConnectedApps([alice, bob], {...scoped, sessionScope: {accountHash: 'bob', sessionEpoch: 1}});
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(5);
+  await loadConnectedApps([alice], scoped);
+  await loadConnectedApps([alice], scoped, {fresh: true});
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(7);
+  await loadConnectedApps([alice], scoped);
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(7);
+  invalidateConnectedApps();
+  await loadConnectedApps([alice], scoped);
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(8);
+
+  // After a minute, and after a saved request progressed, it is read again.
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 61000);
+  try {
+    await loadConnectedApps([alice], scoped);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(9);
+  mockLoadJobs.mockResolvedValue({saved: {id: 'saved', revision: 2, network: 'other'}});
+  await loadConnectedApps([alice], scoped);
+  expect(mockLoadCredentials).toHaveBeenCalledTimes(10);
+});
+
+test('a result with a failed read is never reused', async () => {
+  mockLoadCredentials.mockRejectedValueOnce(new Error('RPC unavailable'));
+  expect((await loadConnectedApps([alice], context)).errors).toHaveLength(1);
+  mockLoadCredentials.mockResolvedValue(view([grant()]));
+  expect((await loadConnectedApps([alice], context)).apps).toHaveLength(1);
+});
+
+test('reads the inventory in display-only scopes and adjusts wallet links outside them', async () => {
+  mockLoadCredentials.mockResolvedValue(view([grant()], [storage()]));
+
+  await loadConnectedApps([alice], context);
+
+  // One phase for the identity's records, one for the storage rows.
+  expect(mockReadScope).toHaveBeenCalledTimes(2);
+  for (const [scope] of mockReadScope.mock.calls)
+    expect(scope.displayOnly).toBe(true);
+  expect(mockInspectStorage.mock.calls[0][1].displayOnly).toBe(true);
+  // Listing storage can mark an identity as storage in this wallet, so it
+  // never runs on display-only reads.
+  expect(mockListStorage.mock.calls[0][1].displayOnly).toBeUndefined();
 });

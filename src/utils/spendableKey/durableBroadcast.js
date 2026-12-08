@@ -498,21 +498,12 @@ export const broadcastPendingTransactions = async ({
       }
     }
 
-    // Recheck the reviewed transaction immediately before marking the attempt.
-    if (beforeSend) await beforeSend(transaction, currentBroadcast);
-
-    await validatePendingTransaction(
-      transaction,
-      identityContext,
-      true,
-      resumeSavedTransactions,
-    );
-
     transaction = {...transaction, broadcastAttempted: true};
     currentBroadcast = replaceTransaction(currentBroadcast, index, transaction);
     await persistPendingBroadcast(currentBroadcast);
 
-    // Persistence may involve authentication. Validate again after it returns.
+    // Persistence may involve authentication, so the reviewed transaction is
+    // rechecked once, after it returns and immediately before the handoff.
     if (beforeSend) await beforeSend(transaction, currentBroadcast);
 
     await validatePendingTransaction(

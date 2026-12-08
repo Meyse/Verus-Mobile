@@ -15,7 +15,7 @@ import {
 } from 'verus-typescript-primitives';
 import {preflightCurrencyTransfer} from '../../api/channels/vrpc/requests/preflight';
 import {getAddressBalances} from '../../api/channels/vrpc/requests/getAddressBalances';
-import {getSpendableUtxos, getVerifiedFundingUtxos} from '../../api/channels/vrpc/requests/getAddressUtxos';
+import {getSpendableUtxos} from '../../api/channels/vrpc/requests/getAddressUtxos';
 import VrpcProvider from '../../vrpc/vrpcInterface';
 import {getInfo} from '../../api/channels/vrpc/requests/getInfo';
 import {fundRawTransaction} from '../../api/channels/vrpc/requests/fundRawTransaction';
@@ -333,24 +333,16 @@ describe('RPC currency transfer intent validation', () => {
     expect(fundRawTransaction).not.toHaveBeenCalled();
   });
 
-  it('reads one raw transaction for multiple selected outputs and uses the on-chain amounts', async () => {
-    const sourceTx = new Transaction(networks.verus);
-    sourceTx.addInput(Buffer.alloc(32, 2), 0);
-    sourceTx.addOutput(address.toOutputScript(SOURCE, networks.verus), 20000);
-    sourceTx.addOutput(address.toOutputScript(SOURCE, networks.verus), 30000);
-    getRawTransaction.mockResolvedValue({result: sourceTx.toHex()});
+  it('reads amounts from the signed script and fetches no previous transaction', async () => {
+    // The index reports a reserve balance that the plain script does not carry.
+    getSpendableUtxos.mockResolvedValue([{...INPUT, currencyvalues: {[TOKEN]: '1'}}]);
 
-    const candidates = [0, 1].map(outputIndex => ({
-      ...INPUT,
-      txid: sourceTx.getId(),
-      outputIndex,
-      currencyvalues: {[TOKEN]: '1'},
-    }));
+    const result = await preflightCurrencyTransfer(COIN, CHANNEL, ACCOUNT, prepareRpc('gateway'));
 
-    const verified = await getVerifiedFundingUtxos(SYSTEM, candidates, SOURCE);
-    expect(verified.map(input => input.satoshis)).toEqual([20000, 30000]);
-    expect(verified.map(input => input.currencyvalues)).toEqual([{}, {}]);
-    expect(getRawTransaction).toHaveBeenCalledTimes(1);
+    expect(result.err).toBe(false);
+    expect(result.result.inputs).toEqual([expect.objectContaining({satoshis: INPUT.satoshis, currencyvalues: {}})]);
+    expect(result.result.validation.in).toEqual({[SYSTEM]: String(INPUT.satoshis)});
+    expect(getRawTransaction).not.toHaveBeenCalled();
   });
 
   it('rejects change short of the approved parent fee even when the recipient output matches', async () => {
@@ -366,12 +358,13 @@ describe('RPC currency transfer intent validation', () => {
     expect(result).toMatchObject({err: true, result: expect.stringMatching(/approved fee/)});
   });
 
-  it('authenticates the actual funding address even when index metadata names the payer', async () => {
+  it('checks the signed script for the funding address even when index metadata names the payer', async () => {
     const otherParent = new Transaction(networks.verus);
     otherParent.addInput(Buffer.alloc(32, 2), 0);
     otherParent.addOutput(address.toOutputScript(REFUND, networks.verus), INPUT.satoshis);
-    getSpendableUtxos.mockResolvedValue([{...INPUT, txid: otherParent.getId(), address: SOURCE}]);
-    getRawTransaction.mockResolvedValue({result: otherParent.toHex()});
+    getSpendableUtxos.mockResolvedValue([{
+      ...INPUT, txid: otherParent.getId(), address: SOURCE, script: otherParent.outs[0].script.toString('hex'),
+    }]);
     fundRawTransaction.mockImplementation(async (_system, hex) => {
       const tx = Transaction.fromHex(hex, networks.verus);
       tx.addInput(Buffer.from(otherParent.getId(), 'hex').reverse(), 0);
@@ -380,7 +373,6 @@ describe('RPC currency transfer intent validation', () => {
 
     const result = await preflightCurrencyTransfer(COIN, CHANNEL, ACCOUNT, prepareRpc('gateway'));
     expect(result).toMatchObject({err: true, result: expect.stringMatching(/destination/)});
-    expect(getRawTransaction).toHaveBeenCalledTimes(1);
   });
 
   it('still rejects changes introduced during funding after intent validation passes', async () => {

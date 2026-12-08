@@ -4,7 +4,7 @@ import {
   identityOutputAmounts,
   isEmptyIdentityMetadata,
 } from '../identityManagement/identityFunds';
-import {captureIdentityUpdateContext, assertIdentityUpdateContext, validateIdentityUpdateContext, assertIdentityUpdateSigningAuthority} from '../identityUpdate/verifiedSubmission';
+import {captureIdentityUpdateContext, assertIdentityUpdateContext, validateIdentityUpdateContext, inspectIdentityUpdateContext} from '../identityUpdate/verifiedSubmission';
 import {Buffer} from 'buffer';
 import {entropyToMnemonic} from 'bip39';
 import {
@@ -44,7 +44,7 @@ import {
   getFundingPrevouts,
   getSpendableUtxos,
   getUsedUtxos,
-  getVerifiedFundingUtxos,
+  getSignedFundingUtxos,
   getTransaction,
 } from '../api/channels/vrpc/callCreators';
 import {getIdentity} from '../api/channels/verusid/callCreators';
@@ -1775,7 +1775,7 @@ const buildCurrencyFundingTransaction = async ({
 
   if (fundRes.error) throw new Error(fundRes.error.message);
 
-  const inputs = await getVerifiedFundingUtxos(
+  const inputs = getSignedFundingUtxos(
     group.systemId,
     getUsedUtxos(fundRes.result.hex, fundingUtxos),
     sourceAddress,
@@ -2136,27 +2136,20 @@ const prepareGiftCardFundingBroadcast = async (preflightPlan, context) => {
       assertIdentityUpdateContext(context);
       const spendingKey = await requestPrivKey(transaction.signingCoinId, VRPC);
       assertIdentityUpdateContext(context);
-      let activeHeight = await validateIdentityUpdateContext({...context, systemId: transaction.systemId}, {
-        hex: transaction.txHex, utxos: transaction.inputs, fundingApproval: transaction.fundingApproval,
-      });
-      verifyPendingIdentityFunding(transaction, {chainId: transaction.systemId, nextBlockHeight: activeHeight + 1});
       const keys = transaction.inputs.map(() => [spendingKey]);
-      identitySnapshots = await assertIdentityUpdateSigningAuthority({...context, systemId: transaction.systemId}, {
+      // One read group checks the live state and resolves the signing authorities.
+      const inspected = await inspectIdentityUpdateContext({...context, systemId: transaction.systemId}, {
         hex: transaction.txHex, utxos: transaction.inputs, fundingApproval: transaction.fundingApproval,
-      }, keys);
-
-      // Authority inspection performs network reads. Refresh the active height
-      // and bind those authority snapshots immediately before signing.
-      activeHeight = await validateIdentityUpdateContext({...context, systemId: transaction.systemId, identitySnapshots}, {
-        hex: transaction.txHex, utxos: transaction.inputs, fundingApproval: transaction.fundingApproval,
-      });
+      }, {keys});
+      identitySnapshots = inspected.identitySnapshots;
+      verifyPendingIdentityFunding(transaction, inspected.lockContext);
       rawTx = signUpdateIdentityTx(
         transaction.systemId,
         transaction.txHex,
         transaction.inputs,
         keys,
         transaction.fundingApproval,
-        {chainId: transaction.systemId, nextBlockHeight: activeHeight + 1},
+        inspected.lockContext,
       );
     } else if (transaction.type === 'currency') {
       rawTx = await signCurrencyFundingTransaction(transaction);

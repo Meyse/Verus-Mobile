@@ -137,12 +137,11 @@ describe('submission handoff without delivery acknowledgement', () => {
     expect(mockSendRawTransaction).toHaveBeenCalledTimes(1);
   });
 
-  it('does not mark a failed final validation as submitted after saving the attempt marker', async () => {
-    const beforeSend = jest.fn()
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error('Review changed'));
+  it('checks the review once, after saving the attempt marker, and does not mark a failure as submitted', async () => {
+    const beforeSend = jest.fn().mockRejectedValueOnce(new Error('Review changed'));
     const error = await send({beforeSend}).catch(value => value);
     expect(error.message).toBe('Review changed');
+    expect(beforeSend).toHaveBeenCalledTimes(1);
     expect(error).not.toHaveProperty('submitted');
     expect(persist.mock.calls[1][0].transactions[0].broadcastAttempted).toBe(true);
     expect(mockSendRawTransaction).not.toHaveBeenCalled();
@@ -162,7 +161,7 @@ describe('submission handoff without delivery acknowledgement', () => {
     mockGetTransaction.mockResolvedValue({error: {code: -5}});
     mockActiveHeight.mockResolvedValue({chainId: 'selected-chain', nextBlockHeight: 100});
     const beforeBroadcast = jest.fn(async () => {
-      expect(mockActiveHeight).toHaveBeenCalledTimes(3);
+      expect(mockActiveHeight).toHaveBeenCalledTimes(2);
       if (reason === 'deposit') throw new Error('Storage has funds');
     });
     await expect(send({

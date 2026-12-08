@@ -2,7 +2,8 @@ import axios from 'axios';
 import {networks, Transaction} from 'bitgo-utxo-lib';
 import {URL} from 'url';
 import store from '../../../../store/index';
-import {getUnspentFormatted} from '../../../api/channels/electrum/callCreators';
+import {getUnspentFormatted, verifyUtxos} from '../../../api/channels/electrum/callCreators';
+import {clearVerifiedParents} from '../../../vrpc/verifiedParentTransaction';
 import {getParsedTransactionId} from '../../../api/channels/electrum/transactionId';
 import {
   gotten_blocks,
@@ -21,7 +22,7 @@ jest.mock('../../../../store/index', () => ({getState: jest.fn()}));
 
 const coin = {
   id: 'VRSC',
-  electrum_endpoints: ['proof.example:50001:t', 'header.example:50001:t'],
+  electrum_endpoints: ['list.example:50001:t', 'proof.example:50001:t'],
 };
 const wallet = {
   keys: {VRSC: {electrum: {addresses: ['RY7eX5Pm2vJV9SXh2CMC1higVYzLrUeukD']}}},
@@ -32,6 +33,7 @@ const recorded = unspent_utxos[0];
 // selects the Electrum host, constructs the request and parses each response.
 beforeEach(() => {
   jest.clearAllMocks();
+  clearVerifiedParents();
   const endpoints = ['proxy.example', ...coin.electrum_endpoints];
   store.getState.mockReturnValue({
     headers: {headers: {}},
@@ -45,7 +47,7 @@ beforeEach(() => {
   });
 });
 
-it('authenticates 1,500 outputs with one raw request per funding transaction', async () => {
+it('lists 1,500 outputs and authenticates only the selected ones, with one raw request per funding transaction', async () => {
   const parent = Transaction.fromHex(gotten_utxos[recorded.tx_hash], networks.vrsc);
   const output = parent.outs[recorded.tx_pos];
   const parents = new Map();
@@ -72,18 +74,28 @@ it('authenticates 1,500 outputs with one raw request per funding transaction', a
     throw new Error('Unexpected request: ' + pathname);
   });
 
-  const {utxoList} = await getUnspentFormatted(coin, wallet, false);
+  const {utxoList} = await getUnspentFormatted(coin, wallet);
   expect(utxoList).toHaveLength(1500);
-  expect(utxoList.every(utxo =>
+  expect(utxoList.every(utxo => !utxo.verifiedTxid && utxo.amountSats === 1)).toBe(true);
+  expect(axios.get).toHaveBeenCalledTimes(1);
+
+  // Thirty selected outputs share two funding transactions.
+  const checked = await verifyUtxos(coin, utxoList.slice(0, 30), false);
+  expect(checked.utxoList).toHaveLength(30);
+  expect(checked.utxoList.every(utxo =>
     utxo.verifiedTxid &&
     !utxo.verifiedMerkle &&
-    utxo.amountSats === output.value &&
+    utxo.verifiedValueSats === output.value &&
     utxo.reportedValueSats === 1,
   )).toBe(true);
-  expect(axios.get).toHaveBeenCalledTimes(parents.size + 1);
+  expect(axios.get).toHaveBeenCalledTimes(3);
+
+  // A later selection reuses the parents verified this session.
+  await verifyUtxos(coin, utxoList.slice(15, 45), false);
+  expect(axios.get).toHaveBeenCalledTimes(4);
 });
 
-it('matches a recorded Merkle proof to a header served by a different host', async () => {
+it('matches a recorded Merkle proof from a different host than the one that listed the output', async () => {
   const requests = [];
   axios.get.mockImplementation(async url => {
     const {pathname, searchParams} = new URL(url);
@@ -99,7 +111,9 @@ it('matches a recorded Merkle proof to a header served by a different host', asy
     return {data: {result: replies[pathname]}};
   });
 
-  const {utxoList} = await getUnspentFormatted(coin, wallet, true);
+  const listed = await getUnspentFormatted(coin, wallet);
+  const {utxoList, rejected} = await verifyUtxos(coin, listed.utxoList, true, listed.firstServer);
+  expect(rejected).toEqual([]);
   expect(utxoList).toHaveLength(1);
   expect(utxoList[0]).toMatchObject({
     amountSats: recorded.value,
@@ -107,8 +121,10 @@ it('matches a recorded Merkle proof to a header served by a different host', asy
     verifiedMerkle: true,
     merkleRoot: gotten_blocks[recorded.height].merkle_root,
   });
-  expect(requests.slice(-2)).toEqual([
+  expect(requests).toEqual([
+    ['/api/listunspent', 'list.example'],
+    ['/api/gettransaction', 'list.example'],
     ['/api/getmerkle', 'proof.example'],
-    ['/api/getblockinfo', 'header.example'],
+    ['/api/getblockinfo', 'list.example'],
   ]);
 });

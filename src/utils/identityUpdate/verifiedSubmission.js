@@ -20,6 +20,7 @@ import {
   sessionScopeIsCurrent,
 } from '../../actions/actions/updates/sessionRequests';
 import VrpcProvider from '../vrpc/vrpcInterface';
+import {isNodeTransactionRejection} from '../errors';
 import {signUpdateIdentityTx} from '../api/channels/verusid/requests/updateIdentity';
 
 const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -337,10 +338,10 @@ const checkIdentityUpdateAuthorities = async (
   checkKeys,
   observations = {},
 ) => {
-  const approval = requireIdentityFundingApproval(
-    built,
-    lockContext || (await getIdentityUpdateLockContext(context)),
-  );
+  const tip = lockContext || (await getIdentityUpdateLockContext(context));
+  // A complete inspection has already verified this approval at the same tip.
+  const approval =
+    observations.approval || requireIdentityFundingApproval(built, tip);
 
   if (
     checkKeys &&
@@ -390,7 +391,7 @@ const checkIdentityUpdateAuthorities = async (
   }
 
   const identitySnapshots = [];
-  const authorityTransactions = observations.authorityTransactions || new Map();
+  const authorityTransactions = new Map();
   const requireUnlocked = new Set();
 
   const readAuthority = async address => {
@@ -517,15 +518,13 @@ const checkIdentityUpdateAuthorities = async (
   // The daemon exempts the source identity only while spending its own
   // definition. Other authorities, and that same ID used as a funding source,
   // must be unlocked at the candidate height (serverchecker.cpp ExtractIDMap).
-  const currentLockContext = await getIdentityUpdateLockContext(context);
-
   for (const address of requireUnlocked) {
     const identity = identities.get(address);
 
     if (
       identity.version.gten(2) &&
       (identity.isLocked() ||
-        identity.unlockAfter.gten(currentLockContext.nextBlockHeight))
+        identity.unlockAfter.gten(tip.nextBlockHeight))
     ) {
       // Fail closed for historical chain-specific unlock overrides; Mobile
       // cannot independently establish the old activation state here.
@@ -536,14 +535,8 @@ const checkIdentityUpdateAuthorities = async (
     }
   }
 
-  requireIdentityFundingApproval(built, currentLockContext);
   assertIdentityUpdateContext(context);
-  return {
-    identitySnapshots,
-    signingKeys,
-    authorityTransactions,
-    lockContext: currentLockContext,
-  };
+  return {identitySnapshots, signingKeys, lockContext: tip};
 };
 
 export const assertIdentityUpdateSigningAuthority = async (
@@ -590,19 +583,22 @@ const lockContextFromInfo = (context, info) => {
   return {chainId: context.systemId, nextBlockHeight: info.blocks + 1};
 };
 
-/** Read the active tip afresh, including when a wallet refresh has cached getinfo. */
+/** Read the active tip. The one-second getinfo cache serves repeated reads. */
 export const getIdentityUpdateLockContext = async context => {
   const responses = await guarded(context, () =>
-    VrpcProvider.getEndpoint(context.systemId).requestMany(
-      [new GetInfoRequest(context.systemId)],
-      {cacheMethods: []},
-    ),
+    VrpcProvider.getEndpoint(context.systemId).requestMany([
+      new GetInfoRequest(context.systemId),
+    ]),
   );
   return lockContextFromInfo(context, result(responses[0]));
 };
 
-/** One fresh read group supplies transaction, authority, and optional key checks. */
-const inspectIdentityUpdateContext = async (context, built, options = {}) => {
+/**
+ * One fresh read group supplies transaction, authority, and optional key checks.
+ * With `built` it returns `{identitySnapshots, signingKeys, lockContext}`;
+ * `signingKeys` is filled when `options.keys` holds the keys for each input.
+ */
+export const inspectIdentityUpdateContext = async (context, built, options = {}) => {
   const endpoint = VrpcProvider.getEndpoint(context.systemId);
   const approval = built?.fundingApproval;
   if (built && !approval)
@@ -624,33 +620,30 @@ const inspectIdentityUpdateContext = async (context, built, options = {}) => {
   ];
   const inputs = built?.utxos || [];
 
-  // These reads are independent. Explicit fresh batches bypass both TTL caches
-  // and reads started by an earlier phase of this operation.
+  // These reads are independent. Identity and output reads are never cached;
+  // the tip may come from the one-second getinfo cache.
   const responses = await guarded(context, () =>
-    endpoint.requestMany(
-      [
-        new GetInfoRequest(context.systemId),
-        ...addresses.map(
-          address => new GetIdentityRequest(context.systemId, address),
-        ),
-        ...inputs.map(
-          input =>
-            new GetTxOutRequest(
-              context.systemId,
-              input.txid,
-              input.outputIndex,
-              true,
-            ),
-        ),
-      ],
-      {cacheMethods: []},
-    ),
+    endpoint.requestMany([
+      new GetInfoRequest(context.systemId),
+      ...addresses.map(
+        address => new GetIdentityRequest(context.systemId, address),
+      ),
+      ...inputs.map(
+        input =>
+          new GetTxOutRequest(
+            context.systemId,
+            input.txid,
+            input.outputIndex,
+            true,
+          ),
+      ),
+    ]),
   );
   const lockContext = lockContextFromInfo(context, result(responses[0]));
-  const requestExpired = height =>
-    context.requestExpiryHeight > 0 && height >= context.requestExpiryHeight;
-
-  if (requestExpired(lockContext.nextBlockHeight)) {
+  if (
+    context.requestExpiryHeight > 0 &&
+    lockContext.nextBlockHeight >= context.requestExpiryHeight
+  ) {
     throw fail('REVIEW_CHANGED', 'This identity update request has expired.');
   }
   if (!built) return {lockContext};
@@ -706,30 +699,15 @@ const inspectIdentityUpdateContext = async (context, built, options = {}) => {
     assertIdentityUpdateInputMaturity(approval, input, unspent);
   });
 
-  // Reuse these fresh identity observations for authority resolution. The final
-  // tip read also catches a reorganization while external authority bytes load.
-  const authorities = await checkIdentityUpdateAuthorities(
+  // Reuse these fresh identity observations for authority resolution.
+  return checkIdentityUpdateAuthorities(
     context,
     built,
     options.keys,
     lockContext,
     options.keys != null,
-    {currentIdentities, authorityTransactions: options.authorityTransactions},
+    {approval, currentIdentities},
   );
-  const finalContext = authorities.lockContext;
-
-  if (
-    requestExpired(finalContext.nextBlockHeight) ||
-    finalContext.nextBlockHeight >= transaction.expiryHeight
-  ) {
-    throw fail(
-      'REVIEW_CHANGED',
-      'This transaction review has expired. Review the identity update again.',
-    );
-  }
-
-  requireIdentityFundingApproval(built, finalContext);
-  return authorities;
 };
 
 /** Check live state separately from the SDK's offline conservation checks. */
@@ -753,8 +731,6 @@ export const submitReviewedIdentityUpdate = async ({
   getKeys,
   persistSignedTransaction,
   beforeSend,
-  beforeBroadcast,
-  assertCanBroadcast,
 }) => {
   assertIdentityUpdateContext(context);
 
@@ -786,28 +762,21 @@ export const submitReviewedIdentityUpdate = async ({
   ids.forEach(id => inFlight.add(id));
 
   let attempt;
+  let rejection;
 
   try {
     const endpoint = VrpcProvider.getEndpoint(context.systemId);
 
-    // Reject altered approval bytes before requesting keys. Opening keys can
-    // pause for user interaction, so the complete live read happens afterward.
-    const reviewedTip = await getIdentityUpdateLockContext(context);
-    requireIdentityFundingApproval(built, reviewedTip);
+    // Opening keys can pause for user interaction, so the one complete live
+    // read happens afterward. It verifies the approval bytes, pins every
+    // identity outpoint and input, and resolves the signing authorities.
     const keys = await guarded(context, getKeys);
-    const observed = await inspectIdentityUpdateContext(context, built, {keys});
-    const {
-      identitySnapshots: signingAuthorities,
-      signingKeys,
-      lockContext,
-    } = observed;
-    const signingContext = {
-      ...context,
-      identitySnapshots: [
-        ...(context.identitySnapshots || []),
-        ...signingAuthorities,
-      ],
-    };
+    const {signingKeys, lockContext} = await inspectIdentityUpdateContext(
+      context,
+      built,
+      {keys},
+    );
+    // Signing verifies the reviewed bytes before and the signed bytes after.
     const signedHex = signUpdateIdentityTx(
       context.systemId,
       built.hex,
@@ -826,13 +795,9 @@ export const submitReviewedIdentityUpdate = async ({
 
     const txid = signed.getId();
 
-    // This is a local check of the exact bytes before retaining the receipt.
-    verifyIdentityUpdateFunding(approval, signedHex, built.utxos, lockContext);
-
-    // Durable workflows retain the exact signed bytes before RPC handoff. A
-    // resumed operation reconciles this txid instead of constructing a new one.
+    // Callers that bind later checks to the signed bytes receive them here.
     if (persistSignedTransaction) {
-      await guarded(signingContext, () =>
+      await guarded(context, () =>
         persistSignedTransaction({
           txid,
           rawTx: signedHex,
@@ -843,31 +808,25 @@ export const submitReviewedIdentityUpdate = async ({
         }),
       );
     }
-    // Unlock and persistence may require user interaction. Delegation/expiry
-    // checks belong after those dialogs, immediately before sensitive execution.
-    if (beforeSend) await guarded(signingContext, beforeSend);
-    const final = await inspectIdentityUpdateContext(signingContext, built, {
-      authorityTransactions: observed.authorityTransactions,
+    // Delegation and expiry checks belong after every dialog, immediately
+    // before the handoff.
+    if (beforeSend) await guarded(context, beforeSend);
+
+    const response = await guarded(context, () => {
+      // Handoff consumes the review; acknowledgement depends on the reply.
+      attempt = {txid, submitted: true, acknowledged: false};
+      submissionAttempts.set(built, attempt);
+      return endpoint.sendRawTransaction(signedHex);
     });
-    verifyIdentityUpdateFunding(
-      approval,
-      signedHex,
-      built.utxos,
-      final.lockContext,
-    );
-    if (beforeBroadcast) await guarded(signingContext, beforeBroadcast);
+    if (
+      response?.error &&
+      response.result == null &&
+      isNodeTransactionRejection(response.error)
+    ) {
+      rejection = response.error.message;
+    }
 
-    const returnedTxid = result(
-      await guarded(signingContext, () => {
-        assertCanBroadcast?.();
-        // Handoff consumes the review; acknowledgement depends on the reply.
-        attempt = {txid, submitted: true, acknowledged: false};
-        submissionAttempts.set(built, attempt);
-        return endpoint.sendRawTransaction(signedHex);
-      }),
-    );
-
-    if (returnedTxid !== txid)
+    if (result(response) !== txid)
       throw new Error('The server returned a different transaction ID.');
 
     attempt.acknowledged = true;
@@ -880,7 +839,11 @@ export const submitReviewedIdentityUpdate = async ({
         submitted: attempt.submitted,
       });
     }
-    throw unknownBroadcast(attempt.txid);
+    // The node's own refusal is the one failure known not to have sent anything.
+    throw Object.assign(
+      unknownBroadcast(attempt.txid),
+      rejection ? {nodeRejected: true, rejection} : {},
+    );
   } finally {
     ids.forEach(id => inFlight.delete(id));
   }

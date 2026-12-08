@@ -13,7 +13,7 @@ import {
   fromBase58Check,
   toBase58Check,
 } from 'verus-typescript-primitives';
-import {readShieldedParentTransaction} from '../vrpc/verifiedParentTransaction';
+import {getVerifiedParents, readShieldedParentTransaction} from '../vrpc/verifiedParentTransaction';
 
 const requireValue = (condition, message) => {
   if (!condition) throw new Error(message);
@@ -248,11 +248,9 @@ export const readIdentityFunds = async ({endpoint, systemId, subject, call}) => 
   requireValue(Array.isArray(entries), 'Unable to verify all identity funds.');
 
   const seen = new Set();
-  const cache = new Map();
   const balances = new Map();
   const utxos = [];
 
-  // Verify each indexed candidate against its transaction before adding funds.
   for (const entry of entries) {
     requireValue(
       /^[0-9a-f]{64}$/.test(entry.txid) &&
@@ -264,14 +262,23 @@ export const readIdentityFunds = async ({endpoint, systemId, subject, call}) => 
     const outpoint = `${entry.txid}:${entry.outputIndex}`;
     requireValue(!seen.has(outpoint), 'The identity funds index returned a duplicate output.');
     seen.add(outpoint);
-    if (entry.txid === subject.txid && entry.outputIndex === subject.vout) continue;
+  }
 
-    if (!cache.has(entry.txid)) {
-      const reply = await call(() => endpoint.getRawTransaction(entry.txid, 0));
-      cache.set(entry.txid, decodeVerifiedTransaction(entry.txid, reply));
-    }
+  const candidates = entries.filter(
+    entry => entry.txid !== subject.txid || entry.outputIndex !== subject.vout,
+  );
+  // Verify each indexed candidate against its transaction before adding funds.
+  // Parents are requested together, and only those not yet seen this session.
+  const parents = await getVerifiedParents(
+    systemId,
+    candidates.map(entry => entry.txid),
+    txids => Promise.all(txids.map(async txid =>
+      decodeVerifiedTransaction(txid, await call(() => endpoint.getRawTransaction(txid, 0))),
+    )),
+  );
 
-    const output = cache.get(entry.txid).outs[entry.outputIndex];
+  for (const entry of candidates) {
+    const output = parents.get(entry.txid).outs[entry.outputIndex];
     requireValue(output, 'Identity funds output is missing.');
     // A balance-only reader also authenticates the definition itself. A
     // canonical zero-value record carries no funds regardless of its index flag.

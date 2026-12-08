@@ -116,6 +116,9 @@ jest.mock('../../api/channels/vrpc/requests/verifyGenericRequest', () => ({
 jest.mock('../../appAuthorization/credentials', () => ({
   loadAuthorizationCredentials: (...args) => mockLoadCredentials(...args),
   assertAuthorizationCredentialsCurrent: (...args) => mockFreshView(...args),
+  assertAuthorizationCredentialsComplete:
+    jest.requireActual('../../appAuthorization/credentials')
+      .assertAuthorizationCredentialsComplete,
 }));
 jest.mock('../../appAuthorization/controls', () => ({
   ...jest.requireActual('../../appAuthorization/controls'),
@@ -382,10 +385,8 @@ it('rechecks the effective grant for a prepared response after its request expir
   const grant = mockRecords[0].record;
   jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60 * 60 * 1000);
 
-  await expect(assertPreparedAppEncryptionGrant(request, user, {}, grant.data.grantID))
+  await expect(assertPreparedAppEncryptionGrant(request, user, {}))
     .resolves.toEqual(grant);
-  await expect(assertPreparedAppEncryptionGrant(request, user, {}, '22'.repeat(32)))
-    .rejects.toThrow(/no current app approval/i);
 
   mockRecords = [];
   await expect(assertPreparedAppEncryptionGrant(request, user, {}))
@@ -1016,6 +1017,71 @@ it.each([false, true])(
     expect(mockReadServiceData).not.toHaveBeenCalled();
   },
 );
+
+it('reports a confirmed handshake after its deadline only when the caller allows it', async () => {
+  const request = createAppAuthorizationRequest({
+    appID,
+    delegate: {systemID, identityID: delegateID},
+    requestID: toIAddress('request', 'VRSC'),
+    createdAt: new BigNumber(now()),
+    expiryTime: new BigNumber(now() + 3600),
+    salt: Buffer.alloc(32, 2),
+    appEncryption: false,
+    encryptResponseToAddress: new SaplingPaymentAddress({
+      d: Buffer.alloc(11, 3),
+      pkD: Buffer.alloc(32, 4),
+    }),
+  });
+  await mockClient.signGenericRequest(
+    request,
+    retainedKey.toWIF(),
+    mockOriginal,
+    SIGNED_HEIGHT,
+  );
+  // The signing block keeps its time while the wallet's clock passes the deadline.
+  const signedAt = now();
+  const getBlock = mockClient.interface.getBlock.getMockImplementation();
+  mockClient.interface.getBlock.mockImplementation(async height => {
+    const block = await getBlock(height);
+    return {result: {...block.result, time: signedAt}};
+  });
+  jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60 * 60 * 1000);
+
+  await expect(assertSignedRequestAuthorization(request, {}, user)).rejects.toThrow();
+  // The response to a grant that confirmed late is still signed.
+  await expect(
+    assertSignedRequestAuthorization(request, {grantConfirmed: true}, user),
+  ).resolves.toMatchObject({handshake: true});
+
+  // Only the deadline is waived: a delegate that no longer signs is refused.
+  mockClient.interface.getIdentity.mockImplementation(async () => ({
+    result: {
+      ...mockOriginal,
+      identity: {
+        ...mockOriginal.identity,
+        primaryaddresses: ['RNqgPaGUzq5FL1SjKGCLuDyevZSUUoXSs5'],
+      },
+    },
+  }));
+  await expect(
+    assertSignedRequestAuthorization(request, {grantConfirmed: true}, user),
+  ).rejects.toThrow('Failed to verify app authorization request.');
+});
+
+it('rejects partially readable credentials wherever a grant authorizes signing or release', async () => {
+  mockLoadCredentials.mockImplementation(async candidate => ({
+    ...credentialView(candidate),
+    source: candidate,
+    unreadable: [{index: 2, stage: 'decryption', reason: 'wrong key'}],
+  }));
+
+  await expect(
+    assertAppEncryptionAuthorization(signedRequest([retainedKey]), user),
+  ).rejects.toThrow('could not be read');
+  await expect(
+    assertPreparedAppEncryptionGrant(signedRequest([retainedKey]), user, {}),
+  ).rejects.toThrow('could not be read');
+});
 
 // Capture the authenticated plaintext at the native encryption boundary, shared by both reply formats.
 const encryptTestReply = async (request, response) => {

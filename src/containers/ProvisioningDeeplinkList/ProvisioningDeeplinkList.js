@@ -16,7 +16,6 @@ import {
   getPendingDeeplinkPassthrough,
   loadPendingDeeplinkRequests,
   PENDING_REQUEST_KIND_SPENDABLE_KEY,
-  PENDING_REQUEST_KIND_APP_AUTHORIZATION,
   removePendingDeeplinkRequest,
 } from '../../utils/deeplink/pendingDeeplinkStorage';
 
@@ -37,9 +36,6 @@ const getRequestTitle = request => {
 
   if (request.requestKind === PENDING_REQUEST_KIND_SPENDABLE_KEY) {
     return 'Spendable key claim';
-  }
-  if (request.requestKind === PENDING_REQUEST_KIND_APP_AUTHORIZATION) {
-    return 'App authorization';
   }
 
   return 'Pending request';
@@ -73,9 +69,7 @@ const ProvisioningDeeplinkList = props => {
     dispatch(
       setDeeplinkData(
         GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid,
-        request.requestKind === PENDING_REQUEST_KIND_APP_AUTHORIZATION
-          ? {authorizationPendingId: request.id}
-          : request.requestBufferString,
+        request.requestBufferString,
         request.fromService || null,
         {
           fqnToAutoLink: request.fqnToAutoLink || null,
@@ -100,9 +94,7 @@ const ProvisioningDeeplinkList = props => {
   const confirmRemoveRequest = request => {
     Alert.alert(
       'Remove pending request?',
-      request.requestKind === PENDING_REQUEST_KIND_APP_AUTHORIZATION
-        ? 'You may no longer be able to continue this saved request. Authorization work already started remains in Activity.'
-        : 'You may lose the ability to resume this request if you remove it.',
+      'You may lose the ability to resume this request if you remove it.',
       [
         {text: 'Cancel', style: 'cancel'},
         {
@@ -129,7 +121,7 @@ const ProvisioningDeeplinkList = props => {
         <View style={styles.centerContent}>
           <Text style={styles.emptyTitle}>No pending requests</Text>
           <Text style={styles.emptySubtitle}>
-            Saved app authorizations and spendable key claims appear here.
+            Saved spendable keys will appear here after they are opened.
           </Text>
         </View>
       ) : (

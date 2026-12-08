@@ -1,32 +1,11 @@
-import {AUTHORIZATION_STATUS} from './constants';
-
-// Once transaction processing is finished, notification retries need only
-// identifiers, submission evidence, and the frozen signed response.
+// A completed delegated operation needs only identifiers and submission
+// evidence beside its frozen signed response.
 const RECEIPT_FIELDS = [
   'systemId',
   'txid',
   'type',
   'status',
-  'broadcastAttempted',
   'admittedAt',
-  'submitted',
-  'acknowledged',
-  'submittedAt',
-];
-
-const DELEGATE_DISPLAY_FIELDS = [
-  'txid',
-  'vout',
-  'blockheight',
-  'fullyqualifiedname',
-  'identity',
-];
-
-const COMPLETED_JOB_PAYLOADS = [
-  'authorizationPlan',
-  'giftDiscovery',
-  'expectedGrant',
-  'appEncryptionResponse',
 ];
 
 const retainFields = (value, fields) => {
@@ -54,57 +33,6 @@ const compactRecords = (records, compact) => {
     }
   }
   return updated;
-};
-
-export const compactCompletedAuthorizationJob = job => {
-  // Delivery rechecks the grant against the approved identity revisions.
-  // The transaction construction data can be discarded once signing finishes.
-  // Cancelled requests may still need their plan for gift/storage recovery.
-  const transactionProcessingComplete =
-    job.kind === 'removal'
-      ? job.status === AUTHORIZATION_STATUS.COMPLETE
-      : (job.status === AUTHORIZATION_STATUS.COMPLETE ||
-          job.status === AUTHORIZATION_STATUS.RESPONSE_READY) &&
-        !!job.responseHex &&
-        job.grantConfirmed === true &&
-        (!job.hasGift || job.giftConfirmed === true);
-  if (!transactionProcessingComplete) return job;
-
-  const compacted = {...job};
-  for (const field of COMPLETED_JOB_PAYLOADS) delete compacted[field];
-
-  if (job.approvedDelegator) {
-    compacted.approvedDelegator = retainFields(job.approvedDelegator, ['txid', 'vout']);
-  }
-
-  if (job.transactions) {
-    compacted.transactions = compactRecords(job.transactions, receipt =>
-      retainFields(receipt, RECEIPT_FIELDS),
-    );
-  }
-
-  if (job.approvedDelegate) {
-    const delegate = retainFields(
-      job.approvedDelegate,
-      DELEGATE_DISPLAY_FIELDS,
-    );
-    const identity = retainFields(delegate.identity, [
-      'primaryaddresses',
-      'minimumsignatures',
-    ]);
-    compacted.approvedDelegate =
-      identity === delegate.identity ? delegate : {...delegate, identity};
-  }
-
-  if (job.kind === 'removal' && job.targets?.values) {
-    compacted.targets = {...job.targets};
-    delete compacted.targets.values;
-  }
-
-  return Object.keys(compacted).length === Object.keys(job).length &&
-    Object.keys(compacted).every(field => compacted[field] === job[field])
-    ? job
-    : compacted;
 };
 
 export const compactCompletedDelegatedOperation = operation => {

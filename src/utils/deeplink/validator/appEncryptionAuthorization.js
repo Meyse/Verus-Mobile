@@ -17,10 +17,7 @@ import {
   verifyDelegatedAppAuthorization,
 } from 'verusid-ts-client';
 import store from '../../../store';
-import {
-  captureSessionScope,
-  sessionScopeIsCurrent,
-} from '../../../actions/actions/updates/sessionRequests';
+import {captureSessionScope} from '../../../actions/actions/updates/sessionRequests';
 import {requestPrivKey, requestServiceStoredData} from '../../auth/authBox';
 import {CoinDirectory} from '../../CoinData/CoinDirectory';
 import {VERUSID_SERVICE_ID} from '../../constants/services';
@@ -35,9 +32,11 @@ import {
   walletAuthorizationKeys,
 } from '../../appAuthorization/controls';
 import {
+  assertAuthorizationCredentialsComplete,
   assertAuthorizationCredentialsCurrent,
   loadAuthorizationCredentials,
 } from '../../appAuthorization/credentials';
+import {rpcResult} from '../../appAuthorization/identityState';
 import {getAppEncryptionSessionKey} from '../appEncryptionSession';
 import {
   EXPERIMENTAL_DEEPLINK_DISABLED_MESSAGE,
@@ -120,10 +119,9 @@ const identityAddress = address => {
 };
 
 const identityResult = response => {
-  if (response?.error) throw new Error(response.error.message);
-  if (!response?.result?.identity)
-    throw new Error('Identity could not be verified.');
-  return response.result;
+  const result = rpcResult(response, 'Identity could not be verified.');
+  if (!result.identity) throw new Error('Identity could not be verified.');
+  return result;
 };
 
 const requiredAuthorities = (result, keys, exclusive = false) => {
@@ -189,7 +187,7 @@ const grantControlChecks = (view, constraints, context, systemID) => ({
 
 // A frozen response can be delivered after its request deadline. Recheck the
 // effective approval before releasing the bytes the user already signed.
-export const assertPreparedAppEncryptionGrant = (request, user, context, grantID) =>
+export const assertPreparedAppEncryptionGrant = (request, user, context) =>
   withAuthorizationReadScope({...context, authorizationSources: undefined}, async scoped => {
     const delegate = {
       identityID: request.signature.identityID.toIAddress(),
@@ -210,6 +208,7 @@ export const assertPreparedAppEncryptionGrant = (request, user, context, grantID
     ]);
 
     const view = await loadAuthorizationCredentials(user, scoped);
+    assertAuthorizationCredentialsComplete(view);
     await assertAppEncryptionUser(request, user, scoped, view.identity);
 
     const valid = await verifyDelegatedAppAuthorization({
@@ -218,9 +217,7 @@ export const assertPreparedAppEncryptionGrant = (request, user, context, grantID
       appID: app.identityID,
       delegatorSystemID: app.systemID,
       rootSystemID: source.rootSystemID,
-      records: grantID == null
-        ? view.records
-        : view.records.filter(entry => entry.record.data.grantID === grantID),
+      records: view.records,
       ...grantControlChecks(
         view,
         getAppEncryptionIdentityConstraints(request),
@@ -298,15 +295,6 @@ const authorize = async (
     throw new Error('Select a signing identity.');
   assertAppEncryptionSystem(request, selectedIdentity);
 
-  const initialState = store.getState();
-  const sessionScope =
-    context.sessionScope || captureSessionScope(initialState);
-  const network = JSON.stringify(
-    initialState.authentication.activeAccount?.testnetOverrides || {},
-  );
-  const walletKeys = JSON.stringify(
-    initialState.authentication.activeAccount?.keys || {},
-  );
   const reviewedRequest = request.toBuffer?.().toString('hex');
   const isHandshake = hasAppAuthorizationRequest(request);
   const storageLogin = requestsStorageIdentities(request);
@@ -321,8 +309,15 @@ const authorize = async (
 
   const needsProfile =
     selectedIdentity != null || (!isHandshake && request.hasAppOrDelegatorID());
+  // The shared profile check covers the session, network and wallet keys.
+  const profile = needsProfile ? authorizationContext(context) : null;
+  const sessionScope =
+    profile?.sessionScope ||
+    context.sessionScope ||
+    captureSessionScope(store.getState());
   const assertActive = () => {
-    context.assertActive?.();
+    if (profile) profile.assertActive();
+    else context.assertActive?.();
 
     if (
       reviewedRequest != null &&
@@ -333,27 +328,11 @@ const authorize = async (
       });
     }
 
-    if (!needsProfile) return;
-
-    const state = store.getState();
-    const account = state.authentication.activeAccount;
-
     if (
-      !account ||
-      state.authentication.signedIn === false ||
-      !sessionScopeIsCurrent(state, sessionScope) ||
-      JSON.stringify(account.testnetOverrides || {}) !== network ||
-      JSON.stringify(account.keys || {}) !== walletKeys
-    ) {
-      throw Object.assign(
-        new Error('The active profile changed. Review the request again.'),
-        {code: 'SESSION_CHANGED'},
-      );
-    }
-
-    if (
-      Object.keys(account.testnetOverrides || {}).length > 0 !==
-      request.isTestnet()
+      profile &&
+      Object.keys(
+        store.getState().authentication.activeAccount.testnetOverrides || {},
+      ).length > 0 !== request.isTestnet()
     ) {
       throw new Error('The active profile is on a different network.');
     }
@@ -384,6 +363,9 @@ const authorize = async (
   // The handshake establishes the first grant. The SDK checks the signed
   // request, delegate signers and app policy before the wallet opens any keys.
   if (isHandshake) {
+    // A grant submitted on time may confirm, and be reported, after the
+    // request's deadline. Its response waives the deadline only: the
+    // signature, delegate signers and app policy are verified again.
     if (
       !(await client.verifyGenericRequest(
         request,
@@ -392,6 +374,7 @@ const authorize = async (
         undefined,
         false,
         resolveSystem,
+        {checkExpiry: !context.grantConfirmed},
       ))
     ) {
       throw new Error('Failed to verify app authorization request.');
@@ -400,7 +383,7 @@ const authorize = async (
     const authentication = request.details.find(
       detail => detail instanceof AuthenticationRequestOrdinalVDXFObject,
     );
-    if (authentication) {
+    if (authentication && !context.grantConfirmed) {
       context.authorizationChecks?.add(() =>
         validateAuthenticationExpiry(authentication.data),
       );
@@ -615,6 +598,7 @@ const authorize = async (
         }
         const view = await loadAuthorizationCredentials(user, guardedContext);
         guardedContext.assertActive();
+        assertAuthorizationCredentialsComplete(view);
         if (
           !selectedIdentity &&
           !appEncryptionIdentityMatchesConstraints(constraints, {

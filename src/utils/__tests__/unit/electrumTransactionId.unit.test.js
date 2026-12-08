@@ -9,7 +9,8 @@ import {
 import {electrumRequest, getMerkleRoot, postElectrum} from '../../api/channels/electrum/callCreators';
 import {requestPrivKey} from '../../auth/authBox';
 import {sendRawTx, txPreflight} from '../../api/channels/electrum/requests/pushTx';
-import {getUnspentFormatted} from '../../api/channels/electrum/requests/getUnspent';
+import {getUnspentFormatted, verifyUtxos} from '../../api/channels/electrum/requests/getUnspent';
+import {clearVerifiedParents} from '../../vrpc/verifiedParentTransaction';
 
 jest.mock('../../api/channels/electrum/callCreators', () => ({
   electrumRequest: jest.fn(),
@@ -67,41 +68,69 @@ describe('Electrum transaction ID verification', () => {
 });
 
 describe('Electrum input verification levels', () => {
-  const coin = {id: 'LTC', electrum_endpoints: ['proof:50001:t', 'proof:50002:s', 'header:50001:t']};
+  const coin = {id: 'LTC', electrum_endpoints: ['list:50001:t', 'proof:50002:s']};
   const user = {keys: {LTC: {electrum: {addresses: ['wallet']}}}};
+  const listed = () => getUnspentFormatted(coin, user);
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    clearVerifiedParents();
     electrumRequest.mockResolvedValueOnce({
       result: [{tx_hash: LEGACY_TXID, tx_pos: 0, value: 1, height: 5}],
       blockHeight: 6,
+      electrumUsed: {ip: 'list', port: '50001', proto: 't'},
     });
     electrumRequest.mockResolvedValueOnce({result: LEGACY_RAW_TRANSACTION});
   });
 
-  it('hashes the raw previous transaction with cross-server checks disabled', async () => {
-    const {utxoList} = await getUnspentFormatted(coin, user, false);
-    expect(utxoList[0]).toMatchObject({verifiedTxid: true, verifiedValueSats: 1, verifiedMerkle: false});
-    expect(electrumRequest).toHaveBeenCalledTimes(2);
-    expect(getMerkleRoot).not.toHaveBeenCalled();
+  it('lists utxos with the reported values and verifies nothing', async () => {
+    const {utxoList} = await listed();
+    expect(utxoList[0]).toMatchObject({verifiedTxid: false, amountSats: 1, verifiedMerkle: false});
+    expect(electrumRequest).toHaveBeenCalledTimes(1);
   });
 
-  it('checks the Merkle proof against a header from a different host', async () => {
-    getMerkleRoot.mockResolvedValue({
-      result: {index: 1, height: 5, root: 'root'},
-      electrumUsed: {ip: 'proof'},
-    });
-    electrumRequest.mockResolvedValueOnce({
-      result: {merkle_root: 'root'},
-      blockHeight: 6,
-      electrumUsed: {ip: 'header'},
-    });
+  it('hashes the raw previous transaction of a selected input once per session', async () => {
+    const {utxoList} = await listed();
+    const checked = await verifyUtxos(coin, utxoList, false);
+    expect(checked.utxoList[0]).toMatchObject({verifiedTxid: true, verifiedValueSats: 1, verifiedMerkle: false});
+    expect(checked.rejected).toEqual([]);
+    expect(electrumRequest).toHaveBeenCalledTimes(2);
+    expect(getMerkleRoot).not.toHaveBeenCalled();
 
-    const {utxoList} = await getUnspentFormatted(coin, user, true);
-    expect(utxoList[0]).toMatchObject({verifiedTxid: true, verifiedValueSats: 1, verifiedMerkle: true});
-    expect(electrumRequest).toHaveBeenLastCalledWith(
-      coin, 'getblockinfo', {height: 5}, ['proof:50001:t', 'proof:50002:s'],
-    );
+    await verifyUtxos(coin, utxoList, false);
+    expect(electrumRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks a Merkle proof requested from a different server than the one that listed the utxos', async () => {
+    getMerkleRoot.mockResolvedValue({result: {index: 1, height: 5, root: 'root'}});
+    electrumRequest.mockResolvedValueOnce({result: {merkle_root: 'root'}, blockHeight: 6});
+
+    const {utxoList, firstServer} = await listed();
+    const checked = await verifyUtxos(coin, utxoList, true, firstServer);
+    expect(checked.utxoList[0]).toMatchObject({verifiedTxid: true, verifiedValueSats: 1, verifiedMerkle: true});
+    expect(getMerkleRoot.mock.calls).toEqual([[coin, LEGACY_TXID, 5, ['list:50001:t']]]);
+  });
+
+  it('falls back to the available server when no other one supplies the proof', async () => {
+    getMerkleRoot
+      .mockRejectedValueOnce(new Error('No valid server found out of options provided'))
+      .mockResolvedValue({result: {index: 1, height: 5, root: 'root'}});
+    electrumRequest.mockResolvedValueOnce({result: {merkle_root: 'root'}, blockHeight: 6});
+
+    const {utxoList, firstServer} = await listed();
+    const checked = await verifyUtxos(coin, utxoList, true, firstServer);
+    expect(checked.utxoList[0]).toMatchObject({verifiedMerkle: true});
+    expect(getMerkleRoot.mock.calls[1]).toEqual([coin, LEGACY_TXID, 5]);
+  });
+
+  it('rejects an input whose proof does not match its block header', async () => {
+    getMerkleRoot.mockResolvedValue({result: {index: 1, height: 5, root: 'root'}});
+    electrumRequest.mockResolvedValueOnce({result: {merkle_root: 'other-root'}, blockHeight: 6});
+
+    const {utxoList, firstServer} = await listed();
+    const checked = await verifyUtxos(coin, utxoList, true, firstServer);
+    expect(checked.utxoList).toEqual([]);
+    expect(checked.rejected).toHaveLength(1);
   });
 });
 

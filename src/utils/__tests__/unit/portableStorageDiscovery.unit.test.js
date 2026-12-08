@@ -36,7 +36,14 @@ jest.mock('../../appAuthorization/controls', () => ({
   authorizationSource: (...args) => mockSource(...args),
   authorizationContext: context => context,
   assertIndependentIdentityControl: jest.fn(),
-  walletAuthorizationKeys: (...args) => mockWalletKeys(...args),
+  profileAuthorizationKeyIDs: (...args) =>
+    new Set(mockWalletKeys(...args).map(key => key.keyID)),
+  assertAuthorizationChain: async (source, systemID) => {
+    const info = source.rpc ? await source.rpc.getInfo() : {result: {chainid: systemID}};
+    if (info.error || info.result.chainid !== systemID)
+      throw new Error('Unable to verify the configured storage network.');
+    return info.result;
+  },
 }));
 jest.mock('verusid-ts-client', () => ({
   ...jest.requireActual('verusid-ts-client'),
@@ -44,7 +51,7 @@ jest.mock('verusid-ts-client', () => ({
 }));
 jest.mock('../../appAuthorization/transactions', () => ({
   confirmAuthorizationTransaction: jest.fn(),
-  submitAuthorizationIdentityUpdate: jest.fn(),
+  submitAccessRemoval: jest.fn(),
 }));
 jest.mock('../../appAuthorization/jobs', () => ({
   captureAuthorizationContext: options => options || {},
@@ -59,9 +66,13 @@ const {
   toBase58Check,
   nameAndParentAddrToIAddr,
 } = require('verus-typescript-primitives');
-const {
-  listAuthorizationStorageAccess,
-} = require('../../appAuthorization/storageManagement');
+const storageManagement = require('../../appAuthorization/storageManagement');
+// The rows, with the record problems alongside them.
+const listAuthorizationStorageAccess = async (...args) => {
+  const {storage, problems} =
+    await storageManagement.listAuthorizationStorageAccess(...args);
+  return Object.defineProperty(storage, 'problems', {value: problems});
+};
 const {VERUSID_SERVICE_ID} = require('../../constants/services');
 const {VRPC} = require('../../constants/intervalConstants');
 

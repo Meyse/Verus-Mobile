@@ -76,8 +76,7 @@ describe('profile creation submissions', () => {
     return renderer.root.findByType('CreateWallet').props.createProfile;
   };
 
-  it.each([false, true])('honors useSeedAsZ=%s during authorization onboarding', async useSeedAsZ => {
-    mockState.deeplink = {passthrough: {resumeAuthorizationAfterSetup: true}};
+  it.each([false, true])('honors useSeedAsZ=%s', async useSeedAsZ => {
     const seed = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
     const submit = renderProfile();
     await act(async () => submit(seed, false, useSeedAsZ));

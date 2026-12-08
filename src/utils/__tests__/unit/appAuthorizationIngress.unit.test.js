@@ -8,22 +8,12 @@ const {
   CompactIAddressObject,
   SaplingPaymentAddress,
   GenericRequest,
-  GENERIC_REQUEST_DEEPLINK_VDXF_KEY,
   I_ADDR_VERSION,
   SpendableKeyDetails,
   toBase58Check,
 } = require('verus-typescript-primitives');
 const {
-  setDeeplinkData,
-  setDeeplinkUrl,
-} = require('../../../actions/actions/deeplink/creators/deeplink');
-const {
-  readAuthorizationTransport,
-} = require('../../deeplink/privateRequestTransport');
-const {
-  getPendingDeeplinkRequest,
   savePendingDeeplinkRequest,
-  PENDING_REQUEST_KIND_APP_AUTHORIZATION,
 } = require('../../deeplink/pendingDeeplinkStorage');
 const {
   validateAppAuthorizationRequestVDXFObject,
@@ -64,67 +54,16 @@ beforeEach(async () => {
   await SecureStorage.initialize('test-device-credential');
 });
 
-it('keeps authorization URLs and binary requests out of Redux action payloads', () => {
-  const authorization = request();
-  const uri = authorization.toWalletDeeplinkUri();
-  const requestHex = authorization.toBuffer().toString('hex');
-  const urlAction = setDeeplinkUrl(uri);
-  const dataAction = setDeeplinkData('generic', requestHex);
-
-  expect(urlAction.payload.url).toEqual({privateAuthorizationRequest: true});
-  expect(dataAction.payload.data).toEqual({privateAuthorizationRequest: true});
-  expect(JSON.stringify(urlAction)).not.toContain(uri);
-  expect(JSON.stringify(dataAction)).not.toContain(requestHex);
-  expect(readAuthorizationTransport(urlAction.payload.url)).toBe(uri);
-  expect(readAuthorizationTransport(dataAction.payload.data)).toBe(requestHex);
-});
-
-it('preserves nested gift material in encrypted pending storage under authorization', async () => {
+it('does not keep an authorization or its nested gift in pending storage', async () => {
   const original = request();
-  const uri = original.toWalletDeeplinkUri();
   const requestBufferString = original.toBuffer().toString('hex');
-  const saved = await savePendingDeeplinkRequest({requestBufferString, uri});
-  const ciphertext = await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY);
-  expect(ciphertext).not.toContain(requestBufferString);
-  expect(ciphertext).not.toContain(uri);
-  expect(ciphertext).not.toContain(original.details[1].data.gift.data.toString('hex'));
-  expect(saved.requestKind).toBe(PENDING_REQUEST_KIND_APP_AUTHORIZATION);
-  const restored = new GenericRequest();
-  restored.fromBuffer(
-    Buffer.from(
-      (await getPendingDeeplinkRequest(saved.id)).requestBufferString,
-      'hex',
-    ),
-  );
-  expect(restored.details[1].data.gift.data).toEqual(
-    original.details[1].data.gift.data,
-  );
-  expect(restored.toBuffer()).toEqual(original.toBuffer());
-});
-
-it('rejects a lost private handle instead of treating it as a request', () => {
-  expect(() =>
-    readAuthorizationTransport({privateAuthorizationRequest: true}),
-  ).toThrow('reopened');
-});
-
-it('keeps malformed and oversized wallet URLs private before the parser rejects them', () => {
-  const uri = `verus://1/${'sensitive-gift'.repeat(300)}`;
-  const action = setDeeplinkUrl(uri);
-  expect(action.payload.url).toEqual({privateAuthorizationRequest: true});
-  expect(readAuthorizationTransport(action.payload.url)).toBe(uri);
-  expect(JSON.stringify(action)).not.toContain('sensitive-gift');
-});
-
-it('does not decode direct binary generic requests before protecting their payload', () => {
-  const malformed = 'aabbccddeeff';
-  const action = setDeeplinkData(
-    GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid,
-    malformed,
-  );
-  expect(action.payload.data).toEqual({privateAuthorizationRequest: true});
-  expect(readAuthorizationTransport(action.payload.data)).toBe(malformed);
-  expect(JSON.stringify(action)).not.toContain(malformed);
+  expect(
+    await savePendingDeeplinkRequest({
+      requestBufferString,
+      uri: original.toWalletDeeplinkUri(),
+    }),
+  ).toBeNull();
+  expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBeNull();
 });
 
 it('admits a supported nested gift and rejects reordered handshake details', () => {
@@ -156,7 +95,7 @@ it.each([
   expect(() => validateAppAuthorizationRequestVDXFObject(invalid, 1)).toThrow();
 });
 
-it.each([2, 3])('admits and privately retains an authorization with %i details', async count => {
+it.each([2, 3])('admits an authorization with %i details', count => {
   const original = request(count === 2 ? {appEncryption: false} : {});
   expect(original.details).toHaveLength(count);
   expect(
@@ -167,18 +106,6 @@ it.each([2, 3])('admits and privately retains an authorization with %i details',
   expect(() =>
     validateAppAuthorizationRequestVDXFObject(original, 1),
   ).not.toThrow();
-  const bytes = original.toBuffer().toString('hex');
-  const action = setDeeplinkData(
-    GENERIC_REQUEST_DEEPLINK_VDXF_KEY.vdxfid,
-    bytes,
-  );
-  expect(action.payload.data).toEqual({privateAuthorizationRequest: true});
-  expect(JSON.stringify(action)).not.toContain(bytes);
-  const saved = await savePendingDeeplinkRequest({requestBufferString: bytes});
-  expect(saved.requestKind).toBe(PENDING_REQUEST_KIND_APP_AUTHORIZATION);
-  expect((await getPendingDeeplinkRequest(saved.id)).requestBufferString).toBe(
-    bytes,
-  );
 });
 
 it.each([2, 3])('requires an envelope response recipient for an authorization with %i details', count => {

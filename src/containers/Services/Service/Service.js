@@ -67,7 +67,7 @@ export default function Service({navigation, route}) {
   }, [navigation, route.key]);
 
   // Connected Apps is never blocked by the Experimental deeplinks setting:
-  // existing approvals, storage and unfinished removals must stay manageable
+  // existing approvals and storage must stay manageable
   // (and revocable) after the setting is turned off. Starting a new
   // authorization and honouring delegated requests are gated at their own
   // entry points.

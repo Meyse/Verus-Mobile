@@ -200,21 +200,15 @@ it('does not open the experimental service from a saved passthrough while disabl
   expect(mockDispatch).toHaveBeenCalledWith({type: 'CLEAR_SECURE_LOADING'});
 });
 
-it('resumes app-access removals in Services and keeps authorization approvals in their request flow', () => {
-  const user = {identityID: 'user', systemID: 'system'};
+it('opens a saved authorization approval in its request flow', () => {
   const jobs = {
-    removal: {id: 'removal', kind: 'removal', accountHash: 'profile', selectedIdentity: user,
-      status: AUTHORIZATION_STATUS.WAITING_FOR_REMOVAL, createdAt: 1},
     approval: {id: 'approval', accountHash: 'profile',
-      status: AUTHORIZATION_STATUS.WAITING_FOR_GRANT, createdAt: 2},
+      status: AUTHORIZATION_STATUS.WAITING, createdAt: 2},
   };
   const notices = authorizationNotifications(jobs, 'profile');
   const navigation = {navigate: jest.fn()};
+  expect(notices).toHaveLength(1);
   notices[0].onAction({navigation});
-  expect(navigation.navigate).toHaveBeenLastCalledWith('ServicesHome', {
-    screen: 'Service', params: {service: CONNECTED_APPS_SERVICE_ID, user},
-  });
-  notices[1].onAction({navigation});
   expect(navigation.navigate).toHaveBeenLastCalledWith('DeepLink', {
     screen: 'AppAuthorizationRequestInfo', params: {jobId: 'approval'},
   });

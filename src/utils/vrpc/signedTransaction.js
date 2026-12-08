@@ -22,7 +22,7 @@ export const deriveRawTransactionId = rawTx => {
   return Transaction.fromHex(rawTx, networks.verus).getId();
 };
 
-export const withRequestTimeout = (request, timeoutMs, operation) => {
+const withRequestTimeout = (request, timeoutMs, operation) => {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error('Transaction request timeout must be a positive number.');
   }

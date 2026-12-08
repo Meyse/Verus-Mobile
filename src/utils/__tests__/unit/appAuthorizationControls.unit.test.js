@@ -15,7 +15,6 @@ import {
   assertAuthorizationStorageControl,
   authorizationSource,
   withAuthorizationReadScope,
-  withIndependentIdentitySigningKeys,
 } from '../../appAuthorization/controls';
 
 let mockState;
@@ -202,7 +201,7 @@ it.each(['recoveryauthority', 'revocationauthority'])(
     const sign = jest.fn();
 
     await expect(
-      withIndependentIdentitySigningKeys(user, {}, sign),
+      assertIndependentIdentityControl(user, {}, sign),
     ).resolves.toMatchObject({identity: {identityaddress: identityID}});
 
     expect(sign).toHaveBeenCalledTimes(1);
@@ -292,7 +291,7 @@ it('passes only U signing keys to the callback, excluding separate recovery keys
     (channel === 'vrpc' ? userKey : donorKey).toWIF(),
   );
   const callback = jest.fn();
-  await withIndependentIdentitySigningKeys(user, authorityContext, callback);
+  await assertIndependentIdentityControl(user, authorityContext, callback);
   expect(callback).toHaveBeenCalledTimes(1);
   expect(callback.mock.calls[0][0].getAddress()).toBe(userKey.getAddress());
 });
@@ -466,7 +465,7 @@ it('opens a signing key even when the same phase already proved key possession',
   const sign = jest.fn();
   await withAuthorizationReadScope({}, async context => {
     await assertIndependentIdentityControl(user, context);
-    await withIndependentIdentitySigningKeys(user, context, sign);
+    await assertIndependentIdentityControl(user, context, sign);
   });
   expect(mockGetPrivateKey).toHaveBeenCalledTimes(2);
   expect(sign).toHaveBeenCalledTimes(1);
