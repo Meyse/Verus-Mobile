@@ -18,6 +18,7 @@ import {
   requestFromAuthorizationJob,
   updateAuthorizationJob,
 } from './jobs';
+import {AUTHORIZATION_STATUS} from './constants';
 import {
   assertIndependentIdentityControl,
   authorizationSource,
@@ -26,7 +27,15 @@ import {
 const assertCanSubmit = (job, context) => {
   assertAuthorizationContext(context);
 
-  if (job.outcome != null || job.responseHex || job.transactions?.grant) {
+  // A saved approval is bound to the gift it was planned with, and a
+  // cancelled request takes no further input.
+  if (
+    job.outcome != null ||
+    job.status === AUTHORIZATION_STATUS.CANCELLED ||
+    job.approved ||
+    job.responseHex ||
+    job.transactions?.grant
+  ) {
     throw new Error(
       'This authorization has already reached its outcome. Its saved transaction can still be reconciled.',
     );

@@ -228,6 +228,30 @@ it.each(['recoveryauthority', 'revocationauthority'])(
   },
 );
 
+it('marks a control failure with a code so a failed chain read is never mistaken for one', async () => {
+  // Storage reclamation leaves an identity unlinked only on a control failure
+  // and retries after any other error.
+  mockIdentities[identityID].identity.recoveryauthority = authorityID;
+  mockIdentities[authorityID] = revision(authorityID, [donorKey.getAddress()]);
+  await expect(
+    assertIndependentIdentityControl(user, authorityContext),
+  ).rejects.toMatchObject({code: 'IDENTITY_KEYS_UNAVAILABLE'});
+
+  mockIdentities[authorityID].status = 'revoked';
+  mockIdentities[authorityID].identity.flags = 0x8000;
+  await expect(
+    assertIndependentIdentityControl(user, authorityContext),
+  ).rejects.toMatchObject({code: 'IDENTITY_CONTROL_UNAVAILABLE'});
+
+  mockGetIdentity.mockRejectedValueOnce(new Error('Network unavailable'));
+  const failure = await assertIndependentIdentityControl(
+    user,
+    authorityContext,
+  ).catch(error => error);
+  expect(failure.message).toBe('Network unavailable');
+  expect(failure.code).toBeUndefined();
+});
+
 it.each(['pending', 'revoked', 'token control', 'shared', 'unusable key'])(
   'rejects %s user control',
   async condition => {

@@ -48,8 +48,16 @@ export const loadStorageOwnerView = async (
   return loadAuthorizationCredentials(user, context);
 };
 
-// Grants live on user identities. Scan linked users as well as local storage
-// records so a restored wallet can recognize an existing app's storage.
+/**
+ * Grants live on user identities. Scan linked users as well as local storage
+ * records so a restored wallet can recognize an existing app's storage.
+ *
+ * One linked identity that cannot be read (revoked, shared with a foreign key,
+ * a corrupt record, an unreachable chain) no longer fails the review. It also
+ * never frees storage: everything this wallet knows that owner to use is
+ * returned as unavailable, and the returned set's `unreadableOwners` lists
+ * the owners that were skipped.
+ */
 export const loadUnavailableAppStorage = async (
   app,
   user,
@@ -71,7 +79,9 @@ export const loadUnavailableAppStorage = async (
 
   const users = new Map();
   const registry = new Map();
+  const registrySystems = new Map();
   const ownersByStorage = new Map();
+  const unreadableOwners = [];
   const ownJobs = Object.values(jobs).filter(
     job =>
       job.approved &&
@@ -93,10 +103,17 @@ export const loadUnavailableAppStorage = async (
     ...Object.keys(service.linked_ids || {}),
     ...Object.keys(service.storage_ids || {}),
   ])) {
-    const coin =
-      chain === source.coin.id
-        ? source.coin
-        : CoinDirectory.getBasicCoinObj(chain);
+    let coin = source.coin;
+    if (chain !== source.coin.id) {
+      // Saved keys can name a chain this build no longer knows. Nothing on it
+      // can be selected here, so it is skipped rather than failing the review.
+      try {
+        coin = CoinDirectory.getBasicCoinObj(chain);
+      } catch (_) {
+        continue;
+      }
+      if (!coin?.system_id) continue;
+    }
     if (!!coin.testnet !== !!source.coin.testnet) continue;
 
     const systemID = chain === source.coin.id ? user.systemID : coin.system_id;
@@ -112,6 +129,7 @@ export const loadUnavailableAppStorage = async (
     for (const [storageID, entry] of Object.entries(storage)) {
       const storage = storageBindingKey({storageID}, systemID);
       registry.set(storage, entry);
+      registrySystems.set(storage, systemID);
 
       for (const [ownerID, delegator] of Object.entries(
         entry.delegators || {},
@@ -176,7 +194,61 @@ export const loadUnavailableAppStorage = async (
   // The selected user's view was supplied by the caller. Read each remaining
   // owner's credentials within the same revision-checked scope.
   for (const owner of users.values()) {
-    inspectView(owner, await loadStorageOwnerView(owner, context, true));
+    try {
+      // The strict read and strict record check stay in force: a view that
+      // loads is complete, and only a complete view can vouch for anything.
+      inspectView(owner, await loadStorageOwnerView(owner, context, true));
+    } catch (error) {
+      assertAuthorizationContext(context);
+      if (error.code === 'SESSION_CHANGED') throw error;
+      unreadableOwners.push({
+        ...owner,
+        reason: error.message || 'Unable to read app access.',
+      });
+    }
+  }
+
+  // An unreadable owner contributes no knowledge, so nothing it may be using
+  // can be offered. Its approvals might name another app for any storage the
+  // wallet's records or saved requests connect it to.
+  for (const owner of unreadableOwners) {
+    for (const [storage, entry] of registry) {
+      const ownerID = authorizationStorageOwnerKey(
+        owner,
+        registrySystems.get(storage),
+      );
+      if (
+        entry.userIdentityIDs?.includes(ownerID) ||
+        Object.prototype.hasOwnProperty.call(entry.delegators || {}, ownerID)
+      ) {
+        unavailable.add(storage);
+      }
+    }
+
+    for (const job of Object.values(jobs)) {
+      if (
+        job.network !== context.network ||
+        ![job.selectedIdentity, ...(job.targets?.users || [])].some(
+          item => item && keyOf(item) === keyOf(owner),
+        )
+      ) {
+        continue;
+      }
+
+      for (const binding of [
+        ...(job.storageBindings || []),
+        ...(job.targets?.storage || []),
+      ]) {
+        if (binding?.storageID) {
+          unavailable.add(storageBindingKey(binding, job.systemId));
+        }
+      }
+      for (const batch of job.authorizationPlan?.foreignStorageUpdates || []) {
+        for (const update of batch.updates || []) {
+          unavailable.add(`${batch.systemID}:${update.identityID}`);
+        }
+      }
+    }
   }
 
   // A foreign storage handoff can confirm before the main grant. Match its
@@ -224,5 +296,10 @@ export const loadUnavailableAppStorage = async (
   }
 
   assertAuthorizationContext(context);
+  // Not a member of the set: callers only test membership and size.
+  Object.defineProperty(unavailable, 'unreadableOwners', {
+    value: unreadableOwners,
+    enumerable: false,
+  });
   return unavailable;
 };

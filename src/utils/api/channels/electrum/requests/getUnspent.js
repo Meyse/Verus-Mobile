@@ -42,14 +42,25 @@ export const getUnspent = (coinObj, activeUser) => {
   });
 }
 
-// Always verify each previous transaction locally. The setting controls the
-// additional Merkle proof check against an independent Electrum server.
-export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false) => {
+/**
+ * @param {Object} coinObj The coin object for the coin being used for getUnspent. Includes coin servers and coin id.
+ * @param {Object} activeUser The current active user object. Includes public address.
+ * @param {Boolean} verifyMerkle (Default: false) "High" verification. Checks a Merkle proof for each utxo against a
+ * block header requested from a different electrum host. If no second host can be reached, the header of the
+ * available server is used instead, the affected utxos keep verifiedMerkle = false and the result is flagged with
+ * crossCheckDegraded = true. A proof that does not match its header still removes the utxo. Implies verifyTxid.
+ * @param {Boolean} verifyTxid (Default: true) "Mid" verification. Fetches and hashes the previous transaction of each
+ * utxo, and takes the spendable value from it. When false ("Low"), the server-reported txid and value are trusted.
+ * (KMD always fetches previous transactions, as their locktime is needed to calculate interest.)
+ */
+export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false, verifyTxid = true) => {
   const network = networks[coinObj.id.toLowerCase()] ? networks[coinObj.id.toLowerCase()] : networks['default']
   
   let formattedUtxos = []
   let currentHeight
   let unshieldedFunds = BigNumber(0)
+  let crossCheckDegraded = false
+  const verifyParents = verifyTxid !== false || verifyMerkle === true || coinObj.id === 'KMD'
 
   return new Promise((resolve, reject) => {
     getUnspent(coinObj, activeUser)
@@ -78,7 +89,7 @@ export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false) =
           });
 
           // Several outpoints can share a parent. Fetch, parse and hash it once.
-          if (!previousTransactions.has(_utxoItem.tx_hash)) {
+          if (verifyParents && !previousTransactions.has(_utxoItem.tx_hash)) {
             const txid = _utxoItem.tx_hash;
             const parent = getOneTransaction(coinObj, txid).then(response =>
               parseAndVerifyRawTransaction(response?.result, txid, network),
@@ -90,12 +101,17 @@ export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false) =
 
       if (formattedUtxos.length === 0) throw new Error("No confirmed UTXOs. If you just sent a transaction, try waiting a few minutes and sending again.")
 
-      return Promise.all(formattedUtxos.map(utxo => previousTransactions.get(utxo.txid)))
+      return verifyParents
+        ? Promise.all(formattedUtxos.map(utxo => previousTransactions.get(utxo.txid)))
+        : []
     })
     .then(parents => {
       let getMerkleArr = []
 
       formattedUtxos.forEach((formattedUtxo, index) => {
+        // At the lowest verification level the server-reported values stand.
+        if (!verifyParents) return;
+
         const previousTransaction = parents[index];
         const previousOutput = previousTransaction.outs[formattedUtxo.vout];
 
@@ -189,7 +205,15 @@ export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false) =
             blockInfoRes[i].result && 
             blockInfoRes[i].result.merkle_root && 
             blockInfoRes[i].result.merkle_root === formattedUtxos[i].merkleRoot) {
-            formattedUtxos[i].verifiedMerkle = true
+            // Only a header from a second server counts as a cross-check. A
+            // matching header from the proof's own server leaves the utxo at
+            // single-server verification.
+            if (blockInfoRes[i].independentOfProofServer === false) {
+              formattedUtxos[i].merkleSingleServer = true
+              crossCheckDegraded = true
+            } else {
+              formattedUtxos[i].verifiedMerkle = true
+            }
             i++
           } else {
             if (__DEV__) {
@@ -208,9 +232,16 @@ export const getUnspentFormatted = (coinObj, activeUser, verifyMerkle = false) =
         }
       }
 
+      if (crossCheckDegraded) {
+        console.warn(
+          `${coinObj.id} utxos were verified against a single electrum server because no second server was available for the cross-check.`
+        )
+      }
+
       resolve({
         utxoList: formattedUtxos,
-        unshieldedFunds: unshieldedFunds //This will always be zero if verifyMerkle is false
+        unshieldedFunds: unshieldedFunds, //This will always be zero if verifyMerkle is false
+        crossCheckDegraded
       })
     })
     .catch(err => {

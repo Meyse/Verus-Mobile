@@ -54,3 +54,11 @@ export const isNodeTransactionRejection = error => {
   return error.code === -22 || error.code === -26 ||
     (error.code === -25 && /^missing inputs\.?$/i.test(message.trim()));
 };
+
+// Shown when signed bytes may have left the device but neither the broadcast
+// reply nor a single follow-up lookup could confirm the transaction.
+export const broadcastStatusUnknownMessage = (txid, detail) =>
+  'The broadcast status of this transaction is unknown. It may or may not have been sent.' +
+  `\n\nTransaction ID: ${txid}` +
+  '\n\nCheck your transaction history before sending again.' +
+  (typeof detail === 'string' && detail.trim() ? `\n\nDetails: ${detail.trim()}` : '');

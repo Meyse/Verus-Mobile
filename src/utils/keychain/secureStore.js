@@ -40,6 +40,18 @@ const SECURE_STORE_TRANSITION_ERROR = 'SECURE_STORE_TRANSITION_FAILED';
 const SECURE_STORE_ENCRYPTION_STATE_ERROR =
   'SECURE_STORE_ENCRYPTION_STATE_MISMATCH';
 
+let discardedPendingRequestsNotice = false;
+
+/**
+ * Returns true once after startup removed pending requests that could not be
+ * decrypted on this device, so UI can tell the user.
+ */
+export const consumeDiscardedPendingRequestsNotice = () => {
+  const discarded = discardedPendingRequestsNotice;
+  discardedPendingRequestsNotice = false;
+  return discarded;
+};
+
 const isJsonObject = value =>
   value != null && typeof value === 'object' && !Array.isArray(value);
 
@@ -700,10 +712,9 @@ class SecureStore {
     }
 
     if (persistentCredential == null) {
-      const [storedFlags, transitionJournal, pending] = await AsyncStorage.multiGet([
+      const [storedFlags, transitionJournal] = await AsyncStorage.multiGet([
         SecureStore.SECURE_STORE_FLAG_KEY,
         SECURE_STORE_TRANSITION_STORAGE_KEY,
-        DEEPLINK_STORAGE_INTERNAL_KEY,
       ]);
       const flags = new BigNumber(storedFlags[1] || 0);
       const storeIsEncrypted = !!flags
@@ -718,16 +729,11 @@ class SecureStore {
         return this.initializeUnlocked(null);
       }
 
-      // A disabled wallet can still own encrypted gifts. Only a legacy JSON
-      // array can safely be migrated under a newly generated credential.
-      if (pending[1] != null) {
-        try {
-          this.validatePlaintextForKey(DEEPLINK_STORAGE_INTERNAL_KEY, pending[1]);
-        } catch (_) {
-          return this.initializeUnlocked(null);
-        }
-      }
-
+      // A disabled wallet can still own encrypted pending requests. Without
+      // the device-only credential (for example after a device restore) that
+      // ciphertext can never be read again. Generate a replacement credential
+      // as usual; initializeUnlocked() discards the unreadable pending blob so
+      // the unencrypted store stays usable. No other key is touched.
       try {
         persistentCredential = await generatePersistentCredential();
       } catch(e) {
@@ -812,9 +818,11 @@ class SecureStore {
           NOTIFICATIONS_STORAGE_INTERNAL_KEY,
         );
       } else {
+        await this.discardUnreadablePendingRequestsUnlocked();
         await this.migrateLegacyPlaintextJsonKey(DEEPLINK_STORAGE_INTERNAL_KEY);
       }
     } else if (credential != null) {
+      await this.discardUnreadablePendingRequestsUnlocked();
       const journal = {
         version: SECURE_STORE_TRANSITION_VERSION,
         operation: TRANSITION_ENCRYPT,
@@ -826,6 +834,57 @@ class SecureStore {
       await this.recoverEncryptionStateTransitionUnlocked(journal);
       await this.validateEncryptedStorageUnlocked();
     }
+  }
+
+  /**
+   * Pending requests stay encrypted under the Keychain credential even while
+   * wallet-storage encryption is disabled. If that credential was lost or
+   * replaced (device restore), their ciphertext is permanently unreadable and
+   * would otherwise break every later read/write of the key and block
+   * re-enabling encryption. Pending requests are not recovery-critical, so on
+   * an UNENCRYPTED store with no transition in progress the unreadable blob
+   * is removed. This never runs for an encrypted store, where the same
+   * credential protects seeds and a mismatch must keep failing closed, and it
+   * never touches any other key.
+   */
+  async discardUnreadablePendingRequestsUnlocked() {
+    if (this.credential == null) return false;
+    if (!this.keys.includes(DEEPLINK_STORAGE_INTERNAL_KEY)) return false;
+
+    const [storedFlags, transitionJournal, pending] = await AsyncStorage.multiGet([
+      SecureStore.SECURE_STORE_FLAG_KEY,
+      SECURE_STORE_TRANSITION_STORAGE_KEY,
+      DEEPLINK_STORAGE_INTERNAL_KEY,
+    ]);
+    const storeIsEncrypted = !!new BigNumber(storedFlags[1] || 0)
+      .and(SecureStore.FLAG_STORE_IS_ENCRYPTED)
+      .toNumber();
+
+    if (storeIsEncrypted || transitionJournal[1] != null) return false;
+    if (pending[1] == null) return false;
+    if (this.tryDecryptWithCredential(pending[1], this.credential).decrypted) {
+      return false;
+    }
+
+    try {
+      // Legacy plaintext is migrated, not discarded.
+      this.validatePlaintextForKey(DEEPLINK_STORAGE_INTERNAL_KEY, pending[1]);
+      return false;
+    } catch (_) {}
+
+    await AsyncStorage.removeItem(DEEPLINK_STORAGE_INTERNAL_KEY);
+    if ((await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)) != null) {
+      throw createSecureStoreError(
+        'Unreadable pending requests could not be removed.',
+        SECURE_STORE_TRANSITION_ERROR,
+      );
+    }
+
+    discardedPendingRequestsNotice = true;
+    console.warn(
+      'Pending requests could not be decrypted with the device credential and were removed.',
+    );
+    return true;
   }
 
   async initialize(credential) {

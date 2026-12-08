@@ -51,10 +51,18 @@ export const ELECTRUM_DISCLAIMER = 'I understand that no developer of this mobil
 export const POSSIBLY_UNSUPPORTED_CHAIN = "• This chain\'s key structure may not be recognized by Verus Mobile, and you could run into sending or receiving issues with it if you continue. Make sure you know what you are doing, and proceed at your own risk.";
 
 // Coin settings
+export const NO_VERIFICATION = 0;
 export const MID_VERIFICATION = 1;
 export const MAX_VERIFICATION = 2;
-export const MID_VERIFICATION_DESC = 'The wallet checks each input against its previous transaction before sending.';
-export const MAX_VERIFICATION_DESC = 'The wallet also verifies a Merkle proof of inclusion using another Electrum server before sending.';
+export const NO_VERIFICATION_DESC = 'No Verification (Not recommended):\n\nOn this setting, before sending a transaction, none of your funds will be ' +
+    'cross-verified across different electrum servers, and your existing transactions will not be ' +
+    'hashed to check against their transaction ID. This is only suggested for huge wallets that ' +
+    'otherwise would not be able to send.';
+export const MID_VERIFICATION_DESC = 'Single-Server Verification:\n\nOn this setting, the wallet checks each input against its hashed previous transaction before sending. ' +
+    'Your funds will not be cross-verified across different electrum servers.';
+export const MAX_VERIFICATION_DESC = 'Complete Verification (Recommended):\n\nOn this setting, the wallet checks each input against its hashed previous transaction and also checks a ' +
+    'Merkle proof of inclusion against a block header from a second electrum server before sending. If no second server can be ' +
+    'reached, the send continues with single-server verification.';
 export const VERIFICATION_LOCKED = 'The verification level settings for this coin have been locked and cannot be changed.';
 export const DEFAULT_PRIVATE_ADDRS = 1
 

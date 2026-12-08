@@ -106,6 +106,16 @@ export const assertStorageIdentityEmpty = async (
   }
 };
 
+// The zero-balance rule stops an app gaining spend access to funds already on
+// an identity. Storage this app already shares with this same user is exempt:
+// a current grant of the app on the user's identity names it, and a key that
+// grant approved is a primary key there today, so nothing new is exposed.
+// Both facts come from confirmed chain state, never from the request.
+const appAlreadySharesStorage = (existingKeys, grants) =>
+  [...(grants || [])].some(({delegate}) =>
+    [...primaryKeysOf(delegate)].some(key => existingKeys.includes(key)),
+  );
+
 // Each handoff checks the storage it shares. A confirmed remote setup has
 // already handed off its keys and may have received legitimate app deposits.
 export const assertStorageEmptyBeforeBroadcast = async (
@@ -114,9 +124,15 @@ export const assertStorageEmptyBeforeBroadcast = async (
   context,
 ) => {
   const plan = job.authorizationPlan;
+  // Recorded by the planner from the evidence above. The handoff checks pin
+  // the reviewed user and storage revisions, so that evidence still holds.
+  const alreadyShared = new Set(plan.existingAppStorage || []);
   const pending = job.storageBindings.filter(binding => {
     const chain = binding.storageSystemID || job.systemId;
     if (chain === job.systemId && plan.giftIdentityIDs.includes(binding.storageID)) {
+      return false;
+    }
+    if (alreadyShared.has(storageBindingKey(binding, job.systemId))) {
       return false;
     }
 
@@ -237,11 +253,14 @@ export const loadAuthorizationIdentitySelection = (
     // A donated user identity has no approvals encrypted for this wallet yet.
     const view = giftedUser ? null : await loadStorageOwnerView(user, scoped);
 
+    const grantsByStorage = new Map();
     const unavailable = await loadUnavailableAppStorage(
       {appId: appID, appSystemId: appSystemID},
       user,
       view,
       scoped,
+      undefined,
+      grantsByStorage,
     );
     const bindings = view
       ? getExistingAuthorizationStorageBindings(
@@ -271,6 +290,14 @@ export const loadAuthorizationIdentitySelection = (
             : {}),
           revocationIdentity: storage.identity.revocationauthority,
           recoveryIdentity: storage.identity.recoveryauthority,
+          // Lets the review skip its empty-storage check for storage the app
+          // already shares. The planner verifies this again at approval.
+          ...(appAlreadySharesStorage(
+            [...primaryKeysOf(storage)],
+            grantsByStorage.get(storageBindingKey(binding, user.systemID)),
+          )
+            ? {alreadyShared: true}
+            : {}),
         };
       }),
     );
@@ -485,6 +512,8 @@ export const prepareAuthorizationPlan = async (
     );
   }
 
+  // Storage named by this user's current grants for this same app.
+  let expected = new Set();
   if (existingView && storageBindings.length) {
     const existing = getExistingAuthorizationStorageBindings(
       existingView,
@@ -494,7 +523,7 @@ export const prepareAuthorizationPlan = async (
     );
     const storageKey = binding =>
       `${binding.storageSystemID || job.systemId}:${binding.storageID}`;
-    const expected = new Set(existing.map(storageKey));
+    expected = new Set(existing.map(storageKey));
     if (
       expected.size &&
       (expected.size !== storageBindings.length ||
@@ -557,6 +586,7 @@ export const prepareAuthorizationPlan = async (
   }
 
   const preparedBindings = [];
+  const existingAppStorage = [];
   for (const selected of storageBindings) {
     const systemID = selected.storageSystemID || job.systemId;
     const foreign = systemID !== job.systemId;
@@ -565,7 +595,14 @@ export const prepareAuthorizationPlan = async (
     const existingKeys = [...primaryKeysOf(current)];
 
     const gifted = !foreign && donated.has(selected.storageID);
-    if (!gifted) {
+    const bindingKey = storageBindingKey(selected, job.systemId);
+    const alreadyShared =
+      !gifted &&
+      expected.has(bindingKey) &&
+      appAlreadySharesStorage(existingKeys, grantsByStorage.get(bindingKey));
+    if (alreadyShared) existingAppStorage.push(bindingKey);
+    // Newly selected storage must hold nothing the app could then spend.
+    if (!gifted && !alreadyShared) {
       await assertStorageIdentityEmpty(systemID, selected.storageID, context);
     }
 
@@ -774,6 +811,7 @@ export const prepareAuthorizationPlan = async (
     signingKeyIDs: [...signingKeyIDs],
     reviewedIdentities: [...revisions.values()],
     giftIdentityIDs: [...donated],
+    ...(existingAppStorage.length ? {existingAppStorage} : {}),
     ...(walletBinding
       ? {
           ownerWalletBinding: walletBinding.ownerWalletBinding,

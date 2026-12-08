@@ -114,14 +114,19 @@ describe('traditional crypto send errors', () => {
     });
   });
 
-  it('disables only the cross-server check at the lowest verification setting', async () => {
+  it.each([
+    [0, {verifyMerkle: false, verifyTxid: false}],
+    [1, {verifyMerkle: false, verifyTxid: true}],
+    [2, {verifyMerkle: true, verifyTxid: true}],
+    [undefined, {verifyMerkle: true, verifyTxid: true}],
+  ])('maps stored verification level %p to its send checks', async (verificationLvl, expected) => {
     store.getState.mockReturnValue({
       authentication: {
         activeAccount: {id: 'profile'},
       },
       settings: {
-        coinSettings: {
-          LTC: {verificationLvl: 0},
+        coinSettings: verificationLvl === undefined ? {} : {
+          LTC: {verificationLvl},
         },
       },
     });
@@ -146,11 +151,6 @@ describe('traditional crypto send errors', () => {
       null,
     );
 
-    expect(send.mock.calls[0][5]).not.toHaveProperty('verifyTxid');
-    expect(send.mock.calls[0][5]).toEqual(
-      expect.objectContaining({
-        verifyMerkle: false,
-      }),
-    );
+    expect(send.mock.calls[0][5]).toEqual(expect.objectContaining(expected));
   });
 });

@@ -3,6 +3,7 @@ let mockInventory;
 let mockInnerNavigation;
 const mockLoadConnectedApps = jest.fn();
 const mockRevoke = jest.fn();
+const mockCancelJob = jest.fn();
 const mockRemoveStorageAccess = jest.fn();
 const mockAddToWallet = jest.fn();
 const mockGetIdentity = jest.fn();
@@ -110,6 +111,7 @@ jest.mock('../../appAuthorization/connectedApps', () => ({
 }));
 jest.mock('../../appAuthorization/workflow', () => ({
   revokeAuthorization: (...args) => mockRevoke(...args),
+  cancelAuthorization: (...args) => mockCancelJob(...args),
 }));
 jest.mock('../../appAuthorization/storageManagement', () => ({
   addAuthorizationStorageToWallet: (...args) => mockAddToWallet(...args),
@@ -239,6 +241,7 @@ beforeEach(() => {
   mockLoadConnectedApps.mockReset().mockResolvedValue({apps: [app], errors: [], unassignedStorage: []});
   mockRefreshJobs.mockReset().mockResolvedValue({});
   mockRevoke.mockReset().mockResolvedValue({pending: true, jobId: 'revoke-job'});
+  mockCancelJob.mockReset().mockResolvedValue({status: 'cancelled', kind: 'removal'});
   mockRemoveStorageAccess.mockReset().mockResolvedValue({pending: true, jobId: 'storage-job'});
   mockAddToWallet.mockReset().mockResolvedValue({pending: false});
   mockGetIdentity.mockReset().mockResolvedValue({result: storageDefinition, error: null});
@@ -891,4 +894,97 @@ test('failed fresh ownership checks show a top error and never fall back to a tr
   expect(mockRemoveStorageAccess).not.toHaveBeenCalled();
   expect(mockRevoke).not.toHaveBeenCalled();
   expect(Alert.alert).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['App instances', 'Revoke instance', () => mockRevoke],
+  ['Storage identities', 'Remove app access', () => mockRemoveStorageAccess],
+])('declining the %s removal fee shows no error and leaves nothing pending', async (category, label, action) => {
+  action().mockRejectedValue(
+    Object.assign(new Error('Authorization update cancelled before signing.'), {
+      code: 'AUTHORIZATION_FEES_DECLINED',
+    }),
+  );
+  await mount();
+  await openCategory(category);
+  await confirm(label);
+
+  // The user's own decision is not a failure, and the action is free again.
+  expect(view.root.findByType('ScrollView').props.children).toBeDefined();
+  expect(textContent(view.root)).not.toContain('cancelled before signing');
+  expect(textContent(view.root)).toContain('Removal cancelled. Nothing was sent.');
+  expect(textContent(view.root)).not.toContain('Waiting for confirmation');
+  expect(button(label).props.disabled).toBe(false);
+  expect(button('Cancel removal')).toBeUndefined();
+});
+
+test('other pre-broadcast removal failures are still reported', async () => {
+  mockRevoke.mockRejectedValue(new Error('Credentials changed.'));
+  await mount();
+  await openCategory('App instances');
+  await confirm('Revoke instance');
+  expect(textContent(view.root)).toContain('Credentials changed.');
+  expect(button('Revoke instance').props.disabled).toBe(false);
+});
+
+test.each([
+  ['waiting_for_removal_confirmation', 'waiting for confirmation'],
+  ['ready_for_authorization', 'not completed'],
+])('a %s removal can be cancelled at once from Connected Apps', async (status, notice) => {
+  mockState.authentication.activeAccount = {accountHash: 'alice'};
+  mockState.channelStore_verusid.authorizationJobs = {
+    'old-removal': {id: 'old-removal', kind: 'removal', accountHash: 'alice', status},
+    // Finished or foreign jobs are never listed.
+    done: {id: 'done', kind: 'removal', accountHash: 'alice', status: 'complete'},
+    stopped: {id: 'stopped', kind: 'removal', accountHash: 'alice', status: 'cancelled'},
+    request: {id: 'request', accountHash: 'alice', status: 'received'},
+    other: {id: 'other', kind: 'removal', accountHash: 'bob', status},
+  };
+  await mount();
+  expect(textContent(view.root)).toContain(notice);
+  expect(view.root.findAllByType('Button').filter(
+    node => node.props.children === 'Cancel removal',
+  )).toHaveLength(1);
+
+  // Cancelling does not wait for a running inventory read.
+  let finishLoad;
+  mockLoadConnectedApps.mockReturnValue(new Promise(resolve => {
+    finishLoad = resolve;
+  }));
+  await act(async () => {
+    void view.root.findByType('ScrollView').props.refreshControl.props.onRefresh();
+  });
+  expect(mockLoadConnectedApps).toHaveBeenCalledTimes(2);
+  await act(async () => button('Cancel removal').props.onPress());
+  expect(mockCancelJob).toHaveBeenCalledTimes(1);
+  expect(mockCancelJob.mock.calls[0].slice(0, 2)).toEqual(['old-removal', null]);
+  expect(textContent(view.root)).toContain('Removal cancelled in this wallet.');
+  await act(async () => finishLoad({apps: [app], errors: [], unassignedStorage: []}));
+
+  // The published journal no longer lists it.
+  const {'old-removal': _cancelled, ...remaining} =
+    mockState.channelStore_verusid.authorizationJobs;
+  mockState.channelStore_verusid.authorizationJobs = remaining;
+  await act(async () => view.update(screen()));
+  expect(button('Cancel removal')).toBeUndefined();
+});
+
+test('cancelling a removal submitted in this session frees its row', async () => {
+  mockState.authentication.activeAccount = {accountHash: 'alice'};
+  await mount();
+  await openCategory('App instances');
+  await confirm('Revoke instance');
+  expect(button('Revoke instance').props.disabled).toBe(true);
+
+  mockState.channelStore_verusid.authorizationJobs = {
+    'revoke-job': {
+      id: 'revoke-job', kind: 'removal', accountHash: 'alice',
+      status: 'waiting_for_removal_confirmation',
+    },
+  };
+  await act(async () => view.update(screen()));
+  await act(async () => button('Cancel removal').props.onPress());
+  expect(mockCancelJob.mock.calls[0][0]).toBe('revoke-job');
+  expect(button('Revoke instance').props.disabled).toBe(false);
+  expect(textContent(view.root)).not.toContain('Waiting for confirmation');
 });

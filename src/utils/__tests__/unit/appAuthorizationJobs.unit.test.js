@@ -34,7 +34,14 @@ const {
   captureAuthorizationContext,
   withAuthorizationJob,
   refreshAuthorizationJobs,
+  createAuthorizationMaintenanceJob,
+  discardIdleRemovalJob,
 } = require('../../appAuthorization/jobs');
+const {
+  receiptMayBeLive,
+  settleAuthorizationReview,
+  withoutAuthorizationReceipt,
+} = require('../../appAuthorization/submissionState');
 const {
   authorizationNotifications,
 } = require('../../appAuthorization/notifications');
@@ -324,6 +331,11 @@ it('does not reconcile an actively edited job or throttle its next idle refresh'
   mockState.authentication.sessionEpoch = 60;
   const context = captureAuthorizationContext();
   const job = await createAuthorizationJob(request(), context);
+  // Only a job with a transaction on the network needs a chain refresh.
+  await updateAuthorizationJob(job.id, {
+    status: 'waiting_for_grant_confirmation',
+    transactions: {grant: {txid: 'aa', status: 'submitted'}},
+  });
   await withAuthorizationJob(job.id, context, async () => {
     await refreshAuthorizationJobs(context);
     expect(mockReconcile).not.toHaveBeenCalled();
@@ -391,3 +403,272 @@ it.each(['response_ready', 'complete'])(
       .toMatchObject({grantTxid: 'confirmed-transaction'});
   },
 );
+
+describe('refresh scheduling', () => {
+  const waiting = {
+    status: 'waiting_for_grant_confirmation',
+    transactions: {grant: {txid: 'aa', status: 'submitted', broadcastAttempted: true}},
+  };
+  const refreshedIDs = () => mockReconcile.mock.calls.map(([id]) => id);
+
+  it('checks the least recently refreshed jobs first so old jobs cannot starve newer ones', async () => {
+    mockState.authentication.sessionEpoch = 70;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    try {
+      const jobs = [];
+      for (let index = 0; index < 5; index++) {
+        const job = await createAuthorizationJob(request(10 + index));
+        await updateAuthorizationJob(job.id, waiting);
+        jobs.push(job.id);
+      }
+
+      // Never-refreshed jobs first, oldest first among those.
+      await refreshAuthorizationJobs();
+      expect(refreshedIDs()).toEqual(jobs.slice(0, 3));
+
+      // The three just checked are throttled; the remaining two get their turn.
+      mockReconcile.mockClear();
+      await refreshAuthorizationJobs();
+      expect(refreshedIDs()).toEqual(jobs.slice(3));
+
+      // With every job eligible again, the earlier-refreshed jobs lead even
+      // though all five still wait. A sixth, never-refreshed job goes first.
+      clock.mockReturnValue(1_000_000 + 30000);
+      const late = await createAuthorizationJob(request(40));
+      await updateAuthorizationJob(late.id, waiting);
+      mockReconcile.mockClear();
+      await refreshAuthorizationJobs();
+      expect(refreshedIDs()).toEqual([late.id, jobs[0], jobs[1]]);
+
+      // Under the old creation-order slice, jobs 2-4 would wait behind 0-1
+      // for as long as those stayed pending.
+      mockReconcile.mockClear();
+      await refreshAuthorizationJobs();
+      expect(refreshedIDs()).toEqual([jobs[2], jobs[3], jobs[4]]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('expires abandoned requests once, locally, and never spends a refresh slot on them', async () => {
+    mockState.authentication.sessionEpoch = 71;
+    const abandoned = [];
+    for (let index = 0; index < 4; index++) {
+      abandoned.push((await createAuthorizationJob(request(50 + index))).id);
+    }
+    const active = await createAuthorizationJob(request(60));
+    await updateAuthorizationJob(active.id, waiting);
+
+    // Unexpired requests under review have nothing on chain to check.
+    await refreshAuthorizationJobs();
+    expect(refreshedIDs()).toEqual([active.id]);
+
+    const expiry = (await getAuthorizationJob(abandoned[0])).expiryTime;
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(expiry * 1000 + 60000);
+    try {
+      mockReconcile.mockClear();
+      await refreshAuthorizationJobs();
+      for (const id of abandoned) {
+        expect((await getAuthorizationJob(id)).status).toBe('expired');
+      }
+      // Marked without a network round-trip; the waiting job is still served.
+      expect(refreshedIDs()).toEqual([active.id]);
+      const revisions = await Promise.all(
+        abandoned.map(async id => (await getAuthorizationJob(id)).revision),
+      );
+
+      clock.mockReturnValue(expiry * 1000 + 120000);
+      mockReconcile.mockClear();
+      await refreshAuthorizationJobs();
+      expect(refreshedIDs()).toEqual([active.id]);
+      expect(await Promise.all(
+        abandoned.map(async id => (await getAuthorizationJob(id)).revision),
+      )).toEqual(revisions);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([
+    ['an expired request whose storage transaction may still confirm', {
+      status: 'expired',
+      transactions: {'storage-remote': {txid: 'bb', status: 'submitted'}},
+    }, true],
+    ['a request back in review with a superseded transaction', {
+      status: 'received',
+      supersededTransactions: [{receiptKey: 'grant', receipt: {txid: 'cc', status: 'prepared', broadcastAttempted: true}}],
+    }, true],
+    ['a request holding a signed grant that was never handed off', {
+      status: 'received',
+      transactions: {grant: {txid: 'dd', status: 'prepared'}},
+    }, true],
+    ['a cancelled request with nothing broadcast', {status: 'cancelled'}, false],
+    ['a cancelled request whose transactions all expired', {
+      status: 'cancelled',
+      authorizationPlan: {foreignStorageUpdates: []},
+      storageBindings: [{storageID: 'storage'}],
+      transactions: {grant: {txid: 'ee', status: 'expired'}},
+    }, false],
+    ['a cancelled request whose broadcast grant shares storage', {
+      status: 'cancelled',
+      authorizationPlan: {foreignStorageUpdates: []},
+      storageBindings: [{storageID: 'storage'}],
+      transactions: {grant: {txid: 'ff', status: 'submitted'}},
+    }, true],
+    ['an expired request with nothing broadcast', {status: 'expired'}, false],
+  ])('reconciles %s only when something is on chain', async (_label, fields, expected) => {
+    mockState.authentication.sessionEpoch = 72 + Math.floor(Math.random() * 1e6);
+    const job = await createAuthorizationJob(request(70));
+    await updateAuthorizationJob(job.id, fields);
+    await refreshAuthorizationJobs();
+    expect(refreshedIDs()).toEqual(expected ? [job.id] : []);
+  });
+});
+
+describe('access removals with nothing on the network', () => {
+  const user = {identityID: address(5), systemID: address(3)};
+  const removals = () =>
+    Object.values(mockData.authorizationJobs.jobs).filter(job => job.kind === 'removal');
+
+  it('forgets a removal whose operation fails before any transaction is saved', async () => {
+    const context = captureAuthorizationContext();
+    const job = await createAuthorizationMaintenanceJob(user, {grantIDs: ['a']}, context);
+    expect(authorizationNotifications(
+      mockDispatch.mock.calls.at(-1)[0].payload.authorizationJobs, 'alice',
+    )).toHaveLength(1);
+
+    await expect(
+      withAuthorizationJob(job.id, context, async () => {
+        throw Object.assign(new Error('declined'), {code: 'AUTHORIZATION_FEES_DECLINED'});
+      }),
+    ).rejects.toThrow('declined');
+    expect(removals()).toEqual([]);
+    expect(authorizationNotifications(
+      mockDispatch.mock.calls.at(-1)[0].payload.authorizationJobs, 'alice',
+    )).toEqual([]);
+  });
+
+  it('keeps a removal that has a transaction, and every app request', async () => {
+    const context = captureAuthorizationContext();
+    const job = await createAuthorizationMaintenanceJob(user, {grantIDs: ['b']}, context);
+    await updateAuthorizationJob(job.id, {
+      status: 'waiting_for_removal_confirmation',
+      transactions: {'remove-grants': {txid: 'aa', status: 'submitted'}},
+    });
+    await expect(
+      withAuthorizationJob(job.id, context, async () => {
+        throw new Error('Unable to verify chain state.');
+      }),
+    ).rejects.toThrow('chain state');
+    expect(removals()).toHaveLength(1);
+    await expect(discardIdleRemovalJob(job.id, context)).resolves.toBe(false);
+
+    const authorization = await createAuthorizationJob(request(80), context);
+    await expect(
+      withAuthorizationJob(authorization.id, context, async () => {
+        throw new Error('declined');
+      }),
+    ).rejects.toThrow('declined');
+    await expect(discardIdleRemovalJob(authorization.id, context)).resolves.toBe(false);
+    expect((await getAuthorizationJob(authorization.id)).status).toBe('gift_review');
+  });
+
+  it('clears a stale empty removal during refresh, but not one just created', async () => {
+    mockState.authentication.sessionEpoch = 90;
+    const job = await createAuthorizationMaintenanceJob(user, {grantIDs: ['c']});
+    await refreshAuthorizationJobs();
+    expect(removals()).toHaveLength(1);
+
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 120000);
+    try {
+      await refreshAuthorizationJobs();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(removals()).toEqual([]);
+    expect(mockReconcile).not.toHaveBeenCalled();
+    await expect(getAuthorizationJob(job.id)).rejects.toThrow('not found');
+  });
+});
+
+describe('submission state', () => {
+  const approved = {
+    id: 'job', status: 'waiting_for_grant_confirmation', expiryTime: Math.floor(Date.now() / 1000) + 600,
+    approved: true, selectedIdentity: {identityID: 'user'}, grantID: 'g',
+    authorizationPlan: {updates: []}, expectedGrant: {}, storageBindings: [{storageID: 's'}],
+    giftDiscovery: {systems: []},
+  };
+
+  it('treats only attempted, unexpired receipts as possibly on the network', () => {
+    expect(receiptMayBeLive(undefined)).toBe(false);
+    expect(receiptMayBeLive({status: 'prepared'})).toBe(false);
+    expect(receiptMayBeLive({status: 'prepared', broadcastAttempted: true})).toBe(true);
+    expect(receiptMayBeLive({status: 'submitted'})).toBe(true);
+    expect(receiptMayBeLive({status: 'expired', broadcastAttempted: true})).toBe(false);
+  });
+
+  it('discards the whole approval when nothing can reach the network', () => {
+    const reset = withoutAuthorizationReceipt(
+      {...approved, transactions: {grant: {txid: 'a', status: 'prepared'}}},
+      'grant',
+      new Error('rejected'),
+    );
+    expect(reset).toEqual({
+      id: 'job', status: 'received', expiryTime: approved.expiryTime,
+      giftDiscovery: {systems: []},
+      lastSubmissionError: {receiptKey: 'grant', message: 'rejected', at: expect.any(Number)},
+    });
+    expect(settleAuthorizationReview({...approved, hasGift: true, transactions: {}}).status)
+      .toBe('gift_review');
+  });
+
+  it('keeps the frozen plan while confirmed storage or an earlier transaction remains', () => {
+    const storage = {txid: 's', status: 'submitted'};
+    const kept = withoutAuthorizationReceipt(
+      {
+        ...approved,
+        managedStorageSystems: ['remote'],
+        transactions: {grant: {txid: 'a', status: 'prepared'}, 'storage-remote': storage},
+      },
+      'grant',
+      'failed',
+    );
+    expect(kept).toMatchObject({
+      approved: true,
+      authorizationPlan: approved.authorizationPlan,
+      status: 'waiting_for_storage_confirmation',
+      transactions: {'storage-remote': storage},
+    });
+
+    const superseded = withoutAuthorizationReceipt(
+      {
+        ...approved,
+        transactions: {grant: {txid: 'b', status: 'prepared'}},
+        supersededTransactions: [{receiptKey: 'grant', receipt: {txid: 'a', status: 'submitted'}}],
+      },
+      'grant',
+    );
+    expect(superseded).toMatchObject({approved: true, status: 'received'});
+    expect(superseded.lastSubmissionError).toBeUndefined();
+  });
+
+  it('never reopens a cancelled, completed or removal job', () => {
+    for (const job of [
+      {...approved, status: 'cancelled'},
+      {...approved, status: 'complete'},
+      {...approved, kind: 'removal', status: 'ready_for_authorization'},
+      {...approved, status: 'response_ready', responseHex: 'aa'},
+    ]) {
+      expect(settleAuthorizationReview(job)).toBe(job);
+    }
+  });
+
+  it('marks the request expired when no new submission is admitted any more', () => {
+    expect(
+      withoutAuthorizationReceipt(
+        {...approved, expiryTime: 1, transactions: {grant: {txid: 'a', status: 'prepared'}}},
+        'grant',
+      ).status,
+    ).toBe('expired');
+  });
+});

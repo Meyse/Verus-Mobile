@@ -13,8 +13,9 @@ const SEND_FUNCTION_MAP = {
   [ERC20]: (coinObj, channelId, activeUser, { approvalparams, transferparams, gasprice, beforeSend }) => {
     return erc20.sendBridgeTransfer(coinObj, transferparams, approvalparams, gasprice, beforeSend);
   },
-  [VRPC]: (coinObj, channelId, activeUser, params) =>
-    vrpc.sendCurrencyTransfer(coinObj, channelId, activeUser, params),
+  [VRPC]: (coinObj, channelId, activeUser, { hex, inputs, beforeSend }) => {
+    return vrpc.sendCurrencyTransfer(coinObj, channelId, hex, inputs, { beforeSend });
+  }
 };
 
 export const sendConvertOrCrossChain = async (coinObj, activeUser, channelId, params) => {  

@@ -39,6 +39,10 @@ import {
   loadAuthorizationCredentials,
 } from '../../appAuthorization/credentials';
 import {getAppEncryptionSessionKey} from '../appEncryptionSession';
+import {
+  EXPERIMENTAL_DEEPLINK_DISABLED_MESSAGE,
+  isExperimentalGenericRequestsEnabled,
+} from '../experimentalDeeplinks';
 import {assertAppEncryptionSystem, assertAppEncryptionUser} from '../../appAuthorization/channelScope';
 import {
   recordDelegatedTransaction,
@@ -54,6 +58,16 @@ const NO_LINKED_APP_APPROVAL =
   'No linked identity has a current app approval for this delegate. Complete an app authorization handshake first.';
 const NO_CURRENT_APP_APPROVAL =
   'No current app approval authorizes this delegate. Link this app instance again.';
+export const DELEGATED_RESPONSE_NOT_AUTHORIZED_MESSAGE =
+  'This app instance is no longer authorized. The saved response was not sent.';
+
+// Delegated requests are only honoured while Experimental deeplinks is on,
+// whatever their detail types. Enforced here so no ingress can bypass it.
+const assertDelegatedRequestsEnabled = () => {
+  if (!isExperimentalGenericRequestsEnabled(store.getState())) {
+    throw new Error(EXPERIMENTAL_DEEPLINK_DISABLED_MESSAGE);
+  }
+};
 
 /** Linkage supplies candidates, never proof of an app's authority. */
 const linkedAuthorizationUsers = (data, testnet, constraints) => {
@@ -238,6 +252,38 @@ export const assertPreparedAppEncryptionGrant = (request, user, context, grantID
 
     return valid.record;
   });
+
+/**
+ * Final check before a signed response to a delegated request leaves the
+ * wallet (POST, redirect or clipboard; first send and every retry). A response
+ * signed under a delegate's grant is released only while that grant still
+ * exists for this user/app/delegate and the request's signers remain within
+ * both the originally approved and the current delegate authority. This
+ * recovers the signers from the request signature itself, so it also
+ * re-verifies the signature of a rescanned request. It deliberately has no
+ * request-expiry check: a completed operation's frozen response may be
+ * delivered again after the request's signed expiry.
+ */
+export const assertDelegatedResponseRelease = async (request, user, context) => {
+  if (!request?.isSigned?.() || !request.hasAppOrDelegatorID()) {
+    throw new Error('Expected a signed delegated request.');
+  }
+  if (!user?.identityID || !user.systemID) {
+    throw new Error(DELEGATED_RESPONSE_NOT_AUTHORIZED_MESSAGE);
+  }
+  assertDelegatedRequestsEnabled();
+
+  try {
+    return await assertPreparedAppEncryptionGrant(request, user, context);
+  } catch (error) {
+    if (error?.message === NO_CURRENT_APP_APPROVAL) {
+      throw Object.assign(new Error(DELEGATED_RESPONSE_NOT_AUTHORIZED_MESSAGE), {
+        code: 'APP_INSTANCE_NOT_AUTHORIZED',
+      });
+    }
+    throw error;
+  }
+};
 
 const authorize = async (
   request,
@@ -503,6 +549,7 @@ const authorize = async (
     }
 
     if (!selfControlled || needsGrant) {
+      assertDelegatedRequestsEnabled();
       // Grant discovery admits a request for review. Spending needs a specific user.
       if (context.executionStep && !selectedIdentity) {
         throw new Error(

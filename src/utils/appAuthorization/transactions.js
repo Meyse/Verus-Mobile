@@ -35,10 +35,21 @@ import {
 import {
   assertAuthorizationContext,
   captureAuthorizationContext,
+  discardIdleRemovalJob,
   getAuthorizationJob,
   updateAuthorizationJob,
 } from './jobs';
-import {AUTHORIZATION_STATUS, GRANT_RECEIPT_KEY} from './constants';
+import {
+  receiptMayBeLive,
+  supersededReceipts,
+  withAuthorizationSubmissionError,
+  withoutAuthorizationReceipt,
+} from './submissionState';
+import {
+  AUTHORIZATION_STATUS,
+  GRANT_RECEIPT_KEY,
+  MAX_SUPERSEDED_TRANSACTIONS,
+} from './constants';
 import {authorizationFee, prepareAuthorizationGiftFunding} from './funding';
 
 export const AUTHORIZATION_MIN_CONFIRMATIONS = 1;
@@ -213,6 +224,24 @@ export const getAuthorizationTransactionStatus = async (
 export const confirmAuthorizationTransaction = async (receipt, options) =>
   (await getAuthorizationTransactionStatus(receipt, options)) === 'confirmed';
 
+const spentOutpoints = rawTx =>
+  new Set(
+    Transaction.fromHex(rawTx, networks.verus).ins.map(
+      input =>
+        `${Buffer.from(input.hash).reverse().toString('hex')}:${input.index}`,
+    ),
+  );
+
+/** Two transactions that spend a common output can never both confirm. */
+export const authorizationTransactionsConflict = (rawTx, otherRawTx) => {
+  const spent = spentOutpoints(rawTx);
+  return [...spentOutpoints(otherRawTx)].some(outpoint => spent.has(outpoint));
+};
+
+const closedStatus = status =>
+  status === AUTHORIZATION_STATUS.CANCELLED ||
+  status === AUTHORIZATION_STATUS.COMPLETE;
+
 /** Shared durable writer for combined authorization and access removals. */
 export const submitAuthorizationIdentityUpdate = async (
   jobId,
@@ -251,16 +280,21 @@ export const submitAuthorizationIdentityUpdate = async (
     assertActive: () => assertAuthorizationContext(context),
   });
 
+  const removal = job.kind === 'removal';
+
   // Chain and policy reads can outlast the signed deadline. Both submission
   // paths call this synchronously after their final read, just before the RPC.
+  // Until it passes, no byte of this attempt has left the wallet.
+  let handoffStarted = false;
   const assertCanBroadcast = () => {
     assertAuthorizationContext(context);
     if (
-      job.kind !== 'removal' &&
+      !removal &&
       (!Number.isSafeInteger(job.expiryTime) ||
         Date.now() >= job.expiryTime * 1000)
     )
       throw new Error('The authorization request has expired.');
+    handoffStarted = true;
   };
 
   // A deposit can arrive during signing, persistence or final input checks.
@@ -310,6 +344,9 @@ export const submitAuthorizationIdentityUpdate = async (
 
   const saved = job.transactions?.[receiptKey];
   let expiredRemoval;
+  // An earlier receipt this call replaces: expired, never handed off, or (on
+  // an explicit rebuild) possibly still live and therefore kept as superseded.
+  let replaced;
   const persist = async receipt => {
     // Keep the first attempted handoff time. A later acknowledgement can
     // arrive after the signed request expires.
@@ -322,63 +359,238 @@ export const submitAuthorizationIdentityUpdate = async (
 
     job = await updateAuthorizationJob(
       jobId,
-      current => ({
-        ...current,
-        // Save reviewed authorization data with the first signed receipt. Fee
-        // review stays read-only, and a crash can never leave a signed receipt
-        // without the plan needed to validate its eventual handoff.
-        ...(!current.transactions?.[receiptKey] ? options.jobChanges : {}),
-        transactions: {
-          ...current.transactions,
-          // Keep the expired receipt until the replacement has been reviewed,
-          // signed and durably recorded in the same write.
-          ...(expiredRemoval
-            ? {[`expired-${expiredRemoval.txid}`]: expiredRemoval}
+      current => {
+        const previous = current.transactions?.[receiptKey];
+        const replacing =
+          !!replaced &&
+          previous?.txid === replaced.receipt.txid &&
+          previous.txid !== receipt.txid;
+        const next = {
+          ...current,
+          // Save reviewed authorization data with the first signed receipt. Fee
+          // review stays read-only, and a crash can never leave a signed receipt
+          // without the plan needed to validate its eventual handoff.
+          ...(!previous ? options.jobChanges : {}),
+          transactions: {
+            ...current.transactions,
+            // Keep the expired receipt until the replacement has been reviewed,
+            // signed and durably recorded in the same write.
+            ...(expiredRemoval
+              ? {[`expired-${expiredRemoval.txid}`]: expiredRemoval}
+              : {}),
+            [receiptKey]: savedReceipt,
+          },
+          // The replaced transaction may still confirm. Remember it in the
+          // same write that records its replacement.
+          ...(replacing && replaced.keep
+            ? {
+                supersededTransactions: [
+                  ...(current.supersededTransactions || []),
+                  {receiptKey, receipt: previous},
+                ],
+              }
             : {}),
-          [receiptKey]: savedReceipt,
-        },
-        ...(receiptKey === GRANT_RECEIPT_KEY && receipt.status === 'submitted'
-          ? {
-              grantConfirmed: false,
-              status:
-                current.status === AUTHORIZATION_STATUS.CANCELLED ||
-                current.status === AUTHORIZATION_STATUS.COMPLETE
+          ...(receiptKey === GRANT_RECEIPT_KEY && receipt.status === 'submitted'
+            ? {
+                grantConfirmed: false,
+                status: closedStatus(current.status)
                   ? current.status
                   : AUTHORIZATION_STATUS.WAITING_FOR_GRANT,
-            }
-          : {}),
-      }),
+              }
+            : {}),
+          ...(!removal &&
+          receiptKey !== GRANT_RECEIPT_KEY &&
+          receipt.status === 'submitted' &&
+          !closedStatus(current.status)
+            ? {status: AUTHORIZATION_STATUS.WAITING_FOR_STORAGE}
+            : {}),
+        };
+
+        // A newly signed transaction supersedes the last attempt's failure.
+        if (previous?.txid !== receipt.txid) delete next.lastSubmissionError;
+        return next;
+      },
       context,
     );
   };
 
-  // Build a replacement removal only after the old transaction has expired
-  // and a second lookup has confirmed its absence.
+  // Decide what a failed attempt leaves behind. Before the handoff, or after a
+  // definite node rejection, these exact bytes are not on the network and
+  // will not be sent again: discard them so the user reviews a fresh build.
+  // Any other failure is ambiguous and the receipt keeps being reconciled.
+  const settleFailure = async (error, expiredReceipt) => {
+    if (error?.code === 'SESSION_CHANGED') return;
+
+    try {
+      const current = (await getAuthorizationJob(jobId, context)).transactions?.[
+        receiptKey
+      ];
+      // The receipt this call signed or resent, as opposed to one it only
+      // meant to replace.
+      const ownReceipt =
+        !!current &&
+        current.txid !== expiredReceipt?.txid &&
+        (!saved || current.txid !== saved.txid || !replaced);
+      const definite = !handoffStarted || error?.nodeRejected === true;
+
+      if (removal) {
+        if (handoffStarted) return;
+        // Nothing was broadcast for this removal, so nothing needs keeping.
+        // An expired predecessor can never confirm either.
+        await updateAuthorizationJob(
+          jobId,
+          latest => {
+            const transactions = {...latest.transactions};
+            const receipt = transactions[receiptKey];
+            if (
+              receipt &&
+              ((ownReceipt && receipt.txid === current.txid) ||
+                receipt.txid === expiredReceipt?.txid)
+            ) {
+              delete transactions[receiptKey];
+            }
+            return {...latest, transactions};
+          },
+          context,
+        );
+        await discardIdleRemovalJob(jobId, context);
+        return;
+      }
+
+      if (!ownReceipt) return;
+      job = await updateAuthorizationJob(
+        jobId,
+        latest => {
+          if (
+            latest.transactions?.[receiptKey]?.txid !== current.txid ||
+            closedStatus(latest.status) && !definite
+          ) {
+            return latest;
+          }
+          if (closedStatus(latest.status)) {
+            // A stopped request only tracks transactions that may be live.
+            const transactions = {...latest.transactions};
+            if (!handoffStarted) delete transactions[receiptKey];
+            return {...latest, transactions};
+          }
+          if (definite && replaced?.keep) {
+            // The rebuilt transaction never left the wallet. Its predecessor
+            // may still be on the network, so the job goes on waiting for it.
+            const superseded = (latest.supersededTransactions || []).filter(
+              entry => entry.receipt.txid !== replaced.receipt.txid,
+            );
+            const restored = {
+              ...latest,
+              transactions: {
+                ...latest.transactions,
+                [receiptKey]: replaced.receipt,
+              },
+              supersededTransactions: superseded,
+            };
+            if (!superseded.length) delete restored.supersededTransactions;
+            return withAuthorizationSubmissionError(restored, receiptKey, error);
+          }
+          if (definite) {
+            return withoutAuthorizationReceipt(latest, receiptKey, error);
+          }
+
+          // The bytes may have reached the network. Wait for them, and let the
+          // user see why the submission did not finish.
+          return withAuthorizationSubmissionError(
+            {
+              ...latest,
+              grantConfirmed: false,
+              status:
+                receiptKey === GRANT_RECEIPT_KEY
+                  ? AUTHORIZATION_STATUS.WAITING_FOR_GRANT
+                  : AUTHORIZATION_STATUS.WAITING_FOR_STORAGE,
+            },
+            receiptKey,
+            error,
+          );
+        },
+        context,
+      );
+      // Lets the screen show the stage the job returned to.
+      if (definite) error.authorizationReceiptDiscarded = true;
+    } catch (_) {
+      // Reconciliation repeats this cleanup. Surface the original failure.
+    }
+  };
+
+  // Build a replacement only after the old transaction has expired and a
+  // second lookup has confirmed its absence, or when the user explicitly
+  // rebuilds a transaction the node does not know.
   if (saved) {
     if (saved.systemId !== systemID)
       throw new Error('The saved transaction belongs to a different system.');
-    const status = await getAuthorizationTransactionStatus(saved, context, {
-      checkExpiry: job.kind === 'removal',
-    });
-    if (status === 'confirmed') return saved;
-    if (!saved.rawTx) {
-      throw new Error(
-        'The completed authorization transaction is no longer confirmed. Review current app access before submitting another update.',
-      );
+
+    if (!removal && saved.status !== 'expired' && !receiptMayBeLive(saved)) {
+      // Signed, but the wallet stopped before any handoff. Fees and chain
+      // state may have moved on, so review a fresh build instead of these bytes.
+      replaced = {receipt: saved, keep: false};
+    } else {
+      const status = await getAuthorizationTransactionStatus(saved, context, {
+        checkExpiry: true,
+      });
+      if (status === 'confirmed') return saved;
+      if (!saved.rawTx) {
+        throw new Error(
+          'The completed authorization transaction is no longer confirmed. Review current app access before submitting another update.',
+        );
+      }
+      if (options.rebuild && !removal && status === 'pending') {
+        throw Object.assign(
+          new Error(
+            'The earlier transaction is already on the network and waiting for a block. It does not need to be rebuilt.',
+          ),
+          {code: 'AUTHORIZATION_REBUILD_UNNEEDED'},
+        );
+      }
+      if (saved.status === 'submitted' && status === 'pending') return saved;
+      if (status === 'expired') {
+        if (removal) expiredRemoval = saved;
+        replaced = {receipt: saved, keep: false, expired: true};
+      } else if (options.rebuild && !removal) {
+        replaced = {receipt: saved, keep: true};
+      }
     }
-    if (saved.status === 'submitted' && status === 'pending') return saved;
-    if (status === 'expired') expiredRemoval = saved;
+
   }
 
-  if (saved && !expiredRemoval) {
+  // Resuming never builds or asks for a new fee. The caller's reconciliation
+  // returns an expired or unsent transaction to review.
+  if (options.resendOnly && (!saved || replaced)) return saved;
+
+  // Each kept transaction must conflict with the next one built. Stop before
+  // the list of transactions that may still confirm can grow without bound.
+  const livePredecessors = removal
+    ? []
+    : [
+        ...(replaced?.keep ? [replaced.receipt] : []),
+        ...supersededReceipts(job, receiptKey).filter(receiptMayBeLive),
+      ];
+  if (
+    replaced?.keep &&
+    (job.supersededTransactions || []).length >= MAX_SUPERSEDED_TRANSACTIONS
+  ) {
+    throw new Error(
+      'Several earlier transactions for this authorization may still confirm. Wait for them to expire before rebuilding again.',
+    );
+  }
+
+  // Look the exact saved bytes up again and hand them off only if the node
+  // does not know them. Unlike the first handoff, this path reports whether
+  // the node itself rejected the transaction.
+  const resendSaved = receipt => {
     // A transaction can disappear after a successful handoff. Its exact bytes
     // must pass the durable writer's lookup and admission checks before retry.
     const retained =
-      saved.status === 'submitted' ? {...saved, status: 'prepared'} : saved;
+      receipt.status === 'submitted' ? {...receipt, status: 'prepared'} : receipt;
 
     // Reconcile receipts even after request expiry. The handoff checks still
     // enforce the signed deadline before resending any bytes.
-    await broadcastPendingTransactions({
+    return broadcastPendingTransactions({
       pendingBroadcast: createPendingBroadcast({
         kind: 'app-authorization',
         transactions: [retained],
@@ -400,9 +612,27 @@ export const submitAuthorizationIdentityUpdate = async (
       identityContext,
       resumeSavedTransactions: true,
     });
+  };
+
+  if (saved && !replaced) {
+    try {
+      await resendSaved(saved);
+    } catch (error) {
+      // Only a definite node rejection retires bytes that were handed off
+      // before. A failed check or lost reply leaves them to reconciliation.
+      // Bytes that have never been handed off are simply dropped.
+      if (
+        (!removal && error?.nodeRejected === true && handoffStarted) ||
+        (!handoffStarted && !receiptMayBeLive(saved))
+      ) {
+        await settleFailure(error);
+      }
+      throw error;
+    }
     return job.transactions[receiptKey];
   }
 
+  const buildAndSubmit = async () => {
   const definitions = options.updates || [
     {identityID, changes, contentmultimap},
   ];
@@ -600,6 +830,23 @@ export const submitAuthorizationIdentityUpdate = async (
     // zero-valued definitions that sign for the identities being updated.
     const monetaryInputs = checkFundingSource(built, changeAddress);
 
+    // A rebuild is only safe while it spends an output of every earlier
+    // transaction that could still confirm: then at most one of them can.
+    if (
+      livePredecessors.some(
+        earlier =>
+          !earlier.rawTx ||
+          !authorizationTransactionsConflict(built.hex, earlier.rawTx),
+      )
+    ) {
+      throw Object.assign(
+        new Error(
+          'The earlier transaction could still confirm alongside a rebuilt one. Wait for it to expire before rebuilding.',
+        ),
+        {code: 'AUTHORIZATION_REBUILD_NOT_EXCLUSIVE'},
+      );
+    }
+
     if (giftFunding) {
       // The builder verifies the source outputs. Check the total paid and fee
       // against the planned gift allocation before showing the fee review.
@@ -681,5 +928,36 @@ export const submitAuthorizationIdentityUpdate = async (
   } finally {
     keys.length = 0;
     keyMap.clear();
+  }
+  };
+
+  try {
+    return await buildAndSubmit();
+  } catch (failure) {
+    let error = failure;
+    const signed = job.transactions?.[receiptKey];
+
+    // The first handoff cannot tell a node rejection from a lost reply. Ask
+    // once more with the same bytes: the node either knows the transaction,
+    // accepts it, or states its rejection.
+    if (
+      !removal &&
+      handoffStarted &&
+      error?.code === 'BROADCAST_UNKNOWN' &&
+      signed?.rawTx &&
+      signed.txid === error.txid
+    ) {
+      try {
+        await resendSaved(signed);
+        if (job.transactions?.[receiptKey]?.status === 'submitted') {
+          return job.transactions[receiptKey];
+        }
+      } catch (retryFailure) {
+        if (retryFailure?.nodeRejected === true) error = retryFailure;
+      }
+    }
+
+    await settleFailure(error, replaced?.expired ? replaced.receipt : undefined);
+    throw error;
   }
 };

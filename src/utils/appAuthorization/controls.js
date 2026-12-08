@@ -225,6 +225,11 @@ const sameRevision = (left, right) =>
   left.vout === right.vout &&
   left.blockheight === right.blockheight;
 
+// The wallet lacks a private key the identity requires. Callers that only
+// decide whether to adopt an identity can tell this apart from a failed read.
+const identityKeysError = message =>
+  Object.assign(new Error(message), {code: 'IDENTITY_KEYS_UNAVAILABLE'});
+
 /** Prove each requested authority once, without retaining any opened private key. */
 export const assertUsableKeys = async (
   required,
@@ -242,7 +247,7 @@ export const assertUsableKeys = async (
   if (
     [...missing].some(keyID => !candidates.some(key => key.keyID === keyID))
   ) {
-    throw new Error(
+    throw identityKeysError(
       'This profile must independently control every signing authority of the selected identity.',
     );
   }
@@ -267,7 +272,7 @@ export const assertUsableKeys = async (
     );
 
     if (normalizeIdentityKeyID(pair.getPublicKeyBuffer()) !== key.keyID) {
-      throw new Error(
+      throw identityKeysError(
         'The available private key does not match the selected identity authority.',
       );
     }
@@ -282,7 +287,9 @@ export const assertUsableKeys = async (
   }
 
   if (missing.size)
-    throw new Error('The required identity signing keys are unavailable.');
+    throw identityKeysError(
+      'The required identity signing keys are unavailable.',
+    );
 };
 
 const identityControlError = message =>

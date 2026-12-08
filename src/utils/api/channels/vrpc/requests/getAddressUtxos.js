@@ -1,6 +1,7 @@
 import { unpackOutput } from "@bitgo/utxo-lib/dist/src/smart_transactions";
-import { networks, Transaction } from "@bitgo/utxo-lib";
-import { GetRawTransactionRequest } from "verus-typescript-primitives";
+import BigNumber from "bignumber.js";
+import { crypto as bcrypto, networks, OptCCParams, script, Transaction } from "@bitgo/utxo-lib";
+import { GetRawTransactionRequest, toBase58Check } from "verus-typescript-primitives";
 import { identityOutputAmounts, decodeVerifiedTransaction } from "../../../../identityManagement/identityFunds";
 import { satsToCoins } from "../../../../math";
 import VrpcProvider from "../../../../vrpc/vrpcInterface"
@@ -77,13 +78,64 @@ export const getFundingPrevouts = async (systemId, candidates) => {
   });
 };
 
-/** Bind every verified output to the chosen payer before planning or signing. */
-export const getVerifiedFundingUtxos = async (systemId, candidates, source) => {
+const R_ADDRESS = 60;
+const I_ADDRESS = 102;
+
+/** Addresses named by an output that the ordinary send filter accepts. */
+const outputAddresses = (output, unpacked) => {
+  const bytes = output.script;
+
+  // A bare public key has no address in its script.
+  if (unpacked.type === 'pubkey') {
+    return [toBase58Check(bcrypto.hash160(script.decompile(bytes)[0]), R_ADDRESS)];
+  }
+
+  if (!unpacked.master) return unpacked.destinations;
+
+  const addresses = [];
+  script.decompile(bytes).forEach((chunk, index) => {
+    if (index % 2 !== 0) return;
+
+    for (const destination of OptCCParams.fromChunk(chunk).destinations) {
+      const data = destination.destinationBytes;
+      if (destination.destType === 1) addresses.push(toBase58Check(bcrypto.hash160(data), R_ADDRESS));
+      else if (destination.destType === 2) addresses.push(toBase58Check(data, R_ADDRESS));
+      else if (destination.destType === 4) addresses.push(toBase58Check(data, I_ADDRESS));
+    }
+  });
+
+  return addresses;
+};
+
+/**
+ * Amounts of an ordinary spend. Every output type the send filter accepts is
+ * allowed, including stake guards and outputs with several destinations.
+ */
+const spendableOutputAmounts = (output, systemId, source) => {
+  const unpacked = unpackOutput(output, systemId, true);
+  if (!outputAddresses(output, unpacked).includes(source)) {
+    throw new Error('Unexpected funding source destination.');
+  }
+
+  return Object.entries(unpacked.values).map(([currency, value]) => [
+    currency,
+    new BigNumber(value.toString(10)),
+  ]);
+};
+
+/**
+ * Bind every verified output to the chosen payer before planning or signing.
+ * Identity funding accepts only simple single-owner outputs. An ordinary send
+ * passes `anySpendableOutput` to accept whatever the send filter accepts.
+ */
+export const getVerifiedFundingUtxos = async (systemId, candidates, source, options = {}) => {
   const inputs = await getFundingPrevouts(systemId, candidates);
 
   return inputs.map(input => {
     const output = {script: Buffer.from(input.script, 'hex'), value: input.satoshis};
-    const amounts = identityOutputAmounts(output, systemId, source);
+    const amounts = options.anySpendableOutput === true
+      ? spendableOutputAmounts(output, systemId, source)
+      : identityOutputAmounts(output, systemId, source);
 
     // Reserve amounts live in the source script. Keep the same units as the index.
     const currencyvalues = {};

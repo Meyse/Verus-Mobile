@@ -41,9 +41,11 @@ import {
 import {
   approveAuthorization,
   cancelAuthorization,
+  checkAuthorizationProgress,
   deliverAuthorizationResponse,
   loadAuthorizationReview,
   prepareAuthorizationResponse,
+  rebuildAuthorizationSubmission,
   reconcileAuthorizationJob,
 } from '../../../utils/appAuthorization/workflow';
 import {loadAuthorizationGift} from '../../../utils/appAuthorization/gift';
@@ -304,6 +306,23 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
         }
       }
       if (
+        (failure.authorizationReceiptDiscarded || failure.submitted) &&
+        mounted.current &&
+        running.current === operationState &&
+        !background &&
+        !cancelling &&
+        failure.code !== 'SESSION_CHANGED'
+      ) {
+        // The failed submission moved the saved job: back to review when
+        // nothing was sent, or to waiting when delivery is unknown. Show that
+        // stage with the failure instead of the one the attempt started from.
+        try {
+          await reload(operationContext);
+        } catch (_) {
+          // The failure below still explains what happened.
+        }
+      }
+      if (
         mounted.current &&
         running.current === operationState &&
         !background &&
@@ -391,7 +410,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const frozen = FINAL_STAGES.has(review?.status);
   const cancelled = review?.status === AUTHORIZATION_STATUS.CANCELLED;
   const complete = review?.status === AUTHORIZATION_STATUS.COMPLETE;
-  const canRetryResponse = complete || review?.canRetryResponse === true;
+  const canRetryResponse = complete;
   const expired = review?.status === AUTHORIZATION_STATUS.EXPIRED;
   const closed = complete || cancelled || expired;
   const selectionsLocked =
@@ -434,15 +453,24 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const storageSelectionLocked =
     selectionsLocked || storageLookupPending || storageLookupFailed;
 
+  // A stable key, so an unrelated lookup refresh does not restart the check.
+  const alreadySharedStorage = (existingStorageCurrent ? existingStorage.bindings : [])
+    .filter(binding => binding.alreadyShared)
+    .map(binding => `${binding.storageSystemID || review.systemId}:${binding.storageIdentity}`)
+    .join(',');
+
   // Validate only the selected storage, including prefilled offers. An edited
   // selection or a refresh must complete its own check before fee review.
   const walletStorage = useMemo(() => {
     if (!storageLookupRequired) return [];
+    // Storage this app already shares with the selected identity normally
+    // holds funds for app writes. Only newly selected storage must be empty.
+    const alreadyShared = new Set(alreadySharedStorage ? alreadySharedStorage.split(',') : []);
     return storageBindings.filter(({storageIdentity, storageSystemID = review.systemId}) => {
       const donated = !review.giftConfirmed && giftIdentities.has(`${storageSystemID}:${storageIdentity}`);
-      return storageIdentity && !donated;
+      return storageIdentity && !donated && !alreadyShared.has(`${storageSystemID}:${storageIdentity}`);
     });
-  }, [storageLookupRequired, storageBindings, review?.systemId, review?.giftConfirmed, giftIdentities]);
+  }, [storageLookupRequired, storageBindings, review?.systemId, review?.giftConfirmed, giftIdentities, alreadySharedStorage]);
   const balanceCheck = storageBalanceCheck?.storage === walletStorage &&
     storageBalanceCheck.context === context && storageBalanceCheck.refresh === refresh
     ? storageBalanceCheck : null;
@@ -812,6 +840,32 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
         ),
       {activity: selectionsLocked ? 'progress' : 'authorization'},
     );
+  // Checking a submitted approval also hands its exact saved bytes to the node
+  // again when the node no longer knows them. It never builds a transaction.
+  const checkProgress = () =>
+    review?.status === AUTHORIZATION_STATUS.WAITING_FOR_GRANT
+      ? perform(context => checkAuthorizationProgress(jobId, context), {
+          activity: 'progress',
+        })
+      : refreshProgress();
+  const rebuild = () =>
+    Alert.alert(
+      'Rebuild and resubmit?',
+      'The wallet builds a new transaction and shows its fee for your approval. The earlier transaction may still confirm. If it does, the new one is rejected and you pay no extra fee.',
+      [
+        {text: 'Keep waiting', style: 'cancel'},
+        {
+          text: 'Rebuild',
+          onPress: () => {
+            if (!mounted.current) return;
+            return perform(
+              context => rebuildAuthorizationSubmission(jobId, context),
+              {activity: 'authorization'},
+            );
+          },
+        },
+      ],
+    );
   const notifyApp = () =>
     perform(async context => {
       // A finished job already holds the signed response. Retrying delivery
@@ -872,6 +926,9 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
       label: 'Check progress',
       onPress: approve,
     };
+  } else if (resumingSetup && !needsShieldedSetup) {
+    // The saved approval only needs its next transaction built and reviewed.
+    primaryAction = {label: 'Review fees', onPress: approve};
   } else if (needsShieldedSetup) {
     primaryAction = {
       label: 'Set up keys',
@@ -921,7 +978,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
   const cancel = () =>
     Alert.alert(
       'Cancel authorization?',
-      'The wallet will stop this request. Updates already sent may still confirm. You can remove existing access in Linked apps.',
+      'The wallet stops this request now. Nothing is sent to the app. Updates already sent to the network may still confirm; you can remove existing access in Linked apps.',
       [
         {text: 'Keep working', style: 'cancel'},
         {
@@ -1039,6 +1096,24 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                 </>
               )}
             </View>
+
+            {review.submissionError && !closed && !feeReview && !preparingPayment && (
+              <View style={styles.card}>
+                <Text accessibilityRole="header" style={styles.subtitle}>
+                  {review.canRebuildSubmission
+                    ? 'The last submission did not finish'
+                    : 'Nothing was sent'}
+                </Text>
+                <Text selectable style={styles.body}>
+                  {review.submissionError}
+                </Text>
+                <Text style={styles.secondary}>
+                  {review.canRebuildSubmission
+                    ? 'The transaction may still have reached the network, so the wallet keeps checking for it.'
+                    : 'That transaction was discarded. Review the fee to build and submit a new one.'}
+                </Text>
+              </View>
+            )}
 
             {review.appEncryption && !closed && !frozen && !feeReview && !preparingPayment && (
               <View style={styles.card}>
@@ -1185,9 +1260,7 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                       ? responseCopied
                         ? 'Response copied. Return it to the app to finish.'
                         : 'The signed response is ready. Copy it and return it to the app.'
-                      : review.grantConfirmed
-                      ? 'This app instance is linked. You can remove its approval in Linked apps.'
-                      : 'The app has been notified. No approval was activated.'
+                      : 'This app instance is linked. You can remove its approval in Linked apps.'
                     : expired
                     ? 'Ask the app for a new request to continue. Your claimed assets and pending transactions remain saved.'
                     : cancelled
@@ -1220,28 +1293,29 @@ export default function AppAuthorizationRequestInfo({route, navigation}) {
                     mode="outlined"
                     contentStyle={styles.buttonContent}
                     disabled={loading}
-                    onPress={refreshProgress}>
+                    onPress={checkProgress}>
                     Check progress
                   </Button>
                 )}
-                {cancelled && review.canNotifyCancellation && (
-                  <>
-                    <Text style={styles.secondary}>
-                      {review.hasResponseDestination === false
-                        ? 'You can copy a signed cancellation response to return to the app. The request stays cancelled if signing fails.'
-                        : 'You can notify the app if this identity can sign a response. The request stays cancelled if notification fails.'}
-                    </Text>
-                    <Button
-                      mode="outlined"
-                      contentStyle={styles.buttonContent}
-                      disabled={loading || !enabled}
-                      onPress={notifyApp}>
-                      {review.hasResponseDestination === false
-                        ? 'Copy response'
-                        : 'Notify app'}
-                    </Button>
-                  </>
-                )}
+                {pendingConfirmation &&
+                  !closed &&
+                  !preparingPayment &&
+                  review.canRebuildSubmission && (
+                    <>
+                      <Text style={styles.secondary}>
+                        If the transaction never reached the network, you can
+                        build and submit a new one. It also returns to review
+                        on its own once the transaction expires.
+                      </Text>
+                      <Button
+                        mode="outlined"
+                        contentStyle={styles.buttonContent}
+                        disabled={loading || !enabled}
+                        onPress={rebuild}>
+                        Rebuild and resubmit
+                      </Button>
+                    </>
+                  )}
                 {canRetryResponse && (
                   <Button
                     mode="outlined"

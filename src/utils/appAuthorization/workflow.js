@@ -62,6 +62,8 @@ import {
   authorizationMaintenanceUsers,
   assertAuthorizationContext,
   captureAuthorizationContext,
+  authorizationJobBusyElsewhere,
+  discardIdleRemovalJob,
   getAuthorizationJob,
   requestFromAuthorizationJob,
   summarizeAuthorizationJob,
@@ -69,6 +71,12 @@ import {
   withAuthorizationJob,
   createAuthorizationMaintenanceJob,
 } from './jobs';
+import {
+  receiptMayBeLive,
+  settleAuthorizationReview,
+  supersededReceipts,
+  withoutAuthorizationReceipt,
+} from './submissionState';
 import {
   confirmAuthorizationTransaction,
   getAuthorizationTransactionStatus,
@@ -88,28 +96,48 @@ const approvalMayRemain = job =>
     Object.values(job.transactions || {}).some(
       receipt => receipt.status !== 'expired',
     ) ||
+    supersededReceipts(job).some(receiptMayBeLive) ||
     job.grantConfirmed ||
     (job.responseHex && job.outcome !== AppAuthorizationOutcome.REJECTED)
   );
 
-const canNotifyCancellation = job =>
-  job.outcome === AppAuthorizationOutcome.REJECTED &&
-  job.status === STATUS.CANCELLED &&
-  !approvalMayRemain(job) &&
-  !!job.selectedIdentity?.identityID &&
-  !!job.selectedIdentity?.systemID &&
-  !job.cancellationResponseSent;
-
-const assertCancellationResponseSafe = job => {
+// Cancelling is a local decision. The wallet never signs or sends anything to
+// the app for a cancelled request, including a response prepared beforehand.
+const assertNotCancelled = job => {
   if (
-    (job.status === STATUS.CANCELLED ||
-      job.outcome === AppAuthorizationOutcome.REJECTED) &&
-    approvalMayRemain(job)
+    job.status === STATUS.CANCELLED ||
+    (job.outcome != null && job.outcome !== AppAuthorizationOutcome.SUCCESS)
   ) {
     throw new Error(
-      'This request was stopped locally. An approval or signed response may already exist; manage app access separately.',
+      'This request was cancelled in this wallet. Nothing is sent to the app for a cancelled request; manage any existing app access in Connected apps.',
     );
   }
+};
+
+// A transaction that may have been handed off and has not confirmed can be
+// rebuilt while the signed request still admits new submissions.
+const pendingSubmissionKey = job => {
+  if (
+    job.kind === 'removal' ||
+    !job.approved ||
+    !job.authorizationPlan ||
+    job.grantConfirmed ||
+    job.responseHex ||
+    job.outcome != null ||
+    ![STATUS.WAITING_FOR_GRANT, STATUS.WAITING_FOR_STORAGE].includes(job.status)
+  ) {
+    return null;
+  }
+
+  if (receiptMayBeLive(job.transactions?.[GRANT_RECEIPT_KEY])) {
+    return GRANT_RECEIPT_KEY;
+  }
+  const batch = job.authorizationPlan.foreignStorageUpdates?.find(
+    item =>
+      !job.managedStorageSystems?.includes(item.systemID) &&
+      receiptMayBeLive(job.transactions?.[`storage-${item.systemID}`]),
+  );
+  return batch ? `storage-${batch.systemID}` : null;
 };
 
 // Build the cancellation screen from saved data so the user can stop offline.
@@ -136,10 +164,12 @@ const localAuthorizationReview = (job, delegate = job.approvedDelegate) => {
       blockheight: delegate.blockheight,
     },
     selectedIdentity: job.selectedIdentity,
+    // An approval is saved together with its first signed transaction and is
+    // discarded again when nothing of it can reach the network.
     selectionsLocked:
       job.status === STATUS.CANCELLED ||
       job.outcome === AppAuthorizationOutcome.REJECTED ||
-      (job.approved === true && Object.keys(job.transactions || {}).length > 0),
+      job.approved === true,
     storageBindings: (
       job.requestedStorageBindings ||
       job.storageBindings ||
@@ -154,11 +184,16 @@ const localAuthorizationReview = (job, delegate = job.approvedDelegate) => {
     requiresSharedStorage: false,
     giftConfirmed: job.giftConfirmed === true,
     grantConfirmed: job.grantConfirmed === true,
-    canNotifyCancellation: canNotifyCancellation(job),
-    canRetryResponse:
-      !!job.responseHex &&
-      (job.status === STATUS.COMPLETE || job.cancellationResponseSent === true),
+    canRetryResponse: !!job.responseHex && job.status === STATUS.COMPLETE,
     approvalMayRemain: approvalMayRemain(job),
+    canRebuildSubmission:
+      pendingSubmissionKey(job) != null &&
+      job.expiryTime > Math.floor(Date.now() / 1000),
+    // Why the last submission did not finish, until a new one is signed.
+    submissionError:
+      job.status === STATUS.CANCELLED || job.status === STATUS.COMPLETE
+        ? undefined
+        : job.lastSubmissionError?.message,
   };
 };
 
@@ -455,9 +490,21 @@ const grantFundingSource = job => {
   return {sweepFunding: true, donorKeys: [gift.claimWif]};
 };
 
+// Hand the exact saved grant bytes to the node again when it no longer knows
+// them. This never builds a transaction or asks for a fee: an expired or
+// never-sent receipt returns to review through reconciliation instead.
 const resumeGrantSubmission = async (job, context) => {
   const receipt = job.transactions?.[GRANT_RECEIPT_KEY];
-  if (!receipt || job.grantConfirmed || receipt.status === 'submitted') return;
+  if (
+    !receipt ||
+    job.grantConfirmed ||
+    !job.authorizationPlan ||
+    !receiptMayBeLive(receipt) ||
+    // After the signed deadline the saved receipt can only be reconciled.
+    job.expiryTime <= Math.floor(Date.now() / 1000)
+  ) {
+    return;
+  }
 
   await assertGrantWalletReady(job, context);
   await submitAuthorizationIdentityUpdate(
@@ -466,6 +513,7 @@ const resumeGrantSubmission = async (job, context) => {
       ...job.selectedIdentity,
       ...grantFundingSource(job),
       receiptKey: GRANT_RECEIPT_KEY,
+      resendOnly: true,
       beforeSend: () => assertReviewedPlanCanSubmit(job.id, context),
     },
     context,
@@ -618,7 +666,15 @@ const submitAuthorizationPlan = async (job, selection, admitted, context) => {
 // Storage on a different chain must confirm before the grant can commit to it.
 // Persist the entire approved plan with the first signed transaction. A retry
 // reuses that plan and each chain's receipt, including after an app restart.
-const submitReviewedPlan = async (job, context, jobChanges) => {
+// `rebuild` replaces the one transaction still awaiting confirmation with a
+// freshly built and fee-reviewed one. The submission layer only allows that
+// while the replacement spends an output of every earlier transaction.
+const submitReviewedPlan = async (
+  job,
+  context,
+  jobChanges,
+  {rebuild = false} = {},
+) => {
   await assertGrantWalletReady(job, context);
   const plan = job.authorizationPlan;
   let changes = jobChanges;
@@ -631,18 +687,17 @@ const submitReviewedPlan = async (job, context, jobChanges) => {
         ? await getAuthorizationTransactionStatus(saved, context)
         : 'missing';
 
-    if (status === 'pending') return summarizeAuthorizationJob(job);
+    if (status === 'pending' && !rebuild) return summarizeAuthorizationJob(job);
     if (status !== 'confirmed') {
+      // The job starts waiting only once this transaction is handed off.
       const receipt = await submitAuthorizationIdentityUpdate(
         job.id,
         {
           ...batch,
           identityID: batch.updates[0].identityID,
           receiptKey,
-          jobChanges: changes && {
-            ...changes,
-            status: STATUS.WAITING_FOR_STORAGE,
-          },
+          rebuild,
+          jobChanges: changes,
           beforeSend: () =>
             assertReviewedPlanCanSubmit(job.id, context, batch.systemID),
         },
@@ -671,6 +726,7 @@ const submitReviewedPlan = async (job, context, jobChanges) => {
       fundingUtxos: plan.fundingUtxos,
       giftFunding: plan.giftFunding,
       receiptKey: GRANT_RECEIPT_KEY,
+      rebuild,
       jobChanges: changes,
       beforeSend: () => assertReviewedPlanCanSubmit(job.id, context),
     },
@@ -679,6 +735,37 @@ const submitReviewedPlan = async (job, context, jobChanges) => {
 
   invalidateAuthorizationCredentials();
   return reconcileAuthorizationJob(job.id, context);
+};
+
+const assertOpenForSubmission = job => {
+  if (job.outcome != null || job.status === STATUS.CANCELLED) {
+    throw new Error(
+      'This authorization was cancelled or completed with another outcome. Request a new authorization before approving again.',
+    );
+  }
+};
+
+/**
+ * Replace a submitted transaction the network does not know with a new build.
+ * The user reviews its fee again. The earlier transaction stays tracked, and
+ * whichever of the two confirms completes the authorization.
+ */
+export const rebuildAuthorizationSubmission = async (jobId, options) => {
+  const context = captureAuthorizationContext(options);
+
+  return withAuthorizationJob(jobId, context, async context => {
+    // The earlier transaction may have confirmed or expired in the meantime.
+    await reconcileAuthorizationJob(jobId, context);
+    const job = await getAuthorizationJob(jobId, context);
+    assertOpenForSubmission(job);
+    if (!pendingSubmissionKey(job)) return summarizeAuthorizationJob(job);
+
+    // Signing another transaction requires a fresh, unexpired admission.
+    await withAuthorizationReadScope(context, scoped =>
+      checkAdmission(job, scoped),
+    );
+    return submitReviewedPlan(job, context, undefined, {rebuild: true});
+  });
 };
 
 const registerConfirmedStorage = async (job, systemID, context) => {
@@ -699,24 +786,50 @@ const registerConfirmedStorage = async (job, systemID, context) => {
   );
 };
 
+// Reconcile first: a grant that expired or was never handed off returns to
+// review here instead of having its stale bytes sent again. A submitted grant
+// the node no longer knows is handed to it again, unchanged.
+const checkSubmittedGrant = async (jobId, context) => {
+  const reconciled = await reconcileAuthorizationJob(jobId, context);
+  const job = await getAuthorizationJob(jobId, context);
+  if (
+    !job.transactions?.[GRANT_RECEIPT_KEY] ||
+    job.grantConfirmed ||
+    job.status === STATUS.CANCELLED ||
+    job.status === STATUS.COMPLETE
+  ) {
+    return reconciled;
+  }
+
+  await resumeGrantSubmission(job, context);
+  return reconcileAuthorizationJob(jobId, context);
+};
+
+/**
+ * The waiting screen's explicit progress check. Unlike background refreshes it
+ * may resend the exact saved grant, but it never builds or signs anything.
+ */
+export const checkAuthorizationProgress = async (jobId, options) => {
+  const context = captureAuthorizationContext(options);
+
+  return withAuthorizationJob(jobId, context, context =>
+    checkSubmittedGrant(jobId, context),
+  );
+};
+
 export const approveAuthorization = async (jobId, selection, options) => {
   const context = captureAuthorizationContext(options);
 
   return withAuthorizationJob(jobId, context, async context => {
     const job = await getAuthorizationJob(jobId, context);
-    if (job.outcome != null || job.status === STATUS.CANCELLED) {
-      throw new Error(
-        'This authorization was cancelled or completed with another outcome. Request a new authorization before approving again.',
-      );
-    }
+    assertOpenForSubmission(job);
 
     // A prior approval may already have signed part or all of the plan.
     if (
       job.transactions?.[GRANT_RECEIPT_KEY] ||
       job.status === STATUS.COMPLETE
     ) {
-      await resumeGrantSubmission(job, context);
-      return reconcileAuthorizationJob(jobId, context);
+      return checkSubmittedGrant(jobId, context);
     }
 
     if (job.authorizationPlan && job.approved) {
@@ -870,11 +983,161 @@ const checkConfirmedGrant = async (job, context) => {
   return controlledUser;
 };
 
+const SUBMISSION_INTERRUPTED =
+  'The authorization transaction was signed but never sent. Review the fee to submit it again.';
+const SUBMISSION_EXPIRED =
+  'The authorization transaction expired before it confirmed. Review the fee to submit it again.';
+
+const jobClosed = job =>
+  job.status === STATUS.CANCELLED || job.status === STATUS.COMPLETE;
+
+// A rebuild leaves its predecessor able to confirm instead. Whichever of the
+// conflicting transactions confirms becomes the job's receipt; the usual
+// content checks then decide whether it carries the approved grant.
+const reconcileSupersededTransactions = async (job, context) => {
+  for (const entry of job.supersededTransactions || []) {
+    const status = await getAuthorizationTransactionStatus(
+      entry.receipt,
+      context,
+      {checkExpiry: true},
+    );
+    if (status !== 'confirmed' && status !== 'expired') continue;
+
+    job = await updateAuthorizationJob(
+      job.id,
+      current => {
+        const others = (current.supersededTransactions || []).filter(
+          item =>
+            item.receipt.txid !== entry.receipt.txid &&
+            // Every sibling spends an input of the confirmed transaction.
+            (status !== 'confirmed' || item.receiptKey !== entry.receiptKey),
+        );
+        const next = {...current, supersededTransactions: others};
+        if (!others.length) delete next.supersededTransactions;
+
+        if (status === 'confirmed') {
+          next.transactions = {
+            ...current.transactions,
+            [entry.receiptKey]: {...entry.receipt, status: 'submitted'},
+          };
+          delete next.lastSubmissionError;
+          if (jobClosed(current) || current.responseHex) return next;
+          return {
+            ...next,
+            grantConfirmed: false,
+            status:
+              entry.receiptKey === GRANT_RECEIPT_KEY
+                ? STATUS.WAITING_FOR_GRANT
+                : STATUS.WAITING_FOR_STORAGE,
+          };
+        }
+
+        // The last transaction that could confirm is gone. Without a current
+        // receipt the approval itself is discarded for a fresh review.
+        return current.transactions?.[GRANT_RECEIPT_KEY] ||
+          current.status === STATUS.WAITING_FOR_STORAGE
+          ? next
+          : settleAuthorizationReview(next);
+      },
+      context,
+    );
+    if (status === 'confirmed') {
+      // The remaining entries were removed with it.
+      return reconcileSupersededTransactions(job, context);
+    }
+  }
+
+  return job;
+};
+
+// Removal bookkeeping that needs no chain state: receipts that never reached
+// the network are dropped, and a removal left with nothing is forgotten.
+const settleRemovalJob = async (job, context) => {
+  const cancelled = job.status === STATUS.CANCELLED;
+  const unsent = Object.entries(job.transactions || {}).filter(
+    ([key, receipt]) =>
+      !key.startsWith('expired-') &&
+      receipt.status !== 'expired' &&
+      !receiptMayBeLive(receipt),
+  );
+
+  if (unsent.length) {
+    job = await updateAuthorizationJob(
+      job.id,
+      current => {
+        const transactions = {...current.transactions};
+        for (const [key, receipt] of unsent) {
+          if (transactions[key]?.txid === receipt.txid) delete transactions[key];
+        }
+        return {...current, transactions};
+      },
+      context,
+    );
+  }
+
+  if (cancelled) {
+    // A cancelled removal cannot be recalled once broadcast. Follow it until
+    // it confirms or can no longer do so.
+    for (const [key, receipt] of Object.entries(job.transactions || {})) {
+      if (key.startsWith('expired-') || !receiptMayBeLive(receipt)) continue;
+      const status = await getAuthorizationTransactionStatus(receipt, context, {
+        checkExpiry: true,
+      });
+      if (status === 'expired') {
+        job = await updateAuthorizationJob(
+          job.id,
+          current =>
+            current.transactions?.[key]?.txid === receipt.txid
+              ? {
+                  ...current,
+                  transactions: {
+                    ...current.transactions,
+                    [key]: {...receipt, status},
+                  },
+                }
+              : current,
+          context,
+        );
+      }
+    }
+  }
+
+  const live = Object.entries(job.transactions || {}).some(
+    ([key, receipt]) => !key.startsWith('expired-') && receiptMayBeLive(receipt),
+  );
+  if (!live && (cancelled || !Object.keys(job.transactions || {}).length)) {
+    const discarded = await discardIdleRemovalJob(
+      job.id,
+      context,
+      current =>
+        current.status !== STATUS.COMPLETE &&
+        !Object.entries(current.transactions || {}).some(
+          ([key, receipt]) =>
+            !key.startsWith('expired-') && receiptMayBeLive(receipt),
+        ) &&
+        (current.status === STATUS.CANCELLED ||
+          !Object.keys(current.transactions || {}).length),
+    );
+    if (discarded || cancelled) {
+      return {job, settled: {...summarizeAuthorizationJob(job), discarded}};
+    }
+  }
+
+  return {job};
+};
+
 export const reconcileAuthorizationJob = async (jobId, options) => {
   const context = captureAuthorizationContext(options);
   let job = await getAuthorizationJob(jobId, context);
 
   if (job.kind === 'removal') {
+    if (authorizationJobBusyElsewhere(jobId, context)) {
+      return summarizeAuthorizationJob(job);
+    }
+    const removal = await settleRemovalJob(job, context);
+    if (removal.settled) return removal.settled;
+    job = removal.job;
+
     if (job.targets.kind === 'storage-keys') {
       const {reconcileStorageRemoval} = require('./storageManagement');
       return reconcileStorageRemoval(job, context);
@@ -882,35 +1145,63 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
     return reconcileAuthorizationRemoval(job, context);
   }
 
-  const receipt = job.transactions?.[GRANT_RECEIPT_KEY];
+  job = await reconcileSupersededTransactions(job, context);
 
-  // After cancellation, track signed transactions until they confirm or expire.
-  const confirmed = async key => {
+  // Classify each saved receipt once. Only a transaction that may have been
+  // handed off is ever waited for; anything else returns the job to review.
+  const statuses = new Map();
+  const settle = async key => {
+    if (statuses.has(key)) return statuses.get(key);
+
     const saved = job.transactions[key];
-    if (job.status !== STATUS.CANCELLED) {
-      return confirmAuthorizationTransaction(saved, context);
+    const cancelled = job.status === STATUS.CANCELLED;
+    const open = !jobClosed(job) && !job.responseHex && !job.grantConfirmed;
+    let status;
+
+    if (saved.status === 'expired') {
+      status = 'expired';
+    } else if ((open || cancelled) && saved.rawTx && !receiptMayBeLive(saved)) {
+      // The wallet stopped between signing and handoff. Nothing was sent.
+      // While its own operation is still running, that handoff is yet to come.
+      if (authorizationJobBusyElsewhere(jobId, context)) {
+        statuses.set(key, 'pending');
+        return 'pending';
+      }
+      status = 'unsent';
+    } else {
+      status = await getAuthorizationTransactionStatus(saved, context, {
+        checkExpiry: open || cancelled,
+      });
     }
 
-    if (saved.status === 'expired') return false;
-
-    const status = await getAuthorizationTransactionStatus(saved, context, {
-      checkExpiry: true,
-    });
-    if (status === 'expired') {
-      // Keep the receipt, but release reservations and recovery notifications
-      // once the cancelled update can no longer reach the chain.
+    if (status === 'unsent' || (status === 'expired' && saved.status !== 'expired')) {
       job = await updateAuthorizationJob(
         jobId,
-        current => ({
-          ...current,
-          transactions: {...current.transactions, [key]: {...saved, status}},
-        }),
+        current => {
+          if (current.transactions?.[key]?.txid !== saved.txid) return current;
+          if (jobClosed(current) || current.responseHex) {
+            // After cancellation, track signed transactions until they confirm
+            // or expire. Keep an expired receipt, but release reservations and
+            // recovery notifications once it can no longer reach the chain.
+            const transactions = {...current.transactions};
+            if (status === 'unsent') delete transactions[key];
+            else transactions[key] = {...saved, status};
+            return {...current, transactions};
+          }
+          return withoutAuthorizationReceipt(
+            current,
+            key,
+            status === 'unsent' ? SUBMISSION_INTERRUPTED : SUBMISSION_EXPIRED,
+          );
+        },
         context,
       );
     }
 
-    return status === 'confirmed';
+    statuses.set(key, status);
+    return status;
   };
+  const confirmed = async key => (await settle(key)) === 'confirmed';
 
   // Storage on another chain may have confirmed even if the grant was never sent.
   for (const batch of job.authorizationPlan?.foreignStorageUpdates || []) {
@@ -926,7 +1217,12 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
 
   let receiptConfirmed;
   let recoveredGift = false;
-  if (job.authorizationPlan && job.hasGift && !job.giftConfirmed && receipt) {
+  if (
+    job.authorizationPlan &&
+    job.hasGift &&
+    !job.giftConfirmed &&
+    job.transactions?.[GRANT_RECEIPT_KEY]
+  ) {
     receiptConfirmed = await confirmed(GRANT_RECEIPT_KEY);
     if (receiptConfirmed) {
       // Local cancellation cannot strand donated assets already transferred in
@@ -942,7 +1238,7 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
     job.authorizationPlan &&
     job.storageBindings?.length &&
     !job.storageIdentitiesManaged &&
-    receipt &&
+    job.transactions?.[GRANT_RECEIPT_KEY] &&
     (receiptConfirmed ?? (await confirmed(GRANT_RECEIPT_KEY)))
   ) {
     // Keep confirmed storage manageable after the user stops the request.
@@ -985,16 +1281,12 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
     return summarizeAuthorizationJob(job);
   }
 
-  if (receipt) {
-    if (
-      !(
-        receiptConfirmed ??
-        (await confirmAuthorizationTransaction(receipt, context))
-      )
-    ) {
+  if (job.transactions?.[GRANT_RECEIPT_KEY]) {
+    if (!(receiptConfirmed ?? (await confirmed(GRANT_RECEIPT_KEY)))) {
+      // A grant that was never sent or has expired is already back in review.
       if (
-        job.status === STATUS.WAITING_FOR_GRANT &&
-        job.grantConfirmed !== true
+        !job.transactions?.[GRANT_RECEIPT_KEY] ||
+        (job.status === STATUS.WAITING_FOR_GRANT && job.grantConfirmed !== true)
       ) {
         return summarizeAuthorizationJob(job);
       }
@@ -1057,20 +1349,24 @@ export const reconcileAuthorizationJob = async (jobId, options) => {
 
     job = await updateAuthorizationJob(
       jobId,
-      current => ({
-        ...current,
-        grantConfirmed: true,
-        ...(recoveredGift
-          ? {giftConfirmed: true, unresolvedGiftIdentities: []}
-          : {}),
-        userIdentityLinked: true,
-        storageIdentitiesManaged: job.storageIdentitiesManaged === true,
-        status:
-          current.status === STATUS.CANCELLED ||
-          current.status === STATUS.COMPLETE
-            ? current.status
-            : STATUS.RESPONSE_READY,
-      }),
+      current => {
+        const next = {
+          ...current,
+          grantConfirmed: true,
+          ...(recoveredGift
+            ? {giftConfirmed: true, unresolvedGiftIdentities: []}
+            : {}),
+          userIdentityLinked: true,
+          storageIdentitiesManaged: job.storageIdentitiesManaged === true,
+          status:
+            current.status === STATUS.CANCELLED ||
+            current.status === STATUS.COMPLETE
+              ? current.status
+              : STATUS.RESPONSE_READY,
+        };
+        delete next.lastSubmissionError;
+        return next;
+      },
       context,
     );
   } else if (
@@ -1106,26 +1402,20 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
 
   return withAuthorizationJob(jobId, context, async context => {
     let job = await getAuthorizationJob(jobId, context);
-    assertCancellationResponseSafe(job);
+    assertNotCancelled(job);
     const request = requestForAuthorizationResponse(job);
 
     // Retries reuse the signed bytes, including any encrypted channel details.
     if (job.responseHex) return summarizeAuthorizationJob(job);
-    if (job.status === STATUS.CANCELLED && !canNotifyCancellation(job)) {
-      throw new Error(
-        'This cancelled request has no response-signing identity.',
-      );
-    }
 
-    const outcome = job.outcome ?? AppAuthorizationOutcome.SUCCESS;
-    const success = outcome === AppAuthorizationOutcome.SUCCESS;
-    if (success) {
-      await resumeGrantSubmission(job, context);
-
+    // The only response this wallet ever signs reports a confirmed approval.
+    const outcome = AppAuthorizationOutcome.SUCCESS;
+    if (!job.grantConfirmed) {
       // Signing rechecks the full grant after encryption and any unlock prompt.
-      if (!job.grantConfirmed) await reconcileAuthorizationJob(jobId, context);
+      await reconcileAuthorizationJob(jobId, context);
       job = await getAuthorizationJob(jobId, context);
       if (!job.grantConfirmed) {
+        await resumeGrantSubmission(job, context);
         throw new Error('Wait for the authorization transaction to confirm.');
       }
     }
@@ -1146,7 +1436,7 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
       checkExpiry: false,
     });
 
-    if (success && appEncryption) {
+    if (appEncryption) {
       await assertAppEncryptionUser(
         request,
         job.selectedIdentity,
@@ -1206,7 +1496,7 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
       user: {...job.selectedIdentity, parentID: user.identity.parent},
       outcome,
       ...(appEncryptionResponse ? {appEncryptionResponse} : {}),
-      ...(success && job.storageBindings?.length
+      ...(job.storageBindings?.length
         ? {
             storageIDs: job.storageBindings.map(binding => ({
               storageID: CompactIAddressObject.fromAddress(binding.storageID),
@@ -1240,7 +1530,7 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
             key => keys.push(key),
           );
 
-          if (success) {
+          {
             const currentJob = await getAuthorizationJob(jobId, context);
             if (
               currentJob.status === STATUS.CANCELLED ||
@@ -1310,10 +1600,7 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
             ? {appEncryptionResponse: job.appEncryptionResponse}
             : {}),
           responseHex: response.toBuffer().toString('hex'),
-          status:
-            outcome === AppAuthorizationOutcome.REJECTED
-              ? STATUS.CANCELLED
-              : STATUS.RESPONSE_READY,
+          status: STATUS.RESPONSE_READY,
         },
         context,
       );
@@ -1343,37 +1630,54 @@ export const prepareAuthorizationResponse = async (jobId, options) => {
   });
 };
 
-// Stopping is local. The user can choose to notify the app afterward.
-export const cancelAuthorization = async (jobId, selectedIdentity, options) => {
+// Cancelling is always available and purely local: one write to the saved job,
+// with no chain read, signature or message to the app. A transaction already
+// handed to the network cannot be recalled, so its receipt stays and later
+// reconciliation still records any identity, storage or grant it produces.
+export const cancelAuthorization = async (jobId, _selectedIdentity, options) => {
   const context = captureAuthorizationContext(options);
 
   return withAuthorizationJob(
     jobId,
     context,
     async context => {
-      await getAuthorizationJob(jobId, context);
       const saved = await updateAuthorizationJob(
         jobId,
         job => {
-          if (job.status === STATUS.COMPLETE) return job;
+          if (
+            job.status === STATUS.COMPLETE ||
+            job.status === STATUS.CANCELLED
+          ) {
+            return job;
+          }
 
-          // Signed bytes and receipts belong to the originally selected user.
-          const committed = approvalMayRemain(job);
-          return {
+          // A transaction that was signed but never handed off cannot be sent
+          // once the job is cancelled. Dropping it releases its reservations.
+          const transactions = Object.fromEntries(
+            Object.entries(job.transactions || {}).filter(
+              ([, receipt]) => !receipt.rawTx || receiptMayBeLive(receipt),
+            ),
+          );
+          const next = {
             ...job,
-            selectedIdentity:
-              committed || job.responseHex
-                ? job.selectedIdentity
-                : selectedIdentity || job.selectedIdentity,
-            outcome: committed
-              ? job.outcome ?? AppAuthorizationOutcome.SUCCESS
-              : AppAuthorizationOutcome.REJECTED,
+            ...(job.transactions ? {transactions} : {}),
             status: STATUS.CANCELLED,
-            cancellationResponseSent: job.cancellationResponseSent === true,
           };
+          delete next.lastSubmissionError;
+          return next;
         },
         context,
       );
+
+      if (saved.kind === 'removal') {
+        // Nothing of an unsent removal is worth keeping in the journal.
+        try {
+          await discardIdleRemovalJob(jobId, context);
+        } catch (_) {
+          // The removal is already cancelled. Later refreshes repeat this.
+        }
+        return summarizeAuthorizationJob(saved);
+      }
 
       await completePendingRequest(saved);
       return localAuthorizationReview(saved);
@@ -1383,7 +1687,7 @@ export const cancelAuthorization = async (jobId, selectedIdentity, options) => {
 };
 
 const preparedResponseFromJob = async (job, request, context) => {
-  assertCancellationResponseSafe(job);
+  assertNotCancelled(job);
 
   if (!job.responseHex) {
     throw new Error('Prepare the authorization response first.');
@@ -1493,9 +1797,10 @@ export const deliverAuthorizationResponse = async (
     // Record delivery after the callback returns. A suspended wallet can retry.
     const completed = await updateAuthorizationJob(
       jobId,
-      job.outcome === AppAuthorizationOutcome.REJECTED
-        ? {status: STATUS.CANCELLED, cancellationResponseSent: true}
-        : {status: STATUS.COMPLETE},
+      current =>
+        current.status === STATUS.CANCELLED
+          ? current
+          : {...current, status: STATUS.COMPLETE},
       context,
     );
     await completePendingRequest(completed);
@@ -1520,7 +1825,11 @@ const reconcileAuthorizationRemoval = async (job, context) => {
   invalidateAuthorizationCredentials();
   await withAuthorizationReadScope(context, async scoped => {
     for (const user of job.targets.users) {
-      const view = await loadAuthorizationCredentials(user, scoped);
+      // The removal is already confirmed. Unreadable entries are not grants and
+      // must not keep this job open.
+      const view = await loadAuthorizationCredentials(user, scoped, {
+        tolerateUnreadable: true,
+      });
       if (
         view.grants.some(entry =>
           job.targets.grantIDs.includes(entry.record.data.grantID),
@@ -1546,8 +1855,24 @@ export const revokeAuthorization = async (user, appID, delegateID, options) => {
   const context = captureAuthorizationContext(options);
   const views = [];
 
-  for (const selectedUser of authorizationMaintenanceUsers(user, options)) {
-    const view = await loadAuthorizationCredentials(selectedUser, context);
+  const maintenanceUsers = authorizationMaintenanceUsers(user, options);
+  let unreadable;
+
+  for (const selectedUser of maintenanceUsers) {
+    let view;
+    try {
+      // Undecodable entries are skipped so the readable grants can be revoked.
+      view = await loadAuthorizationCredentials(selectedUser, context, {
+        tolerateUnreadable: true,
+      });
+    } catch (error) {
+      // One unreadable related identity must not block revoking the others.
+      if (error?.code === 'SESSION_CHANGED' || maintenanceUsers.length === 1) {
+        throw error;
+      }
+      unreadable = unreadable || error;
+      continue;
+    }
     const grants = view.grants.filter(
       entry =>
         entry.identities?.appID === appID &&
@@ -1560,7 +1885,10 @@ export const revokeAuthorization = async (user, appID, delegateID, options) => {
   }
 
   const grants = views.flatMap(view => view.grants);
-  if (!grants.length) return {pending: false};
+  if (!grants.length) {
+    if (unreadable) throw unreadable;
+    return {pending: false};
+  }
 
   // Stable grant IDs and stored values identify the same removal on retry.
   const grantIDs = [

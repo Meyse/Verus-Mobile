@@ -13,6 +13,7 @@ import {
   fromBase58Check,
   toBase58Check,
 } from 'verus-typescript-primitives';
+import {readShieldedParentTransaction} from '../vrpc/verifiedParentTransaction';
 
 const requireValue = (condition, message) => {
   if (!condition) throw new Error(message);
@@ -186,7 +187,15 @@ export const decodeVerifiedTransaction = (txid, reply) => {
     'Unable to verify funding transaction.',
   );
 
-  const tx = Transaction.fromHex(hex, networks.verus);
+  let tx;
+  try {
+    tx = Transaction.fromHex(hex, networks.verus);
+  } catch (_) {
+    // The transaction library rejects shielded components. Such a parent is
+    // still authenticated by its id, and only its transparent outputs are used.
+    return readShieldedParentTransaction(txid, hex);
+  }
+
   requireValue(
     tx.getId() === txid && tx.toHex() === hex.toLowerCase(),
     'Funding transaction does not match its output.',

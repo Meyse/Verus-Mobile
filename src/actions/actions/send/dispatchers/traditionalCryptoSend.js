@@ -1,5 +1,5 @@
 import BigNumber from "bignumber.js";
-import { MAX_VERIFICATION } from "../../../../utils/constants/constants";
+import { MID_VERIFICATION, NO_VERIFICATION } from "../../../../utils/constants/constants";
 import { isNumber, satsToCoins } from "../../../../utils/math";
 import { networks } from 'bitgo-utxo-lib';
 import { extractIdentityAddress } from "../../../../utils/api/channels/verusid/callCreators";
@@ -38,10 +38,21 @@ export const traditionalCryptoSend = async (
     ? networks[toLowerCaseCLocale(coinObj.id)]
     : networks["default"];
 
-  // Legacy low and mid settings both skip the cross-server Merkle check.
-  // Local input verification is mandatory at every level.
-  const verificationLevel = coinSettings[coinObj.id]?.verificationLvl ?? MAX_VERIFICATION;
-  const verifyMerkle = verificationLevel >= MAX_VERIFICATION;
+  // Low (0) trusts the server-reported inputs, Mid (1) checks every input
+  // against its hashed previous transaction, High (2) also checks a Merkle
+  // proof against a header from a second server.
+  let verifyMerkle, verifyTxid;
+
+  if (coinSettings[coinObj.id]) {
+    verifyMerkle = coinSettings[coinObj.id].verificationLvl > MID_VERIFICATION ? true : false;
+    verifyTxid = coinSettings[coinObj.id].verificationLvl > NO_VERIFICATION ? true : false;
+  } else {
+    console.warn(
+      `No coin settings data found for ${coinObj.id} in ConfirmSend, assuming highest verification level`
+    );
+    verifyMerkle = true;
+    verifyTxid = true;
+  }
 
   try {
     let identity;
@@ -71,6 +82,7 @@ export const traditionalCryptoSend = async (
             : coinObj.fee,
         network,
         verifyMerkle,
+        verifyTxid,
         memo,
         ...passthrough
       },

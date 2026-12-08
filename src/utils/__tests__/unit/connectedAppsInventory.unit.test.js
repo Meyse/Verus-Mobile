@@ -536,8 +536,92 @@ test('does not describe retained app approvals as absent when the user records c
 
   expect(result.apps[0].approvalUnknown).toBe(true);
   expect(result.apps[0].storage).toHaveLength(1);
-  expect(result.errors[0].blocksRemoval).toBe(true);
+  // An unreadable owner is a warning. It never disables removal.
+  expect(result.errors[0].blocksRemoval).toBe(false);
+  expect(result.errors[0].removalWarning).toContain('will not be cleaned up');
+  expect(result.apps[0].storage[0]).toMatchObject({
+    users: [alice],
+    unreadUsers: [alice],
+    removalWarning: expect.stringContaining('Alice@'),
+  });
 });
+
+test('lists readable owners first so removal runs as an identity whose records can be read', async () => {
+  const aaron = {identityID: 'aaron', systemID: 'chain', title: 'Aaron@'};
+  mockLoadCredentials.mockImplementation(async user => {
+    if (user.identityID === aaron.identityID) throw new Error('Identity revoked');
+    return view([grant()], [storage()]);
+  });
+
+  const result = await loadConnectedApps(
+    [
+      aaron,
+      bob,
+      {...localStorage, userIdentityIDs: [aaron.identityID, bob.identityID]},
+    ],
+    context,
+  );
+
+  expect(result.errors.every(failure => !failure.blocksRemoval)).toBe(true);
+  expect(result.apps[0].storage[0].users).toEqual([bob, aaron]);
+  expect(result.apps[0].storage[0].unreadUsers).toEqual([aaron]);
+  expect(result.apps[0].instances[0].users).toEqual([bob]);
+});
+
+test('reads tolerantly and reports undecodable entries and bad records without blocking removal', async () => {
+  const loaded = view([grant()], [{...storage(), recordProblem: 'Conflicting records.'}]);
+  loaded.unreadable = [{stage: 'decryption', reason: 'Authentication failed'}];
+  loaded.relationships.problems = [{message: 'Conflicting records.'}];
+  mockLoadCredentials.mockResolvedValue(loaded);
+
+  const result = await loadConnectedApps([alice], context);
+
+  expect(mockLoadCredentials).toHaveBeenCalledWith(
+    {identityID: alice.identityID, systemID: alice.systemID},
+    context,
+    {tolerateUnreadable: true},
+  );
+  expect(result.apps[0].instances).toHaveLength(1);
+  expect(result.apps[0].storage[0].removalWarning).toBe('Conflicting records.');
+  expect(result.errors).toEqual([
+    expect.objectContaining({
+      user: alice,
+      blocksRemoval: false,
+      removalWarning: expect.stringMatching(
+        /1 stored app record could not be read.*Conflicting records\..*can still be removed/,
+      ),
+    }),
+  ]);
+});
+
+test.each([
+  [true, true, STORAGE_ACCESS_STATE.WALLET_ONLY],
+  // Remaining records can still be removed from wallet-only storage.
+  [false, true, STORAGE_ACCESS_STATE.WALLET_ONLY],
+  [true, false, STORAGE_ACCESS_STATE.WALLET_ONLY],
+  // Nothing to remove and no way to adopt it: the wallet has no action.
+  [false, false, STORAGE_ACCESS_STATE.NEEDS_RECOVERY],
+])(
+  'wallet-only storage (adoptable %s, records present %s) is shown as %s',
+  async (adoptable, hasRecords, status) => {
+    mockLoadCredentials.mockResolvedValue(
+      view([], hasRecords ? [storage()] : []),
+    );
+    mockInspectStorage.mockResolvedValue({
+      status: STORAGE_ACCESS_STATE.WALLET_ONLY,
+      adoptable,
+      authorityControlled: adoptable,
+    });
+
+    const result = await loadConnectedApps([alice, localStorage], context);
+    const [row] = [
+      ...result.apps.flatMap(app => app.storage),
+      ...result.unassignedStorage,
+    ];
+
+    expect(row).toMatchObject({status, adoptable, hasCredentials: hasRecords});
+  },
+);
 
 test.each([false, true])(
   'history labels storage without supplying an actionable owner (unread user: %s)',
@@ -701,7 +785,13 @@ test('keeps unrelated app rows when one linked identity cannot be read', async (
 
   expect(result.apps[0].instances[0].users).toEqual([bob]);
   expect(result.errors).toEqual([
-    {user: alice, message: 'Alice@: RPC unavailable', blocksRemoval: true},
+    {
+      user: alice,
+      message:
+        'Alice@: RPC unavailable Its app records will not be cleaned up when app access is removed.',
+      removalWarning: expect.stringContaining('could not be read'),
+      blocksRemoval: false,
+    },
   ]);
 });
 

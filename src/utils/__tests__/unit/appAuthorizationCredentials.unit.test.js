@@ -3,6 +3,7 @@ import {
   AuthorizationCredential,
   BigNumber,
   ContentMultiMapRemove,
+  ContentMultiMapRemoveKey,
   CredentialKey,
   DataDescriptor,
   DataDescriptorKey,
@@ -441,6 +442,162 @@ it('allows named public writes and uploads without opening the subject’s shiel
     .rejects.toThrow('No matching shielded key');
 });
 
+describe('generic identity updates cannot remove authorization records', () => {
+  const coin = {system_id: systemID, id: 'VRSC'};
+  const removeKey = ContentMultiMapRemoveKey.vdxfid;
+  const REMOVAL_ERROR = /^Removing app authorization records requires Connected apps\.$/;
+  const removal = (action, entrykey, valuehash) => ({
+    [removeKey]: {version: 1, action, entrykey, valuehash},
+  });
+  const update = (...removals) =>
+    IdentityUpdateRequestDetails.fromCLIJson({
+      name: 'user',
+      parent: systemID,
+      contentmultimap: {[removeKey]: removals},
+    });
+  const check = (details, context) =>
+    assertNoDirectAuthorizationBucketUpdates(details, mockRevision, coin, context);
+  const unrelated = toIAddress('unrelated-bucket', 'VRSC');
+
+  it('rejects removal of every value under the bucket key', async () => {
+    await expect(check(update(removal(3, outerKey)))).rejects.toThrow(REMOVAL_ERROR);
+    expect(mockDerive).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 2])('rejects removal of one value hash under the bucket key (action %s)', async action => {
+    const {valuehash} = ContentMultiMapRemove.removeStoredValue(
+      outerKey,
+      Buffer.from('0102', 'hex'),
+    ).toJson();
+    await expect(check(update(removal(action, outerKey, valuehash)))).rejects.toThrow(
+      REMOVAL_ERROR,
+    );
+  });
+
+  it('checks every removal, including the dedicated writer’s own instruction format', async () => {
+    const [own] = buildAuthorizationRemovals([
+      {source: {...user, outerKey, storedValue: Buffer.from('0102', 'hex')}},
+    ]);
+    const details = update(removal(3, unrelated), removal(3, IDENTITY_CREDENTIAL.vdxfid));
+    details.identity.contentMultiMap.kvContent
+      .getByAddress(removeKey)
+      .push(new VdxfUniValue({values: [{[removeKey]: own}]}));
+    await expect(check(details)).rejects.toThrow(REMOVAL_ERROR);
+  });
+
+  it('finds a bucket removal after a binary round trip and inside serialized or wrapped values', async () => {
+    const typed = update(removal(3, outerKey));
+    const decoded = new IdentityUpdateRequestDetails();
+    decoded.fromBuffer(typed.toBuffer());
+    await expect(check(decoded)).rejects.toThrow(REMOVAL_ERROR);
+
+    const plain = new VdxfUniValue({
+      values: [{[removeKey]: ContentMultiMapRemove.fromJson(removal(3, outerKey)[removeKey])}],
+    });
+    for (const value of [
+      plain.toBuffer(),
+      typed.identity.contentMultiMap.kvContent.getByAddress(removeKey)[0].toBuffer(),
+      new VdxfUniValue({
+        values: [{
+          [DataDescriptorKey.vdxfid]: new DataDescriptor({
+            version: new BigNumber(1),
+            flags: new BigNumber(0),
+            objectdata: plain.toBuffer(),
+          }),
+        }],
+      }),
+    ]) {
+      const details = update(removal(3, unrelated));
+      details.identity.contentMultiMap.kvContent.setByAddress(removeKey, [value]);
+      await expect(check(details)).rejects.toThrow(REMOVAL_ERROR);
+    }
+  });
+
+  it('rejects clearing the whole map when a bucket can exist, without opening the shielded key', async () => {
+    await expect(check(update(removal(4)))).rejects.toThrow(
+      /^Clearing all identity content would also remove app authorization records\. Removing app authorization records requires Connected apps\.$/,
+    );
+    expect(mockDerive).not.toHaveBeenCalled();
+  });
+
+  it('allows clearing the map and unreadable removals when no bucket can exist', async () => {
+    delete mockRevision.identity.privateaddress;
+    await expect(check(update(removal(4)))).resolves.toBeUndefined();
+    await expect(check(update('0102'))).resolves.toBeUndefined();
+    expect(mockDerive).not.toHaveBeenCalled();
+  });
+
+  it('still allows removal of unrelated keys', async () => {
+    const {valuehash} = ContentMultiMapRemove.removeStoredValue(
+      unrelated,
+      Buffer.from('0102', 'hex'),
+    ).toJson();
+    await expect(
+      check(update(removal(3, unrelated), removal(2, unrelated, valuehash))),
+    ).resolves.toBeUndefined();
+    expect(mockDerive).toHaveBeenCalledTimes(1);
+
+    // Known and verified named keys can never be the derived bucket.
+    mockDerive.mockClear();
+    const uri = 'app::profile.photo';
+    const named = getDataKey(uri).id;
+    await expect(
+      check(update(removal(3, IDENTITY_CREDENTIAL.vdxfid), removal(3, named)), {
+        cmmDataKeys: {[named]: {vdxfuri: uri}},
+      }),
+    ).resolves.toBeUndefined();
+    expect(mockDerive).not.toHaveBeenCalled();
+  });
+
+  it('cannot exempt the bucket with a label for another destination', async () => {
+    await expect(
+      check(update(removal(3, outerKey)), {
+        cmmDataKeys: {[outerKey]: {vdxfuri: 'app::profile.photo'}},
+      }),
+    ).rejects.toThrow(REMOVAL_ERROR);
+  });
+
+  it('fails closed when the bucket key cannot be derived for an opaque removal', async () => {
+    mockDerive.mockRejectedValue(new Error('No matching shielded key'));
+    await expect(check(update(removal(3, unrelated)))).rejects.toThrow(
+      'No matching shielded key',
+    );
+  });
+
+  it('rejects removal values that cannot be decoded', async () => {
+    const encrypted = new DataDescriptor({
+      version: new BigNumber(1),
+      flags: DataDescriptor.FLAG_ENCRYPTED_DATA,
+      objectdata: Buffer.from('0102', 'hex'),
+    });
+    const invalidVersion = ContentMultiMapRemove.fromJson({version: 1, action: 3, entrykey: unrelated});
+    invalidVersion.version = new BigNumber(2);
+    const invalidAction = ContentMultiMapRemove.fromJson({version: 1, action: 3, entrykey: unrelated});
+    invalidAction.action = new BigNumber(9);
+    for (const value of [
+      Buffer.from('0102', 'hex'),
+      new VdxfUniValue({values: [{[DataDescriptorKey.vdxfid]: encrypted}]}),
+      new VdxfUniValue({values: [{'': Buffer.from('0102', 'hex')}]}),
+      new VdxfUniValue({values: [{[removeKey]: invalidVersion}]}),
+      new VdxfUniValue({values: [{[removeKey]: invalidAction}]}),
+    ]) {
+      const details = update(removal(3, unrelated));
+      details.identity.contentMultiMap.kvContent.setByAddress(removeKey, [value]);
+      await expect(check(details)).rejects.toThrow(/cannot be verified/);
+    }
+    // One readable removal does not excuse an unreadable sibling.
+    await expect(check(update(removal(3, IDENTITY_CREDENTIAL.vdxfid), '0102'))).rejects.toThrow(
+      /cannot be verified/,
+    );
+    expect(mockDerive).not.toHaveBeenCalled();
+
+    const upload = update();
+    upload.signDataMap = new KvMap();
+    upload.signDataMap.setByAddress(removeKey, {});
+    await expect(check(upload)).rejects.toThrow(/cannot be verified/);
+  });
+});
+
 it('encrypts atomic gift credentials only to the projected wallet-owned U and native descriptor wrapper', async () => {
   const {
     DataDescriptor,
@@ -524,4 +681,150 @@ it('rejects projected credentials for an app key, a different U, or a private ad
   await expect(
     encryptProjectedAuthorizationCredentials(user, [grant], projected),
   ).rejects.toThrow(/wallet seed/);
+});
+
+describe('tolerant reads for listing and removal', () => {
+  const tolerant = {tolerateUnreadable: true};
+  const failDecryptOf = hex =>
+    mockDecrypt.mockImplementation(async bytes => {
+      if (bytes.toString('hex') === hex)
+        throw new Error('Authentication failed');
+      return mockCredentials;
+    });
+
+  it('skips and flags an undecryptable entry so the rest can be listed and removed exactly', async () => {
+    mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
+    failDecryptOf('0304');
+
+    const view = await loadAuthorizationCredentials(user, {}, tolerant);
+
+    expect(view.grants).toHaveLength(1);
+    expect(view.unreadable).toEqual([
+      {
+        stage: 'decryption',
+        storedValue: '0304',
+        reason: 'Authentication failed',
+      },
+    ]);
+    // Removal names only the stored value that was decoded.
+    expect(
+      buildAuthorizationRemovals(view.grants).map(removal => removal.toJson()),
+    ).toEqual([
+      ContentMultiMapRemove.removeStoredValue(
+        outerKey,
+        Buffer.from('0102', 'hex'),
+      ).toJson(),
+    ]);
+  });
+
+  it('never lets a partial read satisfy the strict authorization read', async () => {
+    mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
+    failDecryptOf('0304');
+
+    await loadAuthorizationCredentials(user, {}, tolerant);
+    // Same revision, same session: the strict read must still open the bucket
+    // itself and reject it, exactly as it does without any earlier read.
+    await expect(loadAuthorizationCredentials(user)).rejects.toThrow(
+      'Authentication failed',
+    );
+    await expect(loadAuthorizationCredentials(user, {})).rejects.toThrow(
+      'Authentication failed',
+    );
+    // An option on the request context is not the explicit read option.
+    await expect(
+      loadAuthorizationCredentials(user, {tolerateUnreadable: true}),
+    ).rejects.toThrow('Authentication failed');
+
+    // A failed value is retried, never remembered as empty.
+    mockDecrypt.mockImplementation(async () => mockCredentials);
+    const strict = await loadAuthorizationCredentials(user);
+    expect(strict.unreadable).toEqual([]);
+    expect(strict.grants).toHaveLength(2);
+  });
+
+  it('reuses decrypted values across tolerant reads and retries only the failed one', async () => {
+    mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
+    failDecryptOf('0304');
+
+    await loadAuthorizationCredentials(user, {}, tolerant);
+    const again = await loadAuthorizationCredentials(user, {}, tolerant);
+
+    expect(again.grants).toHaveLength(1);
+    expect(again.unreadable).toHaveLength(1);
+    expect(mockLoadContent).toHaveBeenCalledTimes(1);
+    expect(
+      mockDecrypt.mock.calls.map(([bytes]) => bytes.toString('hex')),
+    ).toEqual(['0102', '0304', '0304']);
+  });
+
+  it('omits a malformed supported record whole instead of exposing it as a grant', async () => {
+    mockSnapshot.revision.identity.contentmultimap[outerKey].push('0304');
+    // A real credential envelope whose authorization payload is unsupported.
+    const malformed = grant.toCredential();
+    malformed.credential = {...grant.toPayload(), permissions: {}};
+    mockDecrypt.mockImplementation(async bytes =>
+      bytes.toString('hex') === '0304' ? [malformed] : mockCredentials,
+    );
+
+    await expect(loadAuthorizationCredentials(user)).rejects.toThrow();
+
+    const view = await loadAuthorizationCredentials(user, {}, tolerant);
+    expect(view.grants).toHaveLength(1);
+    expect(view.grants[0].source.storedValue.toString('hex')).toBe('0102');
+    expect(view.entries).toHaveLength(1);
+    expect(view.unreadable).toEqual([
+      expect.objectContaining({stage: 'record', storedValue: '0304'}),
+    ]);
+
+    await expect(loadAuthorizationCredentials(user)).rejects.toThrow();
+  });
+
+  it('flags a stored value with invalid encoding while the strict read rejects the bucket', async () => {
+    mockSnapshot.revision.identity.contentmultimap[outerKey].push('not-hex');
+
+    await expect(loadAuthorizationCredentials(user)).rejects.toThrow(
+      'invalid encoding',
+    );
+
+    const view = await loadAuthorizationCredentials(user, {}, tolerant);
+    expect(view.grants).toHaveLength(1);
+    expect(view.unreadable).toEqual([
+      expect.objectContaining({stage: 'encoding', index: 1}),
+    ]);
+
+    // Cached membership omits that value. The strict read never uses it.
+    const cached = await loadAuthorizationCredentials(user, {}, tolerant);
+    expect(cached.unreadable).toHaveLength(1);
+    expect(mockLoadContent).toHaveBeenCalledTimes(2);
+    await expect(loadAuthorizationCredentials(user)).rejects.toThrow(
+      'invalid encoding',
+    );
+    expect(mockLoadContent).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the bucket admission bounds and session checks in a tolerant read', async () => {
+    mockDecrypt.mockRejectedValue(
+      Object.assign(new Error('Profile changed'), {code: 'SESSION_CHANGED'}),
+    );
+    await expect(
+      loadAuthorizationCredentials(user, {}, tolerant),
+    ).rejects.toThrow('Profile changed');
+
+    mockSnapshot.revision.identity.contentmultimap[outerKey] = Array(2049).fill(
+      '0102',
+    );
+    await expect(
+      loadAuthorizationCredentials(user, {}, tolerant),
+    ).rejects.toThrow('supported entry count');
+  });
+
+  it('a complete tolerant read is identical to a strict read', async () => {
+    const view = await loadAuthorizationCredentials(user, {}, tolerant);
+    expect(view.unreadable).toEqual([]);
+    const strict = await loadAuthorizationCredentials(user);
+    expect(strict.grants[0].record.toPayload()).toEqual(
+      view.grants[0].record.toPayload(),
+    );
+    expect(mockDecrypt).toHaveBeenCalledTimes(1);
+  });
 });

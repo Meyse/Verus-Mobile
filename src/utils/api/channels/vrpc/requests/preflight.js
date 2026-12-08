@@ -540,6 +540,8 @@ export const preflightCurrencyTransfer = async (coinObj, channelId, activeUser, 
       systemId,
       getUsedUtxos(fundRes.result.hex, utxoList),
       source,
+      // Ordinary sends accept every output the candidate filter accepts.
+      {anySpendableOutput: true},
     );
     const validation = validateFundedCurrencyTransfer(
       systemId,

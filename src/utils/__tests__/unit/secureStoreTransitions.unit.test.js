@@ -20,6 +20,7 @@ import {
   SECURE_STORE_FLAG_KEY,
   SECURE_STORE_TRANSITION_STORAGE_KEY,
   SecureStorage,
+  consumeDiscardedPendingRequestsNotice,
 } from '../../keychain/secureStore';
 import {getMnemonicEntropyBuffer} from '../../walletBackup/walletBackup';
 
@@ -237,18 +238,118 @@ describe('secure-store transition recovery', () => {
     );
   });
 
-  it('preserves encrypted pending requests when a disabled wallet loses its credential', async () => {
+  it('discards unreadable pending requests when a disabled wallet loses its credential', async () => {
+    const users = JSON.stringify({users: [{id: 'wallet'}]});
     const stored = await saltedEncryptMGK(CREDENTIAL, pendingPlaintext(17));
+    await AsyncStorage.multiSet([
+      [SECURE_STORE_FLAG_KEY, '0'],
+      [USER_DATA_STORAGE_INTERNAL_KEY, users],
+      [DEEPLINK_STORAGE_INTERNAL_KEY, stored],
+    ]);
+    const readPersistentCredential = installPersistentCredentialMock(null);
+    consumeDiscardedPendingRequestsNotice();
+
+    await SecureStorage.initializeWithKeychain();
+
+    expect(Keychain.setGenericPassword).toHaveBeenCalledTimes(1);
+    expect(readPersistentCredential()).toBe(SecureStorage.credential);
+    expect(SecureStorage.credential).not.toBe(CREDENTIAL);
+    expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBeNull();
+    expect(await AsyncStorage.getItem(USER_DATA_STORAGE_INTERNAL_KEY)).toBe(users);
+    expect(await AsyncStorage.getItem(SECURE_STORE_FLAG_KEY)).toBe('0');
+    expect(consumeDiscardedPendingRequestsNotice()).toBe(true);
+    expect(consumeDiscardedPendingRequestsNotice()).toBe(false);
+
+    // The store is usable again: pending requests can be saved and read, and
+    // wallet-storage encryption can be re-enabled.
+    await expect(
+      SecureStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY),
+    ).resolves.toBeNull();
+    const replacement = pendingPlaintext(18);
+    await SecureStorage.setItem(DEEPLINK_STORAGE_INTERNAL_KEY, replacement);
+    await expect(
+      SecureStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY),
+    ).resolves.toBe(replacement);
+    await SecureStorage.encryptAllStorage();
+    await expect(
+      SecureStorage.getItem(USER_DATA_STORAGE_INTERNAL_KEY),
+    ).resolves.toBe(users);
+    await expect(
+      SecureStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY),
+    ).resolves.toBe(replacement);
+  });
+
+  it('discards pending requests encrypted under a replaced credential on a disabled wallet', async () => {
+    const users = JSON.stringify({users: [{id: 'wallet'}]});
+    const stored = await saltedEncryptMGK(
+      'previous-device-credential',
+      pendingPlaintext(19),
+    );
+    await AsyncStorage.multiSet([
+      [SECURE_STORE_FLAG_KEY, '0'],
+      [USER_DATA_STORAGE_INTERNAL_KEY, users],
+      [DEEPLINK_STORAGE_INTERNAL_KEY, stored],
+    ]);
+    consumeDiscardedPendingRequestsNotice();
+
+    await SecureStorage.initializeWithKeychain();
+
+    expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
+    expect(SecureStorage.credential).toBe(CREDENTIAL);
+    expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBeNull();
+    expect(await AsyncStorage.getItem(USER_DATA_STORAGE_INTERNAL_KEY)).toBe(users);
+    expect(consumeDiscardedPendingRequestsNotice()).toBe(true);
+    await expect(
+      SecureStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY),
+    ).resolves.toBeNull();
+  });
+
+  it('keeps readable and legacy plaintext pending requests on a disabled wallet', async () => {
+    const plaintext = pendingPlaintext(20);
+    const stored = await saltedEncryptMGK(CREDENTIAL, plaintext);
     await AsyncStorage.multiSet([
       [SECURE_STORE_FLAG_KEY, '0'],
       [DEEPLINK_STORAGE_INTERNAL_KEY, stored],
     ]);
-    installPersistentCredentialMock(null);
+    consumeDiscardedPendingRequestsNotice();
 
     await SecureStorage.initializeWithKeychain();
-    await expect(SecureStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).rejects.toThrow('credential');
     expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBe(stored);
+    expect(consumeDiscardedPendingRequestsNotice()).toBe(false);
+
+    // Legacy plaintext with a lost credential is migrated, not discarded.
+    resetSecureStorageMemory();
+    await AsyncStorage.setItem(DEEPLINK_STORAGE_INTERNAL_KEY, plaintext);
+    installPersistentCredentialMock(null);
+    await SecureStorage.initializeWithKeychain();
+    await expect(
+      SecureStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY),
+    ).resolves.toBe(plaintext);
+    expect(consumeDiscardedPendingRequestsNotice()).toBe(false);
+  });
+
+  it('never discards pending requests or replaces the credential for an encrypted store', async () => {
+    const users = JSON.stringify({users: [{id: 'wallet'}]});
+    const encryptedUsers = await saltedEncryptMGK(CREDENTIAL, users);
+    const stored = await saltedEncryptMGK(CREDENTIAL, pendingPlaintext(21));
+    await AsyncStorage.multiSet([
+      [SECURE_STORE_FLAG_KEY, '1'],
+      [USER_DATA_STORAGE_INTERNAL_KEY, encryptedUsers],
+      [DEEPLINK_STORAGE_INTERNAL_KEY, stored],
+    ]);
+    installPersistentCredentialMock(null);
+    consumeDiscardedPendingRequestsNotice();
+
+    await expect(SecureStorage.initializeWithKeychain()).rejects.toThrow(
+      'missing keychain credential',
+    );
+
     expect(Keychain.setGenericPassword).not.toHaveBeenCalled();
+    expect(await AsyncStorage.getItem(DEEPLINK_STORAGE_INTERNAL_KEY)).toBe(stored);
+    expect(await AsyncStorage.getItem(USER_DATA_STORAGE_INTERNAL_KEY)).toBe(
+      encryptedUsers,
+    );
+    expect(consumeDiscardedPendingRequestsNotice()).toBe(false);
   });
 
   it('does not block startup for one undecryptable auxiliary root', async () => {

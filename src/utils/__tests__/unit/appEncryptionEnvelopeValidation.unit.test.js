@@ -76,6 +76,8 @@ const request = (details = {}, signed = true) =>
 beforeEach(() => {
   jest.clearAllMocks();
   store.getState.mockReturnValue({
+    // Delegated grants are only honoured with Experimental deeplinks on.
+    settings: {generalWalletSettings: {enableExperimentalGenericRequests: true}},
     authentication: {
       sessionEpoch: 1,
       activeAccount: {

@@ -140,7 +140,11 @@ export const loadConnectedApps = async (identities, context) => {
           // without opening keys; an app grant requires this private address.
           if (!current.identity.privateaddress)
             return {view: null, storage: []};
-          const view = await loadAuthorizationCredentials(binding, scoped);
+          // Listing tolerates a stored value it cannot decode. The rest of
+          // the identity's approvals stay visible and revocable.
+          const view = await loadAuthorizationCredentials(binding, scoped, {
+            tolerateUnreadable: true,
+          });
           const storage = await listAuthorizationStorageAccess(
             binding,
             scoped,
@@ -151,6 +155,30 @@ export const loadConnectedApps = async (identities, context) => {
       );
       assertAuthorizationContext(context);
       if (!view) continue;
+
+      const recordProblems = [
+        ...(view.unreadable?.length
+          ? [
+              `${view.unreadable.length} stored app record${
+                view.unreadable.length === 1 ? '' : 's'
+              } could not be read and ${
+                view.unreadable.length === 1 ? 'is' : 'are'
+              } not shown.`,
+            ]
+          : []),
+        ...new Set((storage.problems || []).map(problem => problem.message)),
+      ];
+      if (recordProblems.length) {
+        const removalWarning = `${user.title}: ${recordProblems.join(
+          ' ',
+        )} The approvals and storage listed here can still be removed.`;
+        errors.push({
+          user,
+          blocksRemoval: false,
+          removalWarning,
+          message: removalWarning,
+        });
+      }
 
       for (const {record, identities} of view.grants) {
         if (!identities) {
@@ -209,6 +237,8 @@ export const loadConnectedApps = async (identities, context) => {
             ({appID, systemID} = associations.values().next().value);
         }
 
+        if (binding.recordProblem) row.recordProblem = binding.recordProblem;
+
         if (appID) {
           const app = assignStorage(row, appID, systemID);
           if (binding.approvalUnknown) app.approvalUnknown = true;
@@ -218,12 +248,17 @@ export const loadConnectedApps = async (identities, context) => {
       assertAuthorizationContext(context);
       if (error.code === 'SESSION_CHANGED') throw error;
       unreadUsers.add(identityKey(user));
+      // One unreadable identity never blocks removing app keys from storage or
+      // revoking approvals held by the identities that could be read. Only
+      // this identity's own records are left in place.
+      const removalWarning = `${user.title}: App records for this identity could not be read, so they will not be cleaned up when app access is removed.`;
       errors.push({
         user,
-        blocksRemoval: true,
+        blocksRemoval: false,
+        removalWarning,
         message: `${user.title}: ${
           error.message || 'Unable to read app access.'
-        }`,
+        } Its app records will not be cleaned up when app access is removed.`,
       });
     }
   }
@@ -298,11 +333,21 @@ export const loadConnectedApps = async (identities, context) => {
       Promise.all(
         [...storageRows.values()].map(async row => {
           try {
-            const {status} = await inspectAuthorizationStorageAccess(
-              row,
-              scoped,
-            );
-            row.status = status;
+            const {status, adoptable, authorityControlled, removalWarning} =
+              await inspectAuthorizationStorageAccess(row, scoped);
+            // Wallet-only storage with nothing left to remove is only useful
+            // if it can be added to the wallet. When it cannot, the wallet
+            // has no action to offer for it.
+            row.status =
+              status === STORAGE_ACCESS_STATE.WALLET_ONLY &&
+              adoptable === false &&
+              !row.hasCredentials
+                ? STORAGE_ACCESS_STATE.NEEDS_RECOVERY
+                : status;
+            if (adoptable !== undefined) row.adoptable = adoptable;
+            if (authorityControlled !== undefined)
+              row.authorityControlled = authorityControlled;
+            if (removalWarning) row.removalWarning = removalWarning;
           } catch (error) {
             assertAuthorizationContext(context);
             if (error.code === 'SESSION_CHANGED') throw error;
@@ -352,15 +397,39 @@ export const loadConnectedApps = async (identities, context) => {
   assertAuthorizationContext(context);
 
   const sortByTitle = (left, right) => left.title.localeCompare(right.title);
-  const displayStorage = storage => ({
-    ...storage,
-    title: identityLabel(
-      storage.storageID,
-      namesBySystem.get(storage.storageSystemID),
-      'Storage',
-    ),
-    users: [...storage.users.values()].sort(sortByTitle),
-  });
+  const displayStorage = storage => {
+    // Owners whose records the removal will leave in place. They are listed
+    // last so the action runs as an identity whose records can be read.
+    const isUnread = owner => unreadUsers.has(identityKey(owner));
+    const owners = [...storage.users.values()].sort(
+      (left, right) =>
+        isUnread(left) - isUnread(right) || sortByTitle(left, right),
+    );
+    const unread = owners.filter(isUnread);
+    const removalWarning = [
+      storage.removalWarning,
+      unread.length
+        ? `App records for ${unread
+            .map(owner => owner.title || owner.identityID)
+            .join(', ')} could not be read and will not be cleaned up.`
+        : null,
+      storage.recordProblem,
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return {
+      ...storage,
+      title: identityLabel(
+        storage.storageID,
+        namesBySystem.get(storage.storageSystemID),
+        'Storage',
+      ),
+      users: owners,
+      ...(unread.length ? {unreadUsers: unread} : {}),
+      ...(removalWarning ? {removalWarning} : {}),
+    };
+  };
   return {
     apps: [...apps.values()]
       .map(app => {

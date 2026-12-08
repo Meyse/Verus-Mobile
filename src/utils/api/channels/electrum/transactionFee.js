@@ -80,22 +80,77 @@ export const assertAndUseVerifiedInputValues = inputs => {
   });
 };
 
+/**
+ * Used only at the "Low" verification level, where previous transactions are
+ * not fetched. The Electrum-reported values are the only ones available.
+ */
+export const assertAndUseReportedInputValues = inputs => {
+  if (!Array.isArray(inputs) || inputs.length === 0) {
+    throw new Error("Cannot construct a transaction without inputs.");
+  }
+
+  return inputs.map(input => {
+    const reportedValueSource =
+      input?.reportedValueSats == null
+        ? input?.amountSats ?? input?.value
+        : input.reportedValueSats;
+
+    if (reportedValueSource == null) {
+      throw new Error(
+        "Cannot construct a transaction without Electrum-reported input values.",
+      );
+    }
+
+    const reportedValue = toSatoshiAmount(
+      reportedValueSource,
+      "Electrum-reported input",
+    ).toNumber();
+
+    if (!Number.isSafeInteger(reportedValue)) {
+      throw new Error(
+        "Electrum-reported input value exceeds the safe integer range.",
+      );
+    }
+
+    return {
+      ...input,
+      amountSats: reportedValue,
+      reportedValueSats: reportedValue,
+      value: reportedValue,
+    };
+  });
+};
+
 export const calculatePotentialTransactionFee = (
   inputs,
   spendValue,
   changeValue,
   additionalInputValue = 0,
+  requireVerifiedInputs = true,
 ) => {
   if (!Array.isArray(inputs) || inputs.length === 0) {
     throw new Error("Cannot calculate transaction fee without inputs.");
   }
 
   const inputTotal = inputs.reduce((total, input) => {
-    if (input?.verifiedValueSats == null) {
-      throw new Error("Cannot verify transaction fee without verified input values.");
+    const inputValue = requireVerifiedInputs
+      ? input?.verifiedValueSats
+      : input?.reportedValueSats ?? input?.amountSats ?? input?.value;
+
+    if (inputValue == null) {
+      throw new Error(
+        requireVerifiedInputs
+          ? "Cannot verify transaction fee without verified input values."
+          : "Cannot calculate transaction fee without Electrum-reported input values.",
+      );
     }
 
-    return total.plus(toSatoshiAmount(input.verifiedValueSats, "verified input"));
+    return total.plus(
+      toSatoshiAmount(
+        inputValue,
+        requireVerifiedInputs ? "verified input" : "Electrum-reported input",
+      ),
+    );
   }, BigNumber(0));
 
   const adjustedInputTotal = inputTotal.plus(
@@ -114,12 +169,14 @@ export const assertSanePotentialTransactionFee = (
   changeValue,
   expectedFee,
   additionalInputValue = 0,
+  requireVerifiedInputs = true,
 ) => {
   const calculatedFee = calculatePotentialTransactionFee(
     inputs,
     spendValue,
     changeValue,
     additionalInputValue,
+    requireVerifiedInputs,
   );
   const expectedFeeAmount = toSatoshiAmount(expectedFee, "expected fee");
 

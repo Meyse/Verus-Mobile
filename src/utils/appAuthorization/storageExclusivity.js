@@ -53,7 +53,7 @@ export const pendingStorageForOtherApps = (jobs, app, network) => {
       // over only for the identities actually updated by that batch.
       if (
         job.managedStorageSystems?.includes(systemID) &&
-        job.authorizationPlan?.foreignStorageUpdates.some(
+        job.authorizationPlan?.foreignStorageUpdates?.some(
           batch =>
             batch.systemID === systemID &&
             batch.updates.some(
@@ -77,7 +77,12 @@ export const pendingStorageForOtherApps = (jobs, app, network) => {
       // A receipt marked expired was verified missing past its last valid block.
       if (
         !closed ||
-        [receipt, grant].some(
+        [
+          receipt,
+          grant,
+          // A rebuilt transaction leaves its predecessor able to confirm.
+          ...(job.supersededTransactions || []).map(entry => entry.receipt),
+        ].some(
           saved =>
             saved &&
             saved.status !== 'expired' &&

@@ -184,6 +184,8 @@ const {
   deliverAuthorizationResponse,
   cancelAuthorization,
   revokeAuthorization,
+  rebuildAuthorizationSubmission,
+  checkAuthorizationProgress,
 } = require('../../appAuthorization/workflow');
 // Simulate the screen passing the revision captured by its last displayed
 // review, rather than silently adopting whichever delegate is current later.
@@ -401,6 +403,8 @@ beforeEach(() => {
         transactions: {...current.transactions, [options.receiptKey]: saved},
         ...(options.receiptKey === 'grant'
           ? {grantConfirmed: false, status: 'waiting_for_grant_confirmation'}
+          : options.receiptKey.startsWith('storage-')
+          ? {status: 'waiting_for_storage_confirmation'}
           : {}),
       }),
       context,
@@ -891,7 +895,8 @@ it('exports only the exact frozen response without preparing or signing again', 
   await expect(loadPreparedAuthorizationResponse(job.id)).rejects.toThrow(
     'Prepare the authorization response first',
   );
-  await cancelAuthorization(job.id, user);
+  await approveAuthorization(job.id, {selectedIdentity: user});
+  mockConfirm.mockResolvedValue(true);
   const summary = await prepareAuthorizationResponse(job.id);
   const frozen = (await getAuthorizationJob(job.id)).responseHex;
   mockSigningKeys.mockClear();
@@ -916,9 +921,10 @@ it('exports only the exact frozen response without preparing or signing again', 
   );
 });
 
-it('rejects response export after a wallet switch or unsafe local cancellation', async () => {
+it('rejects response export after a wallet switch or local cancellation', async () => {
   const job = await begin();
-  await cancelAuthorization(job.id, user);
+  await approveAuthorization(job.id, {selectedIdentity: user});
+  mockConfirm.mockResolvedValue(true);
   await prepareAuthorizationResponse(job.id);
   const context = captureAuthorizationContext();
   mockState.authentication.sessionEpoch += 1;
@@ -926,9 +932,9 @@ it('rejects response export after a wallet switch or unsafe local cancellation',
     loadPreparedAuthorizationResponse(job.id, context),
   ).rejects.toMatchObject({code: 'SESSION_CHANGED'});
 
-  mockData.authorizationJobs.jobs[job.id].transactions = {grant: receipt()};
+  await cancelAuthorization(job.id);
   await expect(loadPreparedAuthorizationResponse(job.id)).rejects.toThrow(
-    'stopped locally',
+    'cancelled in this wallet',
   );
 });
 
@@ -1676,12 +1682,17 @@ it.each([
     jest.clearAllMocks();
     fail(job);
 
-    await expect(cancelAuthorization(job.id, user)).resolves.toMatchObject({
+    const cancelled = await cancelAuthorization(job.id, user);
+    expect(cancelled).toMatchObject({
       status: 'cancelled',
-      selectedIdentity: user,
-      canNotifyCancellation: true,
       approvalMayRemain: false,
     });
+    // Nothing is ever signed or sent to the app for a cancelled request.
+    expect(cancelled.canNotifyCancellation).toBeUndefined();
+    expect(cancelled.canRetryResponse).toBe(false);
+    const saved = await getAuthorizationJob(job.id);
+    expect(saved.outcome).toBeUndefined();
+    expect(saved.responseHex).toBeUndefined();
     await expect(loadAuthorizationReview(job.id)).resolves.toMatchObject({
       status: 'cancelled',
       selectionsLocked: true,
@@ -1696,52 +1707,33 @@ it.each([
   },
 );
 
-it('retains cancellation when the optional response identity cannot sign', async () => {
+it('never prepares, signs or delivers a response for a cancelled request', async () => {
   const job = await begin();
   await cancelAuthorization(job.id, user);
-  mockIndependent.mockImplementation(async () => {
-    expect(mockData.authorizationJobs.jobs[job.id].status).toBe('cancelled');
-    throw new Error('Signing identity is unavailable');
-  });
+  jest.clearAllMocks();
 
   await expect(prepareAuthorizationResponse(job.id)).rejects.toThrow(
-    'unavailable',
+    'cancelled in this wallet',
   );
-  expect((await getAuthorizationJob(job.id)).responseHex).toBeUndefined();
-  await expect(loadAuthorizationReview(job.id)).resolves.toMatchObject({
-    status: 'cancelled',
-    canNotifyCancellation: true,
-  });
-});
-
-it('retains cancellation and reuses its signed response when notification fails', async () => {
-  const job = await begin();
-  await cancelAuthorization(job.id, user);
-  mockDeliver.mockRejectedValueOnce(new Error('Callback offline'));
-
   await expect(deliverAuthorizationResponse(job.id)).rejects.toThrow(
-    'Callback offline',
+    'cancelled in this wallet',
   );
-  const prepared = await getAuthorizationJob(job.id);
-  expect(prepared.status).toBe('cancelled');
-  expect(prepared.responseHex).toBeTruthy();
-  await expect(loadAuthorizationReview(job.id)).resolves.toMatchObject({
-    status: 'cancelled',
-    canNotifyCancellation: true,
-  });
+  await expect(loadPreparedAuthorizationResponse(job.id)).rejects.toThrow(
+    'cancelled in this wallet',
+  );
 
-  await deliverAuthorizationResponse(job.id);
-  expect(
-    mockDeliver.mock.calls.map(([, response]) =>
-      response.toBuffer().toString('hex'),
-    ),
-  ).toEqual([prepared.responseHex, prepared.responseHex]);
-  expect(mockSigningKeys).toHaveBeenCalledTimes(1);
+  const saved = await getAuthorizationJob(job.id);
+  expect(saved.status).toBe('cancelled');
+  expect(saved.responseHex).toBeUndefined();
+  expect(saved.cancellationResponseSent).toBeUndefined();
+  expect(mockIndependent).not.toHaveBeenCalled();
+  expect(mockSigningKeys).not.toHaveBeenCalled();
+  expect(mockEncryptReply).not.toHaveBeenCalled();
+  expect(mockDeliver).not.toHaveBeenCalled();
   await expect(loadAuthorizationReview(job.id)).resolves.toMatchObject({
     status: 'cancelled',
-    canNotifyCancellation: false,
+    canRetryResponse: false,
   });
-  expect((await getAuthorizationJob(job.id)).status).toBe('cancelled');
 });
 
 it('preserves gift discovery and the submitted authorization transaction without exposing recovery material', async () => {
@@ -1765,8 +1757,8 @@ it('preserves gift discovery and the submitted authorization transaction without
   expect(result).toMatchObject({
     status: 'cancelled',
     giftRecoveryPending: true,
-    canNotifyCancellation: false,
   });
+  expect(result.canNotifyCancellation).toBeUndefined();
   expect(JSON.stringify(result)).not.toContain('SECRET-SEED');
   expect(result.requestHex).toBeUndefined();
   expect(result.transactions).toBeUndefined();
@@ -1795,20 +1787,23 @@ it.each(['prepared', 'broadcast_unknown', 'submitted'])(
       ...user,
       identityID: address(9),
     });
+    // A grant that was signed but never handed off cannot be sent after
+    // cancellation, so it is dropped. One that may be on the network stays.
+    const mayRemain = status !== 'prepared';
     expect(result).toMatchObject({
       status: 'cancelled',
       selectedIdentity: user,
-      canNotifyCancellation: false,
-      approvalMayRemain: true,
+      approvalMayRemain: mayRemain,
     });
+    expect(result.canNotifyCancellation).toBeUndefined();
     const saved = await getAuthorizationJob(job.id);
-    expect(saved.transactions.grant).toEqual(grant);
-    expect(saved.outcome).not.toBe(AppAuthorizationOutcome.REJECTED);
+    expect(saved.transactions.grant).toEqual(mayRemain ? grant : undefined);
+    expect(saved.outcome).toBeUndefined();
     await expect(prepareAuthorizationResponse(job.id)).rejects.toThrow(
-      'stopped locally',
+      'cancelled in this wallet',
     );
     await expect(deliverAuthorizationResponse(job.id)).rejects.toThrow(
-      'stopped locally',
+      'cancelled in this wallet',
     );
     await expect(
       approveAuthorization(job.id, {selectedIdentity: user}),
@@ -1831,14 +1826,13 @@ it('preserves a frozen success response when stopped locally and never delivers 
 
   await expect(cancelAuthorization(job.id)).resolves.toMatchObject({
     status: 'cancelled',
-    canNotifyCancellation: false,
     approvalMayRemain: true,
   });
   expect((await getAuthorizationJob(job.id)).responseHex).toBe(
     before.responseHex,
   );
   await expect(deliverAuthorizationResponse(job.id)).rejects.toThrow(
-    'stopped locally',
+    'cancelled in this wallet',
   );
   expect(mockSubmit).not.toHaveBeenCalled();
   expect(mockDeliver).not.toHaveBeenCalled();
@@ -1875,30 +1869,6 @@ it('retains profile and storage guards for local cancellation', async () => {
   expect(mockData.authorizationJobs.jobs[job.id].status).not.toBe('cancelled');
 });
 
-it('a signed cancellation response never includes a grant or storage-completion claim', async () => {
-  const job = await begin();
-  await updateAuthorizationJob(job.id, {
-    storageBindings: [
-      {
-        storageID: address(7),
-        revocationID: user.identityID,
-        recoveryID: user.identityID,
-      },
-    ],
-  });
-  await cancelAuthorization(job.id, user);
-  await prepareAuthorizationResponse(job.id);
-  const saved = await getAuthorizationJob(job.id);
-  const response = new GenericResponse();
-  response.fromBuffer(Buffer.from(saved.responseHex, 'hex'));
-  const detail = response.details[0].data;
-  expect(detail.outcome).toBe(AppAuthorizationOutcome.REJECTED);
-  expect(detail.storageIDs).toBeUndefined();
-  expect(response.signature.signatureAsVch.length).toBeGreaterThan(0);
-  expect(mockSubmit).not.toHaveBeenCalled();
-  expect(mockConfirm).not.toHaveBeenCalled();
-});
-
 it('rejects conflicting effective copies even when the first grant copy matches', async () => {
   const job = await begin();
   await approveAuthorization(job.id, {selectedIdentity: user});
@@ -1919,7 +1889,9 @@ it('rejects conflicting effective copies even when the first grant copy matches'
 
 it('does not freeze a response signed with keys from an outdated user revision', async () => {
   const job = await begin();
-  await cancelAuthorization(job.id, user);
+  await approveAuthorization(job.id, {selectedIdentity: user});
+  mockConfirm.mockResolvedValue(true);
+  await reconcileAuthorizationJob(job.id);
   mockIndependent.mockResolvedValue({
     ...mockResponseSigner,
     txid: '55'.repeat(32),
@@ -2393,4 +2365,522 @@ it('stops gift recovery after an expired cancelled grant is verified missing', a
   });
   expect((await getAuthorizationJob(job.id)).transactions.grant.status).toBe('expired');
   expect(mockRecoverGift).not.toHaveBeenCalled();
+});
+
+// --- Failed, expired and rebuilt submissions --------------------------------
+
+describe('returning a failed or expired submission to review', () => {
+  const statusByTxid = statuses =>
+    mockTransactionStatus.mockImplementation(
+      async saved => statuses[saved.txid] || 'missing',
+    );
+  const approveGrant = async () => {
+    const job = await begin();
+    await approveAuthorization(job.id, {selectedIdentity: user});
+    return job;
+  };
+
+  it('never waits on a grant that was signed but not handed off', async () => {
+    const job = await approveGrant();
+    const saved = await getAuthorizationJob(job.id);
+    // The wallet stopped between saving the signed bytes and the handoff.
+    await updateAuthorizationJob(job.id, {
+      status: 'received',
+      transactions: {
+        grant: {...saved.transactions.grant, status: 'prepared', broadcastAttempted: false},
+      },
+    });
+    mockTransactionStatus.mockClear();
+
+    const result = await reconcileAuthorizationJob(job.id);
+    expect(result.status).toBe('received');
+    // Its absence from the network is known locally, without asking a node.
+    expect(mockTransactionStatus).not.toHaveBeenCalled();
+    const reset = await getAuthorizationJob(job.id);
+    expect(reset.transactions).toBeUndefined();
+    expect(reset.authorizationPlan).toBeUndefined();
+    expect(reset.approved).toBeUndefined();
+    expect(reset.lastSubmissionError.message).toContain('never sent');
+
+    const review = await loadAuthorizationReview(job.id);
+    expect(review).toMatchObject({
+      status: 'received',
+      selectionsLocked: false,
+      canRebuildSubmission: false,
+    });
+    expect(review.submissionError).toContain('never sent');
+
+    // Approving again recomputes the plan and reviews a new transaction.
+    mockReviewedRevisions.set(job.id, review.delegateRevision);
+    await approveAuthorization(job.id, {selectedIdentity: user});
+    expect(mockSubmit).toHaveBeenCalledTimes(2);
+    expect(mockSubmit.mock.calls[1][1].updates).toHaveLength(1);
+    expect(mockSubmit.mock.calls[1][1].resendOnly).toBeUndefined();
+  });
+
+  it('waits on a grant whose handoff outcome is unknown and offers a rebuild', async () => {
+    const job = await approveGrant();
+    const saved = await getAuthorizationJob(job.id);
+    await updateAuthorizationJob(job.id, {
+      status: 'received',
+      transactions: {grant: {...saved.transactions.grant, status: 'prepared'}},
+    });
+    statusByTxid({});
+
+    expect((await reconcileAuthorizationJob(job.id)).status).toBe(
+      'waiting_for_grant_confirmation',
+    );
+    await expect(loadAuthorizationReview(job.id)).resolves.toMatchObject({
+      status: 'waiting_for_grant_confirmation',
+      selectionsLocked: true,
+      canRebuildSubmission: true,
+    });
+    expect((await getAuthorizationJob(job.id)).transactions.grant.txid).toBe(
+      saved.transactions.grant.txid,
+    );
+  });
+
+  it('returns an expired grant to review automatically and never resends its bytes', async () => {
+    const job = await approveGrant();
+    const before = await getAuthorizationJob(job.id);
+    expect(before.status).toBe('waiting_for_grant_confirmation');
+    statusByTxid({[before.transactions.grant.txid]: 'expired'});
+    mockSubmit.mockClear();
+
+    expect((await reconcileAuthorizationJob(job.id)).status).toBe('received');
+    expect(mockTransactionStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({txid: before.transactions.grant.txid}),
+      expect.any(Object),
+      {checkExpiry: true},
+    );
+    const reset = await getAuthorizationJob(job.id);
+    expect(reset.transactions).toBeUndefined();
+    expect(reset.authorizationPlan).toBeUndefined();
+    expect(reset.lastSubmissionError.message).toContain('expired before it confirmed');
+    expect(mockSubmit).not.toHaveBeenCalled();
+    await expect(loadAuthorizationReview(job.id)).resolves.toMatchObject({
+      selectionsLocked: false,
+      submissionError: expect.stringContaining('expired'),
+    });
+  });
+
+  it('marks the request expired instead when its signed deadline has also passed', async () => {
+    const job = await approveGrant();
+    const before = await getAuthorizationJob(job.id);
+    statusByTxid({[before.transactions.grant.txid]: 'expired'});
+    const clock = jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(job.expiryTime * 1000 + 1000);
+    try {
+      expect((await reconcileAuthorizationJob(job.id)).status).toBe('expired');
+    } finally {
+      clock.mockRestore();
+    }
+    expect((await getAuthorizationJob(job.id)).transactions).toBeUndefined();
+  });
+
+  it('resends a submitted grant the node no longer knows on an explicit progress check', async () => {
+    const job = await approveGrant();
+    statusByTxid({});
+    mockSubmit.mockClear();
+    mockSubmit.mockImplementationOnce(async (_id, options) => {
+      // Only the exact saved bytes: no plan, no new fee review.
+      expect(options).toMatchObject({receiptKey: 'grant', resendOnly: true});
+      expect(options.updates).toBeUndefined();
+      expect(options.rebuild).toBeUndefined();
+    });
+
+    await expect(checkAuthorizationProgress(job.id)).resolves.toMatchObject({
+      status: 'waiting_for_grant_confirmation',
+    });
+    expect(mockSubmit).toHaveBeenCalledTimes(1);
+
+    // Background reconciliation alone never hands anything to the network.
+    mockSubmit.mockClear();
+    await reconcileAuthorizationJob(job.id);
+    expect(mockSubmit).not.toHaveBeenCalled();
+
+    // After the signed deadline the saved transaction is only reconciled.
+    const clock = jest
+      .spyOn(Date, 'now')
+      .mockReturnValue(job.expiryTime * 1000 + 1000);
+    try {
+      await checkAuthorizationProgress(job.id);
+    } finally {
+      clock.mockRestore();
+    }
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  describe('after a rebuild', () => {
+    const earlierTxid = 'ab'.repeat(32);
+    const rebuiltTxid = 'cd'.repeat(32);
+    // Model the durable writer: the replaced transaction is kept as superseded
+    // in the same write that records the rebuilt one.
+    const rebuild = async job => {
+      statusByTxid({});
+      mockSubmit.mockClear();
+      mockSubmit.mockImplementationOnce(async (id, options, context) => {
+        expect(options).toMatchObject({receiptKey: 'grant', rebuild: true});
+        // The frozen plan is rebuilt, so both spend the same identity output.
+        expect(options.updates).toHaveLength(1);
+        await options.beforeSend();
+        await updateAuthorizationJob(
+          id,
+          current => ({
+            ...current,
+            supersededTransactions: [
+              {receiptKey: 'grant', receipt: current.transactions.grant},
+            ],
+            transactions: {
+              ...current.transactions,
+              grant: {...receipt(), txid: rebuiltTxid, rawTx: 'ccdd'},
+            },
+            status: 'waiting_for_grant_confirmation',
+          }),
+          context,
+        );
+      });
+      const result = await rebuildAuthorizationSubmission(job.id);
+      expect(mockSubmit).toHaveBeenCalledTimes(1);
+      expect(result.status).toBe('waiting_for_grant_confirmation');
+      const saved = await getAuthorizationJob(job.id);
+      expect(saved.transactions.grant.txid).toBe(rebuiltTxid);
+      expect(saved.supersededTransactions.map(entry => entry.receipt.txid)).toEqual([
+        earlierTxid,
+      ]);
+      return saved;
+    };
+
+    it('completes when the rebuilt transaction confirms and forgets the expired predecessor', async () => {
+      const job = await approveGrant();
+      await rebuild(job);
+
+      statusByTxid({[rebuiltTxid]: 'confirmed', [earlierTxid]: 'expired'});
+      expect((await reconcileAuthorizationJob(job.id)).status).toBe('response_ready');
+      const saved = await getAuthorizationJob(job.id);
+      expect(saved.transactions.grant.txid).toBe(rebuiltTxid);
+      expect(saved.supersededTransactions).toBeUndefined();
+      expect(saved.grantConfirmed).toBe(true);
+    });
+
+    it('completes when the earlier transaction confirms instead, after the same content checks', async () => {
+      const job = await approveGrant();
+      await rebuild(job);
+      mockLoadCredentials.mockClear();
+
+      statusByTxid({[earlierTxid]: 'confirmed'});
+      expect((await reconcileAuthorizationJob(job.id)).status).toBe('response_ready');
+      const saved = await getAuthorizationJob(job.id);
+      // The winner becomes the job's receipt; its conflicting sibling is dropped.
+      expect(saved.transactions.grant).toMatchObject({
+        txid: earlierTxid,
+        status: 'submitted',
+        broadcastAttempted: true,
+      });
+      expect(saved.supersededTransactions).toBeUndefined();
+      expect(saved.grantConfirmed).toBe(true);
+      // The confirmed grant was verified against the approved arrangement.
+      expect(mockLoadCredentials).toHaveBeenCalled();
+
+      mockConfirm.mockResolvedValue(true);
+      mockTransactionStatus.mockImplementation(async () => 'confirmed');
+      await prepareAuthorizationResponse(job.id);
+      expect((await getAuthorizationJob(job.id)).responseHex).toBeTruthy();
+    });
+
+    it('does not report success for an earlier transaction whose grant differs from the approval', async () => {
+      const job = await approveGrant();
+      await rebuild(job);
+      statusByTxid({[earlierTxid]: 'confirmed'});
+      mockView = {...mockView, records: [], grants: []};
+
+      await expect(reconcileAuthorizationJob(job.id)).rejects.toThrow(
+        'absent from the effective credential view',
+      );
+      const saved = await getAuthorizationJob(job.id);
+      expect(saved.status).not.toBe('response_ready');
+      expect(saved.grantConfirmed).not.toBe(true);
+    });
+
+    it('returns to review once every transaction has expired', async () => {
+      const job = await approveGrant();
+      await rebuild(job);
+
+      statusByTxid({[earlierTxid]: 'expired', [rebuiltTxid]: 'expired'});
+      expect((await reconcileAuthorizationJob(job.id)).status).toBe('received');
+      const saved = await getAuthorizationJob(job.id);
+      expect(saved.transactions).toBeUndefined();
+      expect(saved.supersededTransactions).toBeUndefined();
+      expect(saved.authorizationPlan).toBeUndefined();
+    });
+
+    it('keeps the frozen plan while an earlier transaction could still confirm', async () => {
+      const job = await approveGrant();
+      await rebuild(job);
+
+      // Only the rebuilt transaction has expired so far.
+      statusByTxid({[rebuiltTxid]: 'expired'});
+      await reconcileAuthorizationJob(job.id);
+      const saved = await getAuthorizationJob(job.id);
+      expect(saved.transactions.grant).toBeUndefined();
+      expect(saved.supersededTransactions).toHaveLength(1);
+      expect(saved.authorizationPlan).toBeDefined();
+      await expect(loadAuthorizationReview(job.id)).resolves.toMatchObject({
+        selectionsLocked: true,
+      });
+
+      statusByTxid({[earlierTxid]: 'confirmed'});
+      expect((await reconcileAuthorizationJob(job.id)).status).toBe('response_ready');
+    });
+
+    it('is refused after the signed deadline and for a stopped request', async () => {
+      const job = await approveGrant();
+      statusByTxid({});
+      mockSubmit.mockClear();
+      const clock = jest
+        .spyOn(Date, 'now')
+        .mockReturnValue(job.expiryTime * 1000 + 1000);
+      try {
+        await rebuildAuthorizationSubmission(job.id).catch(() => {});
+      } finally {
+        clock.mockRestore();
+      }
+      expect(mockSubmit).not.toHaveBeenCalled();
+
+      await cancelAuthorization(job.id);
+      await expect(rebuildAuthorizationSubmission(job.id)).rejects.toThrow('cancelled');
+      expect(mockSubmit).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('local-only cancellation', () => {
+  const offline = () => {
+    mockLoadIdentity.mockRejectedValue(new Error('Offline'));
+    mockVerify.mockRejectedValue(new Error('Offline'));
+    mockTransactionStatus.mockRejectedValue(new Error('Offline'));
+    mockConfirm.mockRejectedValue(new Error('Offline'));
+    mockIndependent.mockRejectedValue(new Error('Offline'));
+  };
+  const expectNothingSent = () => {
+    expect(mockTransactionStatus).not.toHaveBeenCalled();
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(mockLoadIdentity).not.toHaveBeenCalled();
+    expect(mockVerify).not.toHaveBeenCalled();
+    expect(mockIndependent).not.toHaveBeenCalled();
+    expect(mockSigningKeys).not.toHaveBeenCalled();
+    expect(mockEncryptReply).not.toHaveBeenCalled();
+    expect(mockSubmit).not.toHaveBeenCalled();
+    expect(mockDeliver).not.toHaveBeenCalled();
+  };
+
+  it.each([
+    ['received', {}],
+    ['gift_review', {hasGift: true}],
+    ['ready_for_authorization', {}],
+    ['expired', {}],
+    [
+      'waiting_for_storage_confirmation',
+      {approved: true, transactions: {[`storage-${address(8)}`]: receipt()}},
+    ],
+    [
+      'waiting_for_grant_confirmation',
+      {approved: true, selectedIdentity: user, transactions: {grant: receipt()}},
+    ],
+    [
+      'response_ready',
+      {
+        approved: true,
+        selectedIdentity: user,
+        grantConfirmed: true,
+        transactions: {grant: receipt()},
+      },
+    ],
+  ])('cancels a %s job at once, offline, without signing or sending anything', async (status, fields) => {
+    const job = await begin();
+    await updateAuthorizationJob(job.id, {...fields, status});
+    jest.clearAllMocks();
+    offline();
+
+    const result = await cancelAuthorization(job.id, user);
+    expect(result.status).toBe('cancelled');
+    const saved = await getAuthorizationJob(job.id);
+    expect(saved.status).toBe('cancelled');
+    expect(saved.outcome).toBeUndefined();
+    expect(saved.responseHex).toBeUndefined();
+    // A transaction already handed to the network stays for reconciliation.
+    expect(saved.transactions).toEqual(fields.transactions);
+    expectNothingSent();
+
+    // Cancelling again changes nothing and still needs no network.
+    await expect(cancelAuthorization(job.id)).resolves.toMatchObject({status: 'cancelled'});
+    expectNothingSent();
+    await expect(
+      approveAuthorization(job.id, {selectedIdentity: user}),
+    ).rejects.toThrow('cancelled');
+  });
+
+  it('leaves a completed request complete', async () => {
+    const job = await begin();
+    await updateAuthorizationJob(job.id, {status: 'complete', responseHex: 'aabb'});
+    await cancelAuthorization(job.id);
+    expect((await getAuthorizationJob(job.id)).status).toBe('complete');
+  });
+
+  it('releases a cancelled job from notifications and from other apps’ storage reservations', async () => {
+    const {authorizationNotifications} = require('../../appAuthorization/notifications');
+    const {pendingStorageForOtherApps} = require('../../appAuthorization/storageExclusivity');
+    const storage = {storageID: address(7), revocationID: user.identityID, recoveryID: user.identityID};
+    const job = await begin();
+    // Signed and reserved, but the wallet stopped before any handoff.
+    await updateAuthorizationJob(job.id, {
+      approved: true,
+      selectedIdentity: user,
+      storageBindings: [storage],
+      transactions: {
+        grant: {...receipt(), status: 'prepared', broadcastAttempted: false},
+      },
+    });
+    const otherApp = {appId: address(9), appSystemId: job.systemId};
+    const jobs = () => mockData.authorizationJobs.jobs;
+    const network = (await getAuthorizationJob(job.id)).network;
+    expect(pendingStorageForOtherApps(jobs(), otherApp, network).size).toBe(1);
+    expect(authorizationNotifications(
+      {[job.id]: require('../../appAuthorization/jobs').summarizeAuthorizationJob(jobs()[job.id])},
+      'alice',
+    )).toHaveLength(1);
+
+    await cancelAuthorization(job.id);
+    const saved = await getAuthorizationJob(job.id);
+    expect(saved.transactions).toEqual({});
+    expect(pendingStorageForOtherApps(jobs(), otherApp, network).size).toBe(0);
+    expect(authorizationNotifications(
+      {[job.id]: require('../../appAuthorization/jobs').summarizeAuthorizationJob(saved)},
+      'alice',
+    )).toHaveLength(0);
+  });
+
+  it('still records what a later-confirming grant gave the wallet, and sends no response', async () => {
+    const storage = {
+      storageID: address(7),
+      revocationID: user.identityID,
+      recoveryID: user.identityID,
+    };
+    const job = await begin();
+    const earlier = {...receipt(), txid: 'ee'.repeat(32), status: 'prepared'};
+    await updateAuthorizationJob(job.id, {
+      approved: true,
+      selectedIdentity: user,
+      grantID: 'ab'.repeat(32),
+      approvedDelegate: mockDelegate,
+      approvedDelegator: mockDelegator,
+      storageBindings: [storage],
+      authorizationPlan: {giftIdentityIDs: [], foreignStorageUpdates: [], updates: []},
+      status: 'waiting_for_grant_confirmation',
+      transactions: {grant: receipt()},
+      // A rebuild left an earlier transaction that can also still confirm.
+      supersededTransactions: [{receiptKey: 'grant', receipt: earlier}],
+    });
+    await cancelAuthorization(job.id);
+    jest.clearAllMocks();
+
+    // The earlier transaction is the one that confirms after cancellation.
+    mockTransactionStatus.mockImplementation(async saved =>
+      saved.txid === earlier.txid ? 'confirmed' : 'missing',
+    );
+    mockRecordStorage.mockImplementation(async current => ({
+      ...current,
+      storageIdentitiesManaged: true,
+    }));
+    const result = await reconcileAuthorizationJob(job.id);
+    expect(result.status).toBe('cancelled');
+    const saved = await getAuthorizationJob(job.id);
+    expect(saved.status).toBe('cancelled');
+    expect(saved.transactions.grant.txid).toBe(earlier.txid);
+    expect(saved.supersededTransactions).toBeUndefined();
+    // The storage it now shares is recorded so Connected apps can remove it.
+    expect(mockRecordStorage).toHaveBeenCalledTimes(1);
+    expect(saved.storageIdentitiesManaged).toBe(true);
+
+    await expect(prepareAuthorizationResponse(job.id)).rejects.toThrow('cancelled in this wallet');
+    await expect(deliverAuthorizationResponse(job.id)).rejects.toThrow('cancelled in this wallet');
+    expect(saved.responseHex).toBeUndefined();
+    expect(mockSigningKeys).not.toHaveBeenCalled();
+    expect(mockDeliver).not.toHaveBeenCalled();
+    expect(mockSubmit).not.toHaveBeenCalled();
+  });
+
+  describe('for access removals', () => {
+    const targets = {
+      appID: address(1), delegateID: address(2), grantIDs: ['aa'.repeat(32)], users: [user],
+    };
+
+    it('forgets a removal that has no transaction, on cancel or on reconciliation', async () => {
+      let job = await createAuthorizationMaintenanceJob(user, targets);
+      await cancelAuthorization(job.id, null);
+      await expect(getAuthorizationJob(job.id)).rejects.toThrow('not found');
+
+      // A removal signed but never handed off is equally empty.
+      job = await createAuthorizationMaintenanceJob(user, targets);
+      await updateAuthorizationJob(job.id, {
+        status: 'waiting_for_removal_confirmation',
+        transactions: {
+          'remove-grants': {...receipt(), status: 'prepared', broadcastAttempted: false},
+        },
+      });
+      mockTransactionStatus.mockClear();
+      await expect(reconcileAuthorizationJob(job.id)).resolves.toMatchObject({discarded: true});
+      await expect(getAuthorizationJob(job.id)).rejects.toThrow('not found');
+      expect(mockTransactionStatus).not.toHaveBeenCalled();
+    });
+
+    it('stops tracking a submitted removal locally but still follows it to expiry', async () => {
+      const job = await createAuthorizationMaintenanceJob(user, targets);
+      await updateAuthorizationJob(job.id, {
+        status: 'waiting_for_removal_confirmation',
+        transactions: {'remove-grants': receipt()},
+      });
+      jest.clearAllMocks();
+
+      await expect(cancelAuthorization(job.id, null)).resolves.toMatchObject({
+        status: 'cancelled',
+        kind: 'removal',
+      });
+      expect(mockTransactionStatus).not.toHaveBeenCalled();
+      expect(mockSubmit).not.toHaveBeenCalled();
+      expect((await getAuthorizationJob(job.id)).transactions['remove-grants']).toBeDefined();
+
+      // Once it can no longer confirm, nothing of the removal is kept.
+      mockTransactionStatus.mockResolvedValue('expired');
+      await reconcileAuthorizationJob(job.id);
+      await expect(getAuthorizationJob(job.id)).rejects.toThrow('not found');
+    });
+
+    it('discards the job when revoking fails before any handoff', async () => {
+      mockLoadCredentials.mockResolvedValue({
+        grants: [{
+          record: {
+            data: {grantID: '11'.repeat(32)},
+            getDelegateSystemID: () => user.systemID,
+            getDelegatorSystemID: () => user.systemID,
+          },
+          identities: {appID: address(1), delegateID: address(2)},
+          source: {outerKey: address(9), storedValue: Buffer.from('11'.repeat(32), 'hex')},
+        }],
+        storageBindings: [],
+      });
+      mockSubmit.mockRejectedValueOnce(
+        Object.assign(new Error('Authorization update cancelled before signing.'), {
+          code: 'AUTHORIZATION_FEES_DECLINED',
+        }),
+      );
+      await expect(
+        revokeAuthorization(user, address(1), address(2)),
+      ).rejects.toMatchObject({code: 'AUTHORIZATION_FEES_DECLINED'});
+      expect(
+        Object.values(mockData.authorizationJobs.jobs).filter(job => job.kind === 'removal'),
+      ).toEqual([]);
+    });
+  });
 });

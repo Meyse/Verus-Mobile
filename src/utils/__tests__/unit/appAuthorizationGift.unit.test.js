@@ -735,6 +735,8 @@ test('enforces a saved app storage selection in the transaction planner and uses
       storageIdentity: f.ids[1],
       revocationIdentity: f.ids[0],
       recoveryIdentity: f.ids[0],
+      // A prior instance of this app already holds a signing key here.
+      alreadyShared: true,
     },
   ]});
   const changed = {
@@ -771,6 +773,186 @@ test('enforces a saved app storage selection in the transaction planner and uses
   await expect(
     assertAuthorizationPlanCurrent(mockJob, mockContext),
   ).rejects.toThrow('identity or authority changed');
+});
+
+// U already has a grant for `appID` whose manifest names S, and the prior
+// instance's signing key (otherKeyID) is one of S's primary keys.
+const existingAppStorageFixture = (otherAppID, {appKeyOnStorage = true} = {}) => {
+  const f = authorizationFixture();
+  // By default the existing grant belongs to the requesting app itself.
+  const appID = otherAppID || f.ids[2];
+  const {
+    AuthorizationCredential,
+    AuthorizationStorageBindingCredential,
+    deriveAppAuthorizationStorageManifest,
+    nameAndParentAddrToIAddr,
+  } = require('verus-typescript-primitives');
+  mockJob.hasGift = false;
+  mockJob.appId = f.ids[2];
+  for (const [identityID, current] of f.original) {
+    f.original.set(identityID, {
+      ...current,
+      identity: {
+        ...current.identity,
+        primaryaddresses: [userAddress],
+        revocationauthority: f.ids[0],
+        recoveryauthority: f.ids[0],
+      },
+    });
+  }
+  const grantID = '12'.repeat(32);
+  const binding = new AuthorizationStorageBindingCredential({
+    version: AuthorizationStorageBindingCredential.VERSION_CURRENT,
+    grantID,
+    relationshipIndex: 0,
+    storageSystemID: mockJob.systemId,
+    storageID: f.ids[1],
+  });
+  const delegateRevision = {txid: '34'.repeat(32), vout: 0};
+  const delegatorRevision = {txid: '56'.repeat(32), vout: 1};
+  const grant = new AuthorizationCredential({
+    version: AuthorizationCredential.VERSION_CURRENT,
+    flags: AuthorizationCredential.FLAG_CONTAINS_STORAGE_BINDINGS,
+    grantID,
+    delegateSystemID: mockJob.systemId,
+    delegateRevision,
+    delegatorRevision,
+    storageManifestHash: deriveAppAuthorizationStorageManifest([binding]),
+  });
+  const delegateID = nameAndParentAddrToIAddr('prior-instance', mockJob.systemId);
+  const prior = {
+    ...f.original.get(f.ids[2]),
+    ...delegateRevision,
+    identity: {
+      ...f.original.get(f.ids[2]).identity,
+      identityaddress: delegateID,
+      primaryaddresses: [address(otherKeyID)],
+    },
+  };
+  const delegator = {...f.original.get(f.ids[2]), ...delegatorRevision};
+  f.original.set(delegateID, prior);
+  f.original.set(f.ids[2], delegator);
+  if (appKeyOnStorage) {
+    f.original.get(f.ids[1]).identity.primaryaddresses.push(address(otherKeyID));
+  }
+  mockLoadCredentials.mockResolvedValue({
+    identity: f.original.get(f.ids[0]),
+    grants: [
+      {record: grant, identities: {appID, delegateID, delegate: prior, delegator}},
+    ],
+    storageBindings: [{record: binding}],
+  });
+  return f;
+};
+
+// Give the storage identity a balance the address index and raw output agree on.
+const fundStorage = f => {
+  const {Transaction, networks} = require('@bitgo/utxo-lib');
+  const {VerusIdInterface} = require('verusid-ts-client');
+  const {
+    DEST_ID, TransferDestination, fromBase58Check,
+  } = require('verus-typescript-primitives');
+  const raw = VerusIdInterface.createUnfundedCurrencyTransferTransaction(mockJob.systemId, [{
+    address: new TransferDestination({type: DEST_ID, destinationBytes: fromBase58Check(f.ids[1]).hash}),
+    currencies: {[f.ids[0]]: '1'},
+  }], 120);
+  const tx = Transaction.fromHex(raw, networks.verus);
+  mockStorageUtxos.mockResolvedValue({
+    result: [{txid: tx.getId(), outputIndex: 0, height: 10, satoshis: 0, currencyvalues: {}}],
+  });
+  mockStorageRawTx.mockResolvedValue({result: raw});
+};
+
+test('a second instance of the same app reuses its funded storage at plan time and before broadcast', async () => {
+  const f = existingAppStorageFixture(undefined);
+  fundStorage(f);
+
+  const selection = await loadAuthorizationIdentitySelection(
+    f.selection.selectedIdentity, mockJob.appId, mockContext,
+  );
+  expect(selection.bindings).toEqual([
+    expect.objectContaining({storageIdentity: f.ids[1], alreadyShared: true}),
+  ]);
+
+  const plan = await prepareAuthorizationPlan(mockJob, f.selection, f.delegate, mockContext);
+  expect(plan.storageBindings.map(item => item.storageID)).toEqual([f.ids[1]]);
+  expect(plan.existingAppStorage).toEqual([`${mockJob.systemId}:${f.ids[1]}`]);
+  // The new instance's key is still added to the existing storage.
+  expect(plan.updates.find(update => update.identityID === f.ids[1]).changes.primaryaddresses)
+    .toEqual(expect.arrayContaining([address(appKeyID), address(otherKeyID), userAddress]));
+  // Its balance was never a condition, so it was not even read.
+  expect(mockStorageUtxos).not.toHaveBeenCalled();
+
+  mockJob.authorizationPlan = plan;
+  mockJob.storageBindings = plan.storageBindings;
+  await expect(
+    assertStorageEmptyBeforeBroadcast(mockJob, mockJob.systemId, mockContext),
+  ).resolves.toBeUndefined();
+  expect(mockStorageUtxos).not.toHaveBeenCalled();
+});
+
+test('newly selected storage with funds is still rejected at plan time and before broadcast', async () => {
+  const f = authorizationFixture();
+  mockJob.hasGift = false;
+  for (const current of f.original.values()) {
+    current.identity.primaryaddresses = [userAddress];
+    current.identity.revocationauthority = f.ids[0];
+    current.identity.recoveryauthority = f.ids[0];
+  }
+  const prepare = () => prepareAuthorizationPlan(mockJob, f.selection, f.delegate, mockContext);
+
+  // Empty at review: the plan is accepted and records no exemption.
+  const plan = await prepare();
+  expect(plan.existingAppStorage).toBeUndefined();
+  mockJob.authorizationPlan = plan;
+  mockJob.storageBindings = plan.storageBindings;
+  await expect(
+    assertStorageEmptyBeforeBroadcast(mockJob, mockJob.systemId, mockContext),
+  ).resolves.toBeUndefined();
+
+  // A deposit before the handoff stops the broadcast, and a new review too.
+  fundStorage(f);
+  await expect(
+    assertStorageEmptyBeforeBroadcast(mockJob, mockJob.systemId, mockContext),
+  ).rejects.toThrow('empty storage');
+  await expect(prepare()).rejects.toThrow('empty storage');
+});
+
+test('funded storage of a different app, or without the app’s key, gets no balance exemption', async () => {
+  // The user's grant and storage record belong to another app.
+  let f = existingAppStorageFixture('some-other-app');
+  fundStorage(f);
+  const selection = await loadAuthorizationIdentitySelection(
+    f.selection.selectedIdentity, mockJob.appId, mockContext,
+  );
+  expect(selection.bindings).toEqual([]);
+  expect(selection.unavailable.has(`${mockJob.systemId}:${f.ids[1]}`)).toBe(true);
+  await expect(
+    prepareAuthorizationPlan(mockJob, f.selection, f.delegate, mockContext),
+  ).rejects.toThrow(/reserved for another|empty storage/);
+
+  // Nothing in a saved plan for other storage can exempt this identity later.
+  mockJob.authorizationPlan = {
+    giftIdentityIDs: [],
+    foreignStorageUpdates: [],
+    existingAppStorage: [`${mockJob.systemId}:${f.ids[2]}`],
+  };
+  mockJob.storageBindings = [{...f.selection.storageBindings[0], storageSystemID: mockJob.systemId}];
+  await expect(
+    assertStorageEmptyBeforeBroadcast(mockJob, mockJob.systemId, mockContext),
+  ).rejects.toThrow('empty storage');
+
+  // Same app and user, but the app no longer holds a signing key on S: its
+  // funds would be newly exposed, so the ordinary rule applies.
+  f = existingAppStorageFixture(undefined, {appKeyOnStorage: false});
+  fundStorage(f);
+  const reclaimed = await loadAuthorizationIdentitySelection(
+    f.selection.selectedIdentity, mockJob.appId, mockContext,
+  );
+  expect(reclaimed.bindings[0].alreadyShared).toBeUndefined();
+  await expect(
+    prepareAuthorizationPlan(mockJob, f.selection, f.delegate, mockContext),
+  ).rejects.toThrow('empty storage');
 });
 
 test('a different delegator cannot claim a second linked user’s portable storage, including during gift signup or submission', async () => {

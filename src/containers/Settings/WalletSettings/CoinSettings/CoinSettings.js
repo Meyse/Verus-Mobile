@@ -18,8 +18,10 @@ import { NavigationActions } from '@react-navigation/compat';
 import { saveCoinSettings } from '../../../../actions/actionCreators';
 import { connect } from 'react-redux';
 import { 
+  NO_VERIFICATION,
   MID_VERIFICATION,
   MAX_VERIFICATION,
+  NO_VERIFICATION_DESC,
   MID_VERIFICATION_DESC,
   MAX_VERIFICATION_DESC,
   VERIFICATION_LOCKED
@@ -112,10 +114,7 @@ class CoinSettings extends Component {
   }
 
   render() {
-    // Older profiles stored 0 or 1 for the two single-server settings.
-    const verificationLevel = (this.state.verificationLvl ?? MAX_VERIFICATION) < MAX_VERIFICATION
-      ? MID_VERIFICATION
-      : MAX_VERIFICATION;
+    const utxoVerificationBtns = ['Low', 'Mid', 'High']
 
     return (
       <View style={Styles.defaultRoot}>
@@ -134,18 +133,24 @@ class CoinSettings extends Component {
                     ? () => {}
                     : (newValue) => this.updateIndex(newValue)
                 }
-                value={verificationLevel}
+                value={this.state.verificationLvl}
               >
                 <RadioButton.Item
                   color={Colors.primaryColor}
-                  label="Verify inputs"
-                  value={MID_VERIFICATION}
+                  label={utxoVerificationBtns[0]}
+                  value={0}
                   mode="android"
                 />
                 <RadioButton.Item
                   color={Colors.primaryColor}
-                  label="Verify inputs and cross-check servers"
-                  value={MAX_VERIFICATION}
+                  label={utxoVerificationBtns[1]}
+                  value={1}
+                  mode="android"
+                />
+                <RadioButton.Item
+                  color={Colors.primaryColor}
+                  label={utxoVerificationBtns[2]}
+                  value={2}
                   mode="android"
                 />
               </RadioButton.Group>
@@ -154,7 +159,9 @@ class CoinSettings extends Component {
               <Paragraph>
                 {this.verificationLock
                   ? VERIFICATION_LOCKED
-                  : verificationLevel === MID_VERIFICATION
+                  : this.state.verificationLvl === NO_VERIFICATION
+                  ? NO_VERIFICATION_DESC
+                  : this.state.verificationLvl === MID_VERIFICATION
                   ? MID_VERIFICATION_DESC
                   : MAX_VERIFICATION_DESC}
               </Paragraph>

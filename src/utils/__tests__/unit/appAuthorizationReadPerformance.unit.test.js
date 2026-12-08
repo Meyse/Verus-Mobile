@@ -276,6 +276,8 @@ beforeEach(() => {
   mockTransportGroups = [];
   mockServiceData = {};
   mockState = {
+    // Delegated grants are only honoured with Experimental deeplinks on.
+    settings: {generalWalletSettings: {enableExperimentalGenericRequests: true}},
     authentication: {
       sessionEpoch: 1,
       signedIn: true,

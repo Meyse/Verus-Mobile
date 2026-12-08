@@ -111,6 +111,8 @@ const {
   removeAuthorizationStorageAccess,
   reconcileStorageRemoval,
   preserveInheritedStorageSystems,
+  readStorageRelationships,
+  removedCredentialEntries,
   resolveAuthorizationStorageSystem,
 } = require('../../appAuthorization/storageManagement');
 const systemID = toBase58Check(Buffer.alloc(20, 4), I_ADDR_VERSION);
@@ -395,10 +397,11 @@ test('removes all non-wallet keys and affected records in one transaction', asyn
   expect(mockJob.targets.grantIDs).toEqual([firstGrant, secondGrant]);
   await mockSubmit.mock.calls[0][1].beforeSend();
   expect(mockIndependent).toHaveBeenCalledWith(user, mockContext);
-  expect(mockIndependent).toHaveBeenCalledWith(user, {
-    ...mockContext,
-    requireAuthorityControl: true,
-  });
+  // Removing app keys never walks the storage revocation/recovery graph.
+  expect(mockIndependent).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({requireAuthorityControl: true}),
+  );
 });
 
 test('removing one S preserves portable records for another S in the same grant', async () => {
@@ -513,45 +516,235 @@ test('removes remote storage keys and local app credentials on their respective 
   expect(mockWriteService).not.toHaveBeenCalled();
 });
 
-test('storage cleanup keeps full recovery control checks before any update', async () => {
+const foreignAuthorities = [8, 9].map(value =>
+  toBase58Check(Buffer.alloc(20, value), I_ADDR_VERSION),
+);
+const controlError = message =>
+  Object.assign(new Error(message), {code: 'IDENTITY_CONTROL_UNAVAILABLE'});
+// The wallet controls U and the storage keys, but not the storage authorities.
+const refuseAuthorityControl = () =>
   mockIndependent.mockImplementation(async (_user, context) => {
     if (context.requireAuthorityControl)
-      throw new Error('Storage recovery is not independently controlled');
+      throw controlError('Storage recovery is not independently controlled');
   });
-  await expect(
-    removeAuthorizationStorageAccess(user, {storageIDs: [storageID]}),
-  ).rejects.toThrow('Storage recovery is not independently controlled');
-  expect(mockSubmit).not.toHaveBeenCalled();
-});
 
-test('storage management follows current wallet keys and recovery authorities', async () => {
-  const currentWalletKey = '77'.repeat(20);
-  const current = identity([currentWalletKey, firstAppKey]);
-  const authorities = [8, 9].map(value =>
-    toBase58Check(Buffer.alloc(20, value), I_ADDR_VERSION),
-  );
-  current.identity.revocationauthority = authorities[0];
-  current.identity.recoveryauthority = authorities[1];
+test('removes app keys when the storage recovery authority is not controlled by this wallet', async () => {
+  const current = identity([userKeyID, firstAppKey]);
+  current.identity.revocationauthority = foreignAuthorities[0];
+  current.identity.recoveryauthority = foreignAuthorities[1];
+  current.identity.timelock = 7;
+  current.identity.flags = 0;
   mockLoadIdentity.mockResolvedValue(current);
-  mockWalletKeys.mockReturnValue([{keyID: currentWalletKey}]);
+  mockInspectControl.mockResolvedValue(false);
+  refuseAuthorityControl();
 
   await expect(
     inspectAuthorizationStorageAccess({storageID, storageSystemID: systemID}),
-  ).resolves.toEqual({status: 'shared'});
+  ).resolves.toMatchObject({status: 'shared', thresholdMet: true});
+  // A shared row is removable without walking the authority graph.
+  expect(mockInspectControl).not.toHaveBeenCalled();
+
+  const result = await removeAuthorizationStorageAccess(user, {
+    storageIDs: [storageID],
+  });
+  expect(result).toMatchObject({pending: true, txid: 'removal-tx'});
+
+  // The built update changes the primary addresses and nothing else, and it
+  // retains the wallet's own key.
+  const update = mockSubmit.mock.calls[0][1].updates[0];
+  expect(update.identityID).toBe(storageID);
+  expect(update.changes).toEqual({primaryaddresses: [addr(userKeyID)]});
+  expect(update.reviewedRevision).toBe(current);
+  expect(mockSubmit.mock.calls[0][1].signingKeyIDs).toEqual([userKeyID]);
+
+  await mockSubmit.mock.calls[0][1].beforeSend();
+  expect(mockIndependent).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({requireAuthorityControl: true}),
+  );
+});
+
+test('confirmed key removal completes without relinking storage whose authorities this wallet does not control', async () => {
+  const current = identity([userKeyID, firstAppKey]);
+  current.identity.recoveryauthority = foreignAuthorities[1];
+  mockLoadIdentity.mockResolvedValue(current);
   await removeAuthorizationStorageAccess(user, {storageIDs: [storageID]});
 
-  for (const identityID of authorities) {
-    const authority = {identityID, systemID};
-    const context = {...mockContext, requireAuthorityControl: true};
-    expect(mockInspectControl).toHaveBeenCalledWith(authority, context);
-    expect(mockIndependent).toHaveBeenCalledWith(authority, context);
-  }
-  expect(mockSubmit.mock.calls[0][1].signingKeyIDs).toEqual([
-    currentWalletKey,
-  ]);
-  expect(mockSubmit.mock.calls[0][1].updates[0].changes).toEqual({
-    primaryaddresses: [addr(currentWalletKey)],
+  mockConfirm.mockResolvedValue(true);
+  const stripped = identity([userKeyID]);
+  stripped.identity.recoveryauthority = foreignAuthorities[1];
+  mockLoadIdentity.mockResolvedValue(stripped);
+  mockView = {grants: [], storageBindings: []};
+  mockIndependent.mockImplementation(async authority => {
+    if (authority.identityID === foreignAuthorities[1])
+      throw controlError('Storage recovery is not independently controlled');
   });
+
+  const reconciled = await reconcileStorageRemoval(mockJob);
+  expect(reconciled.status).toBe('complete');
+  expect(reconciled.storageNotLinked).toEqual([
+    {
+      storageID,
+      storageSystemID: systemID,
+      reason: 'Storage recovery is not independently controlled',
+    },
+  ]);
+  // Relinking still requires the complete authority closure.
+  for (const identityID of [user.identityID, foreignAuthorities[1]]) {
+    expect(mockIndependent).toHaveBeenCalledWith(
+      {identityID, systemID},
+      {...mockContext, requireAuthorityControl: true},
+    );
+  }
+  expect(mockLink).not.toHaveBeenCalled();
+  expect(mockWriteService).not.toHaveBeenCalled();
+  expect(mockJob.storageNotLinked).toHaveLength(1);
+
+  // A later status check keeps reporting the unlinked identity.
+  expect((await reconcileStorageRemoval(mockJob)).storageNotLinked).toHaveLength(1);
+});
+
+test('a failed authority read leaves reconciliation retryable instead of deciding the identity cannot be linked', async () => {
+  await removeAuthorizationStorageAccess(user, {storageIDs: [storageID]});
+  mockConfirm.mockResolvedValue(true);
+  mockLoadIdentity.mockResolvedValue(identity([userKeyID]));
+  mockView = {grants: [], storageBindings: []};
+  mockIndependent.mockRejectedValueOnce(new Error('Network unavailable'));
+
+  await expect(reconcileStorageRemoval(mockJob)).rejects.toThrow(
+    'Network unavailable',
+  );
+  expect(mockJob.status).not.toBe('complete');
+  expect(mockLink).not.toHaveBeenCalled();
+
+  expect((await reconcileStorageRemoval(mockJob)).status).toBe('complete');
+  expect(mockLink).toHaveBeenCalledTimes(1);
+});
+
+test('reports storage removed and not linked in the removal result', async () => {
+  // Already wallet-only storage, so one user update confirms the removal.
+  const current = identity([userKeyID]);
+  current.identity.recoveryauthority = foreignAuthorities[1];
+  mockLoadIdentity.mockResolvedValue(current);
+  mockConfirm.mockResolvedValue(true);
+  refuseAuthorityControl();
+  mockSubmit.mockImplementationOnce(async (_jobId, options) => {
+    mockJob.transactions = {[options.receiptKey]: {txid: 'removal-tx'}};
+    mockView = {grants: [], storageBindings: []};
+    return {txid: 'removal-tx'};
+  });
+
+  const result = await removeAuthorizationStorageAccess(user, {
+    storageIDs: [storageID],
+  });
+
+  expect(result).toMatchObject({pending: false, linked: false});
+  expect(result.storageNotLinked).toHaveLength(1);
+  expect(result.warnings[0]).toContain('was not linked to your wallet');
+  expect(mockLink).not.toHaveBeenCalled();
+});
+
+test('removal proceeds when a co-owner identity is unreadable and reports the skipped user', async () => {
+  const coOwner = {
+    ...user,
+    identityID: toBase58Check(Buffer.alloc(20, 7), I_ADDR_VERSION),
+  };
+  mockLoadCredentials.mockImplementation(async selected => {
+    if (selected.identityID === coOwner.identityID)
+      throw controlError(
+        'App authorization requires confirmed, active identities without tokenized control.',
+      );
+    return mockView;
+  });
+
+  const result = await removeAuthorizationStorageAccess(
+    user,
+    {storageIDs: [storageID]},
+    {...mockContext, relatedUsers: [coOwner]},
+  );
+
+  expect(result).toMatchObject({pending: true, txid: 'removal-tx'});
+  expect(result.skippedUsers).toEqual([
+    {
+      ...coOwner,
+      reason:
+        'App authorization requires confirmed, active identities without tokenized control.',
+    },
+  ]);
+  expect(result.warnings[0]).toContain(coOwner.identityID);
+  // The key removal and the readable owner's cleanup share one transaction.
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+  expect(
+    mockSubmit.mock.calls[0][1].updates.map(update => update.identityID),
+  ).toEqual([storageID, user.identityID]);
+  expect(mockSubmit.mock.calls[0][1].signingIdentities).toEqual([user]);
+  // The frozen targets contain only owners whose records were read.
+  expect(mockJob.targets.users).toEqual([user]);
+  expect(mockJob.skippedUsers).toHaveLength(1);
+
+  // The skipped owner never holds up completion.
+  mockConfirm.mockResolvedValue(true);
+  mockLoadIdentity.mockResolvedValue(identity([userKeyID]));
+  mockLoadCredentials.mockImplementation(async selected => {
+    if (selected.identityID === coOwner.identityID) throw new Error('unread');
+    return {grants: [], storageBindings: []};
+  });
+  const reconciled = await reconcileStorageRemoval(mockJob);
+  expect(reconciled.status).toBe('complete');
+  expect(reconciled.skippedUsers).toHaveLength(1);
+  expect(mockLink).toHaveBeenCalledTimes(1);
+});
+
+test('removes storage keys when the selected owner itself is unreadable but locally associated', async () => {
+  mockServiceData = {
+    storage_ids: {VRSC: {[storageID]: {userIdentityIDs: [user.identityID]}}},
+  };
+  mockLoadCredentials.mockRejectedValue(controlError('Identity revoked'));
+
+  const result = await removeAuthorizationStorageAccess(user, {
+    storageIDs: [storageID],
+  });
+
+  expect(result.skippedUsers).toEqual([{...user, reason: 'Identity revoked'}]);
+  expect(mockSubmit.mock.calls[0][1].updates).toEqual([
+    expect.objectContaining({
+      identityID: storageID,
+      changes: {primaryaddresses: [addr(userKeyID)]},
+    }),
+  ]);
+  expect(mockSubmit.mock.calls[0][1].signingIdentities).toEqual([]);
+});
+
+test('a profile change while reading a co-owner still stops the removal', async () => {
+  mockLoadCredentials.mockRejectedValue(
+    Object.assign(new Error('Profile changed'), {code: 'SESSION_CHANGED'}),
+  );
+  await expect(
+    removeAuthorizationStorageAccess(user, {storageIDs: [storageID]}),
+  ).rejects.toThrow('Profile changed');
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
+
+test('an owner whose record update cannot be prepared keeps its records without stopping key removal', async () => {
+  mockBuildRemovals.mockImplementationOnce(() => {
+    throw new Error('Removal hash unavailable');
+  });
+
+  const result = await removeAuthorizationStorageAccess(user, {
+    storageIDs: [storageID],
+  });
+
+  expect(result.skippedUsers).toEqual([
+    {...user, reason: 'Removal hash unavailable'},
+  ]);
+  expect(
+    mockSubmit.mock.calls[0][1].updates.map(update => update.identityID),
+  ).toEqual([storageID]);
+
+  // Completion does not wait for records the removal left in place.
+  mockConfirm.mockResolvedValue(true);
+  mockLoadIdentity.mockResolvedValue(identity([userKeyID]));
+  expect((await reconcileStorageRemoval(mockJob)).status).toBe('complete');
 });
 
 test('duplicate encrypted copies do not inflate the storage relationship count', async () => {
@@ -559,33 +752,117 @@ test('duplicate encrypted copies do not inflate the storage relationship count',
   expect(await listAuthorizationStorageAccess(user)).toHaveLength(2);
 });
 
-test('contradictory management copies fail before any update', async () => {
+test('contradictory management copies are flagged while the rest stays listed and removable', async () => {
+  const otherStorage = toBase58Check(Buffer.alloc(20, 9), I_ADDR_VERSION);
   const conflict = records(firstGrant);
-  conflict.binding.record.data.storageID = toBase58Check(
-    Buffer.alloc(20, 9),
-    I_ADDR_VERSION,
-  );
+  conflict.binding.record.data.storageID = otherStorage;
   mockView.storageBindings.push(conflict.binding);
-  await expect(
-    removeAuthorizationStorageAccess(user, {storageIDs: [storageID]}),
-  ).rejects.toThrow('Conflicting');
-  expect(mockSubmit).not.toHaveBeenCalled();
+
+  // The strict read used when selecting storage still rejects the bucket.
+  expect(() => readStorageRelationships(mockView)).toThrow('Conflicting');
+
+  const listed = await listAuthorizationStorageAccess(user);
+  expect(listed.map(item => [item.grantID, item.storageID])).toEqual([
+    [firstGrant, storageID],
+    [secondGrant, storageID],
+    [firstGrant, otherStorage],
+  ]);
+  expect(listed[0].recordProblem).toContain('Conflicting');
+  expect(listed[1].recordProblem).toBeUndefined();
+  expect(listed[2].recordProblem).toContain('Conflicting');
+  expect(listed.problems).toEqual([
+    expect.objectContaining({grantID: firstGrant}),
+  ]);
+
+  const result = await removeAuthorizationStorageAccess(user, {
+    storageIDs: [storageID],
+  });
+  expect(result.recordProblems).toHaveLength(1);
+  expect(mockSubmit.mock.calls[0][1].updates[0].changes).toEqual({
+    primaryaddresses: [addr(userKeyID)],
+  });
+  // Only the copies naming the selected storage are deleted. The copy that
+  // names another identity stays available for that identity's cleanup.
+  expect(mockBuildRemovals).toHaveBeenCalledWith([
+    mockView.storageBindings[0],
+    mockView.storageBindings[1],
+  ]);
 });
 
-test('incomplete bindings cannot discard another relationship of an active grant', async () => {
+test('an incomplete storage manifest no longer blocks listing or removing the storage that is recorded', async () => {
   const first = mockView.storageBindings[0].record;
   const other = records(firstGrant).binding.record;
   other.data.relationshipIndex = 1;
   other.data.storageID = toBase58Check(Buffer.alloc(20, 9), I_ADDR_VERSION);
   mockView.grants = [grantRecord(firstGrant, [first, other])];
+  mockView.grants[0].identities = {appID: 'app', delegateID: 'instance'};
 
-  await expect(
-    removeAuthorizationStorageAccess(user, {storageIDs: [storageID]}),
-  ).rejects.toThrow('incomplete');
-  expect(mockSubmit).not.toHaveBeenCalled();
+  expect(() => readStorageRelationships(mockView)).toThrow('incomplete');
+
+  const listed = await listAuthorizationStorageAccess(user);
+  expect(listed).toHaveLength(2);
+  expect(listed[0]).toMatchObject({grantID: firstGrant, appID: 'app'});
+  expect(listed[0].recordProblem).toContain('incomplete');
+  expect(listed[1].recordProblem).toBeUndefined();
+
+  const result = await removeAuthorizationStorageAccess(user, {
+    storageIDs: [storageID],
+  });
+  expect(result.recordProblems).toHaveLength(1);
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+  expect(mockBuildRemovals).toHaveBeenCalledWith([
+    mockView.grants[0],
+    ...mockView.storageBindings,
+  ]);
 });
 
-test('lost independent primary control directs the user to revoke/recover', async () => {
+test('contradictory copies of one approval are listed without naming an app', async () => {
+  const binding = mockView.storageBindings[0];
+  const grant = grantRecord(firstGrant, [binding.record]);
+  grant.identities = {appID: 'app', delegateID: 'instance'};
+  const other = grantRecord(firstGrant, [binding.record]);
+  other.record.data.delegateRevision = {txid: 'cc'.repeat(32), vout: 0};
+  other.identities = {appID: 'other-app', delegateID: 'instance'};
+  mockView.grants = [grant, other];
+
+  const listed = await listAuthorizationStorageAccess(user);
+  expect(listed[0]).toMatchObject({
+    grantID: firstGrant,
+    approvalUnknown: true,
+    appID: undefined,
+  });
+  expect(listed[0].recordProblem).toContain('conflicting');
+});
+
+test('a record whose network cannot be resolved is skipped without hiding or deleting the rest', async () => {
+  const binding = mockView.storageBindings[0];
+  delete binding.record.data.storageSystemID;
+  const grant = grantRecord(firstGrant, [binding.record]);
+  const conflicting = grantRecord(firstGrant, [binding.record]);
+  conflicting.record.data.delegateSystemID = rootSystemID;
+  mockView.grants = [grant, conflicting];
+
+  const listed = await listAuthorizationStorageAccess(user);
+  expect(listed.map(item => item.grantID)).toEqual([secondGrant]);
+  expect(listed.problems[0].message).toContain('conflicting inherited networks');
+
+  expect(
+    removedCredentialEntries(
+      mockView,
+      {storage: [{storageID, storageSystemID: systemID}], grantIDs: []},
+      {tolerant: true},
+    ),
+  ).toEqual([mockView.storageBindings[1]]);
+  // The strict read used by a new authorization still refuses it.
+  expect(() =>
+    removedCredentialEntries(mockView, {
+      storage: [{storageID, storageSystemID: systemID}],
+      grantIDs: [],
+    }),
+  ).toThrow('conflicting inherited networks');
+});
+
+test('a wallet with no key on the storage identity is told to revoke/recover', async () => {
   mockLoadIdentity.mockResolvedValue(
     identity([firstAppKey, sharedKey, secondAppKey]),
   );
@@ -701,15 +978,47 @@ test('removes a foreign identity authority while preserving usable direct wallet
   });
 });
 
+test('attempts removal below the storage threshold and explains the network rejection', async () => {
+  const secondWalletKey = '77'.repeat(20);
+  const current = identity([userKeyID, secondWalletKey, firstAppKey]);
+  current.identity.minimumsignatures = 2;
+  mockLoadIdentity.mockResolvedValue(current);
+
+  await expect(
+    inspectAuthorizationStorageAccess({storageID, storageSystemID: systemID}),
+  ).resolves.toMatchObject({
+    status: 'shared',
+    thresholdMet: false,
+    removalWarning: expect.stringContaining('1 of the 2 signatures'),
+  });
+
+  mockSubmit.mockRejectedValueOnce(new Error('bad-txns-failed-precheck'));
+  await expect(
+    removeAuthorizationStorageAccess(user, {storageIDs: [storageID]}),
+  ).rejects.toThrow(
+    /not accepted: bad-txns-failed-precheck.*1 of the 2 signatures.*revoke\/recover/,
+  );
+  // The attempt was made with the wallet key retained and nothing else changed.
+  expect(mockSubmit.mock.calls[0][1].updates[0].changes).toEqual({
+    primaryaddresses: [addr(userKeyID)],
+  });
+
+  // Declining the fee is not a network rejection.
+  mockSubmit.mockRejectedValueOnce(
+    Object.assign(new Error('Authorization update cancelled before signing.'), {
+      code: 'AUTHORIZATION_FEES_DECLINED',
+    }),
+  );
+  await expect(
+    removeAuthorizationStorageAccess(user, {storageIDs: [storageID]}),
+  ).rejects.toThrow(/^Authorization update cancelled before signing\.$/);
+});
+
 test('retains enough independent wallet keys for the existing storage threshold', async () => {
   const secondWalletKey = '77'.repeat(20);
   const current = identity([userKeyID, secondWalletKey, firstAppKey]);
   current.identity.minimumsignatures = 2;
   mockLoadIdentity.mockResolvedValue(current);
-  await expect(
-    removeAuthorizationStorageAccess(user, {storageIDs: [storageID]}),
-  ).rejects.toThrow('current storage threshold');
-  expect(mockSubmit).not.toHaveBeenCalled();
   mockWalletKeys.mockReturnValue([
     {keyID: userKeyID},
     {keyID: secondWalletKey},
@@ -734,23 +1043,38 @@ const retainLocalStorage = () => {
 };
 
 test.each([
-  [[userKeyID, firstAppKey], true, 'shared'],
-  [[userKeyID], true, 'wallet-only'],
-  [[firstAppKey], true, 'needs-recovery'],
-  [[userKeyID], false, 'needs-recovery'],
+  [[userKeyID, firstAppKey], true, {status: 'shared', adoptable: false}],
+  // The authority graph never hides a removable row.
+  [[userKeyID, firstAppKey], false, {status: 'shared', adoptable: false}],
+  [[userKeyID], true, {status: 'wallet-only', adoptable: true}],
+  [[firstAppKey], true, {status: 'needs-recovery', adoptable: false}],
+  // Wallet-only keys stay removable, but adoption needs the authorities.
+  [
+    [userKeyID],
+    false,
+    {status: 'wallet-only', adoptable: false, authorityControlled: false},
+  ],
 ])(
   'inspects storage keys %p and authority control %p without opening keys',
-  async (keys, controlled, status) => {
+  async (keys, controlled, expected) => {
     mockLoadIdentity.mockResolvedValue(identity(keys));
     mockInspectControl.mockResolvedValue(controlled);
 
     await expect(
       inspectAuthorizationStorageAccess({storageID, storageSystemID: systemID}),
-    ).resolves.toEqual({status});
+    ).resolves.toMatchObject(expected);
     expect(mockIndependent).not.toHaveBeenCalled();
     expect(mockWriteService).not.toHaveBeenCalled();
   },
 );
+
+test('an unreadable authority graph leaves wallet-only storage removable but not adoptable', async () => {
+  mockLoadIdentity.mockResolvedValue(identity([userKeyID]));
+  mockInspectControl.mockRejectedValue(new Error('Network unavailable'));
+  await expect(
+    inspectAuthorizationStorageAccess({storageID, storageSystemID: systemID}),
+  ).resolves.toMatchObject({status: 'wallet-only', adoptable: false});
+});
 
 test('propagates failed chain inspection so the UI can offer a retry', async () => {
   mockLoadIdentity.mockRejectedValueOnce(new Error('Network unavailable'));
@@ -774,10 +1098,10 @@ test('retained local storage can remove foreign keys after portable records are 
       changes: {primaryaddresses: [addr(userKeyID)]},
     }),
   ]);
-  expect(mockIndependent).toHaveBeenCalledWith(user, {
-    ...mockContext,
-    requireAuthorityControl: true,
-  });
+  expect(mockIndependent).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({requireAuthorityControl: true}),
+  );
 });
 
 test('local-only removal refuses an unrelated identity even if a job claims it', async () => {
@@ -842,6 +1166,34 @@ test('adds retained wallet-only storage with fresh control checks and no transac
   expect(mockRefreshWallet).toHaveBeenCalledWith('VRSC', mockContext);
   expect(mockSubmit).not.toHaveBeenCalled();
   expect(mockJob).toBeUndefined();
+});
+
+test('adding storage to the wallet still requires the complete authority closure', async () => {
+  retainLocalStorage();
+  mockLoadIdentity.mockResolvedValue(identity([userKeyID]));
+  refuseAuthorityControl();
+
+  await expect(
+    addAuthorizationStorageToWallet(user, {storageIDs: [storageID]}),
+  ).rejects.toThrow('Storage recovery is not independently controlled');
+  expect(mockIndependent).toHaveBeenCalledWith(
+    {identityID: storageID, systemID},
+    {...mockContext, requireAuthorityControl: true},
+  );
+  expect(mockLink).not.toHaveBeenCalled();
+  expect(mockWriteService).not.toHaveBeenCalled();
+});
+
+test('adding storage keeps the strict read of every owner', async () => {
+  retainLocalStorage();
+  mockLoadIdentity.mockResolvedValue(identity([userKeyID]));
+  mockLoadCredentials.mockRejectedValue(new Error('Authentication failed'));
+
+  await expect(
+    addAuthorizationStorageToWallet(user, {storageIDs: [storageID]}),
+  ).rejects.toThrow('Authentication failed');
+  expect(mockLoadCredentials).toHaveBeenCalledWith(user, mockContext);
+  expect(mockLink).not.toHaveBeenCalled();
 });
 
 test('adding storage never silently becomes a transaction when app keys remain', async () => {

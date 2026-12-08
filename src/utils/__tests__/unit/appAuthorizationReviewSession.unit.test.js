@@ -11,6 +11,8 @@ const mockScrollTo = jest.fn();
 const mockPrepareResponse = jest.fn();
 const mockDeliverResponse = jest.fn();
 const mockCancel = jest.fn();
+const mockCheckProgress = jest.fn();
+const mockRebuild = jest.fn();
 const mockCopy = jest.fn();
 let mockIdentities;
 
@@ -92,6 +94,8 @@ jest.mock('../../appAuthorization/workflow', () => ({
   prepareAuthorizationResponse: (...args) => mockPrepareResponse(...args),
   deliverAuthorizationResponse: (...args) => mockDeliverResponse(...args),
   cancelAuthorization: (...args) => mockCancel(...args),
+  checkAuthorizationProgress: (...args) => mockCheckProgress(...args),
+  rebuildAuthorizationSubmission: (...args) => mockRebuild(...args),
 }));
 jest.mock('../../appAuthorization/gift', () => ({
   loadAuthorizationGift: (...args) => mockLoadGift(...args),
@@ -246,9 +250,10 @@ beforeEach(() => {
         ...initialReview,
         selectedIdentity,
         status: 'cancelled',
-        canNotifyCancellation: !!selectedIdentity,
       };
     });
+  mockCheckProgress.mockReset().mockResolvedValue({});
+  mockRebuild.mockReset().mockResolvedValue({});
   mockLoadGift.mockReset().mockResolvedValue({
     identities: [],
     currencies: [],
@@ -469,9 +474,73 @@ it('keeps a pending authorization immutable and checks its single transaction', 
   expect(button('Choose identity')).toBeUndefined();
   expect(button('Add storage')).toBeUndefined();
   expect(view.root.findAllByType('ListItem')).toHaveLength(0);
+  // The explicit check may resend the saved bytes; it never approves anew.
   await act(async () => button('Check progress').props.onPress());
-  expect(mockReconcile).toHaveBeenCalledTimes(1);
+  expect(mockCheckProgress).toHaveBeenCalledTimes(1);
+  expect(mockCheckProgress.mock.calls[0][0]).toBe('saved-job');
   expect(mockApprove).not.toHaveBeenCalled();
+  expect(mockRebuild).not.toHaveBeenCalled();
+  expect(button('Done for now')).toBeDefined();
+  expect(button('Rebuild and resubmit')).toBeUndefined();
+});
+
+it('offers a confirmed rebuild while waiting and keeps Done for now', async () => {
+  mockLoadReview.mockResolvedValue({
+    ...initialReview,
+    status: 'waiting_for_grant_confirmation',
+    selectionsLocked: true,
+    canRebuildSubmission: true,
+    submissionError: 'Delivery of identity update abc is not confirmed.',
+  });
+  await mount();
+  expect(button('Done for now')).toBeDefined();
+  expect(button('Cancel request')).toBeDefined();
+  expect(textContent(view.root)).toContain('The last submission did not finish');
+  expect(textContent(view.root)).toContain('Delivery of identity update abc is not confirmed.');
+
+  act(() => button('Rebuild and resubmit').props.onPress());
+  expect(mockRebuild).not.toHaveBeenCalled();
+  const [title, explanation, actions] = Alert.alert.mock.calls.at(-1);
+  expect(title).toBe('Rebuild and resubmit?');
+  expect(explanation).toContain('earlier transaction may still confirm');
+  expect(explanation).toContain('no extra fee');
+  await act(async () =>
+    actions.find(action => action.text === 'Rebuild').onPress(),
+  );
+  expect(mockRebuild).toHaveBeenCalledTimes(1);
+  expect(mockRebuild.mock.calls[0][0]).toBe('saved-job');
+  expect(mockApprove).not.toHaveBeenCalled();
+});
+
+it('shows why a failed submission came back to review and reviews fees again', async () => {
+  mockLoadReview.mockResolvedValue({
+    ...initialReview,
+    selectedIdentity: {identityID: 'user', systemID: 'system'},
+    submissionError: 'bad-txns-inputs-spent',
+  });
+  await mount();
+  expect(textContent(view.root)).toContain('Nothing was sent');
+  expect(textContent(view.root)).toContain('bad-txns-inputs-spent');
+  expect(button('Rebuild and resubmit')).toBeUndefined();
+  expect(button('Review fees')).toBeDefined();
+  expect(button('Cancel request')).toBeDefined();
+});
+
+it('reloads the saved stage when a submission fails after changing the job', async () => {
+  await mount();
+  mockApprove.mockRejectedValueOnce(
+    Object.assign(new Error('The node rejected the transaction.'), {
+      authorizationReceiptDiscarded: true,
+    }),
+  );
+  mockLoadReview.mockResolvedValue({
+    ...initialReview,
+    submissionError: 'The node rejected the transaction.',
+  });
+  await act(async () => button('Review fees').props.onPress());
+  expect(mockLoadReview).toHaveBeenCalledTimes(2);
+  expect(textContent(view.root)).toContain('Nothing was sent');
+  expect(button('Review fees')).toBeDefined();
 });
 
 it('rechecks the experimental setting at the asynchronous execution boundary', async () => {
@@ -597,23 +666,29 @@ it('allows local cancellation and Done after experimental requests are disabled'
   });
 });
 
-it.each(['signing', 'delivery'])(
-  'keeps cancellation and Done available after response %s fails',
-  async phase => {
-    await mount();
-    await cancelRequest();
-    (phase === 'signing'
-      ? mockPrepareResponse
-      : mockDeliverResponse
-    ).mockRejectedValue(new Error('Unable to notify the app.'));
-    await act(async () => button('Notify app').props.onPress());
-    expect(button('Done')).toBeDefined();
-    expect(button('Cancel request')).toBeUndefined();
-    expect(button('Review fees')).toBeUndefined();
-    expect(textContent(view.root)).toContain('This request is cancelled.');
-    expect(textContent(view.root)).toContain('Unable to notify the app.');
-  },
-);
+it.each([
+  'received',
+  'gift_review',
+  'ready_for_authorization',
+  'waiting_for_storage_confirmation',
+  'waiting_for_grant_confirmation',
+  'response_ready',
+  'expired',
+])('cancels a %s request locally and never offers to notify the app', async status => {
+  mockLoadReview.mockResolvedValue({...initialReview, status});
+  await mount();
+  await cancelRequest();
+  expect(mockCancel).toHaveBeenCalledTimes(1);
+  expect(button('Done')).toBeDefined();
+  expect(button('Cancel request')).toBeUndefined();
+  expect(button('Notify app')).toBeUndefined();
+  expect(button('Notify app again')).toBeUndefined();
+  expect(button('Copy response')).toBeUndefined();
+  expect(textContent(view.root)).toContain('This request is cancelled.');
+  expect(mockPrepareResponse).not.toHaveBeenCalled();
+  expect(mockDeliverResponse).not.toHaveBeenCalled();
+  expect(mockReconcile).not.toHaveBeenCalled();
+});
 
 it('opens an already cancelled request offline without reconciling its pending gift', async () => {
   mockLoadReview.mockResolvedValue({
@@ -883,6 +958,44 @@ it('blocks a funded storage offer and enables fee review after choosing an empty
   selectIdentity('Storage identity', 'empty');
   await act(async () => {});
   expect(button('Review fees').props.disabled).toBe(false);
+});
+
+it.each([
+  ['skips the empty-storage check for funded storage this app already shares', true],
+  ['still requires existing storage to be empty when the app holds no key there', false],
+])('%s', async (_label, alreadyShared) => {
+  mockLoadReview.mockResolvedValue({...initialReview, requiresSharedStorage: true});
+  mockLoadStorageSelection.mockResolvedValue({
+    recoveryID: 'user',
+    unavailable: new Set(),
+    bindings: [{
+      storageIdentity: 'existing-storage',
+      revocationIdentity: 'user',
+      recoveryIdentity: 'user',
+      ...(alreadyShared ? {alreadyShared: true} : {}),
+    }],
+  });
+  mockCheckStorageBalance.mockRejectedValue(
+    new Error('Choose an empty storage identity. existing-storage has funds.'),
+  );
+  await mount();
+  await act(async () => {});
+
+  if (alreadyShared) {
+    expect(mockCheckStorageBalance).not.toHaveBeenCalled();
+    expect(textContent(view.root)).not.toContain('Choose an empty storage identity.');
+    expect(button('Review fees').props.disabled).toBe(false);
+    await act(async () => button('Review fees').props.onPress());
+    expect(mockApprove.mock.calls[0][1].storageBindings).toEqual([
+      expect.objectContaining({storageIdentity: 'existing-storage'}),
+    ]);
+  } else {
+    expect(mockCheckStorageBalance).toHaveBeenCalledWith(
+      'system', 'existing-storage', expect.any(Object),
+    );
+    expect(textContent(view.root)).toContain('Choose an empty storage identity.');
+    expect(button('Review fees').props.disabled).toBe(true);
+  }
 });
 
 it('requires complete roles after opting in and permits opting back out', async () => {
@@ -1604,7 +1717,7 @@ it('ignores a job publication belonging to a different profile', async () => {
   expect(button('Review fees')).toBeDefined();
 });
 
-it.each(['complete', 'cancelled'])(
+it.each(['complete'])(
   'can resend a %s response without preparing or approving it again',
   async status => {
     mockLoadReview.mockResolvedValue({
@@ -1613,7 +1726,6 @@ it.each(['complete', 'cancelled'])(
       grantConfirmed: status === 'complete',
       hasResponseDestination: true,
       canRetryResponse: true,
-      canNotifyCancellation: false,
     });
     await mount();
     expect(button('Done')).toBeDefined();
@@ -1705,8 +1817,9 @@ it('checks a pending transaction without starting another approval', async () =>
   });
   await mount();
   await act(async () => button('Check progress').props.onPress());
-  expect(mockReconcile).toHaveBeenCalledTimes(1);
+  expect(mockCheckProgress).toHaveBeenCalledTimes(1);
   expect(mockApprove).not.toHaveBeenCalled();
+  expect(mockRebuild).not.toHaveBeenCalled();
   expect(mockPrepareResponse).not.toHaveBeenCalled();
 });
 

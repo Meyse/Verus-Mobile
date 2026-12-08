@@ -26,3 +26,7 @@ export const STORAGE_ACCESS_STATE = Object.freeze({
 export const IDENTITY_SIGNATURE_VERSION = 2;
 export const IDENTITY_SIGNATURE_HEADER_BYTES = 7;
 export const IDENTITY_COMPACT_SIGNATURE_BYTES = 66;
+
+// A rebuild keeps the transactions it replaced until they expire, so a late
+// confirmation of any of them is still recognised. Further rebuilds wait.
+export const MAX_SUPERSEDED_TRANSACTIONS = 3;

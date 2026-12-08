@@ -9,6 +9,9 @@
   - 2026-03-11: Clarified that the surfaced txid belongs to the identity update transaction .
   - 2026-04-08: Reintroduced a guarded cancel escape hatch after a POST response URI
   fails so users can leave the screen after at least one delivery attempt.
+  - 2026-12-08: Cancel is also available after any completion error and while a
+  signed response waits for manual copy. Every release of a response signed
+  under a delegate's grant rechecks that grant first.
 */
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Platform, SafeAreaView, View, TouchableOpacity, Clipboard } from 'react-native';
@@ -47,7 +50,7 @@ import {deliverGenericResponse, getGenericResponseUri, isPostResponseUri, isRedi
 import {assertAppEncryptionSystem} from '../../../utils/appAuthorization/channelScope';
 import {
   assertAppEncryptionAuthorization,
-  assertPreparedAppEncryptionGrant,
+  assertDelegatedResponseRelease,
   getStorageLoginResponse,
 } from '../../../utils/deeplink/validator/appEncryptionAuthorization';
 import {loadDelegatedResponse} from '../../../utils/appAuthorization/delegatedOperations';
@@ -66,12 +69,16 @@ const checkResponseRelease = async (request, user, restored, context, storageDig
     if (!current.toSha256().equals(storageDigest)) {
       throw new Error('The authorized storage identities changed. Reopen the sign-in request.');
     }
-  } else if (request.hasAppOrDelegatorID() && assertAppEncryptionSystem(request, user)) {
-    // Delegated signing saves the response before returning. Wallet-controlled
-    // requests also support encryption, but have no saved delegated operation.
+  } else if (request.hasAppOrDelegatorID()) {
+    // Signing under a delegate's grant saves the response before returning it,
+    // whatever the request's detail types. A saved response therefore marks a
+    // delegated operation: recheck its grant and the request's signers before
+    // every release, including re-delivery after the request has expired.
     if (restored || await loadDelegatedResponse(request, user, context)) {
-      await assertPreparedAppEncryptionGrant(request, user, context);
-    } else {
+      await assertDelegatedResponseRelease(request, user, context);
+    } else if (assertAppEncryptionSystem(request, user)) {
+      // Wallet-controlled requests also support encryption, but have no saved
+      // delegated operation.
       await assertAppEncryptionAuthorization(request, user, context);
     }
   }
@@ -93,6 +100,7 @@ const GenericRequestComplete = props => {
   const dispatch = useDispatch();
   const [loading, setLoading] = useState(false);
   const [postFailed, setPostFailed] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [txidCopied, setTxidCopied] = useState(false);
   const [manualResponse, setManualResponse] = useState(null);
   const [responseCopied, setResponseCopied] = useState(false);
@@ -118,13 +126,14 @@ const GenericRequestComplete = props => {
     pending.current = null;
     setLoading(false);
     setPostFailed(false);
+    setFailed(false);
     setManualResponse(null);
     setResponseCopied(false);
     return () => { mounted.current = false; };
   }, [source]);
 
-  const completeRequest = () => {
-    if (!isCurrent()) return;
+  const completeRequest = (leaveStale = false) => {
+    if (!isCurrent() && !leaveStale) return;
     const resetAction = CommonActions.reset({
       index: 0,
       routes: [{name: signedIn ? 'SignedInStack' : 'SignedOutStack'}],
@@ -237,8 +246,15 @@ const GenericRequestComplete = props => {
       { cancelable: true }
     );
 
-    if (shouldCancel) {
-      completeRequest();
+    // Leave exactly as a finished request does. A stale screen that is still
+    // mounted may also leave; the reset action is bound to this request's ID.
+    if (
+      shouldCancel &&
+      mounted.current &&
+      currentSource.current === source &&
+      !pending.current
+    ) {
+      completeRequest(true);
     }
   };
 
@@ -383,7 +399,14 @@ const GenericRequestComplete = props => {
       await markSavedPendingRequestComplete();
       assertActive();
     } catch (e) {
-      if (!isCurrent() || e.code === 'SESSION_CHANGED') return;
+      const stillShown = mounted.current && currentSource.current === source;
+      // Never strand a mounted screen on its spinner; Cancel stays available.
+      if (stillShown) {
+        setLoading(false);
+        setFailed(true);
+      }
+      // A closed, replaced or signed-out request reports nothing further.
+      if (!isCurrent()) return;
       if (e?.isResponsePostError) {
         setPostFailed(true);
       }
@@ -476,7 +499,7 @@ const GenericRequestComplete = props => {
             </Button>
           </View>
         )}
-        {postFailed && (
+        {(postFailed || failed || manualResponse) && (
           <View style={styles.ctaCol}>
             <Button
               mode="outlined"

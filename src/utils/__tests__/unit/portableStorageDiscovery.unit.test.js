@@ -325,16 +325,32 @@ test('does not refresh a known mainnet storage identity because its address has 
   expect(mockRefreshWallet).not.toHaveBeenCalled();
 });
 
+test('skips and flags a user-as-storage record while still classifying the rest', async () => {
+  const other = relationship();
+  other.binding.record.data.relationshipIndex = 1;
+  other.binding.record.data.storageID = otherStorageID;
+  mockView.storageBindings[0].record.data.storageID = user.identityID;
+  mockView.storageBindings.push(other.binding);
+
+  const listed = await listAuthorizationStorageAccess(user, context);
+
+  expect(listed.map(item => item.storageID)).toEqual([otherStorageID]);
+  expect(listed.problems).toEqual([
+    expect.objectContaining({
+      message: expect.stringContaining('selected identity and network'),
+    }),
+  ]);
+  expect(mockMarkStorage).toHaveBeenCalledTimes(1);
+  expect(mockMarkStorage.mock.calls[0][0]).toBe(otherStorageID);
+});
+
 test.each([
   'view-source',
   'record-source',
-  'user-as-storage',
 ])('rejects %s before changing wallet classification', async mismatch => {
   if (mismatch === 'view-source') mockView.source.identityID = otherUserID;
   if (mismatch === 'record-source')
     mockView.storageBindings[0].source.identityID = otherUserID;
-  if (mismatch === 'user-as-storage')
-    mockView.storageBindings[0].record.data.storageID = user.identityID;
 
   await expect(listAuthorizationStorageAccess(user, context)).rejects.toThrow(
     'selected identity and network',
@@ -366,7 +382,7 @@ test('an orphaned binding without a system resolves to the network root', async 
 });
 
 test.each(['malformed', 'conflicting'])(
-  'rejects %s bindings without partial classification',
+  'lists around %s bindings without classifying anything from them',
   async kind => {
     if (kind === 'malformed') {
       delete mockView.storageBindings[0].record.data.storageID;
@@ -376,9 +392,16 @@ test.each(['malformed', 'conflicting'])(
       mockView.storageBindings.push(conflict.binding);
     }
 
-    await expect(
-      listAuthorizationStorageAccess(user, context),
-    ).rejects.toThrow();
+    const listed = await listAuthorizationStorageAccess(user, context);
+
+    // The malformed record is omitted. Both contradictory copies are shown,
+    // flagged, so either storage identity can still be taken back.
+    expect(listed.map(item => item.storageID).sort()).toEqual(
+      kind === 'malformed' ? [] : [storageID, otherStorageID].sort(),
+    );
+    expect(listed.every(item => item.recordProblem)).toBe(true);
+    expect(listed.problems).toHaveLength(1);
+    // A bad record never changes local wallet links.
     expect(mockMarkStorage).not.toHaveBeenCalled();
     expect(mockRefreshWallet).not.toHaveBeenCalled();
   },

@@ -20,9 +20,6 @@ jest.mock('../../api/channels/electrum/callCreators', () => ({
 
 jest.mock('../../auth/authBox', () => ({requestPrivKey: jest.fn()}));
 jest.mock('../../../actions/actionCreators', () => ({saveBlockHeader: jest.fn()}));
-jest.mock('../../../actions/actions/services/dispatchers/services', () => ({
-  modifyServiceStoredDataForUser: async change => change({}),
-}));
 jest.mock('../../../store/index', () => ({
   getState: () => ({
     headers: {headers: {}},

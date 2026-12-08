@@ -19,13 +19,11 @@ import { selectAddressBlocklist } from "../../../../selectors/settings";
 import { addressIsBlocked } from "../../../../utils/addressBlocklist";
 import { useObjectSelector } from "../../../../hooks/useObjectSelector";
 import {showFundRawTransactionErrorAlert} from '../../../../utils/vrpc/fundRawTransactionError';
-import {reviewPendingElectrumPayment, reviewPendingVrpcPayment} from '../../confirmPendingPaymentRetry';
 
 const TraditionalCryptoSendForm = ({ setLoading, setModalHeight, updateSendFormData, navigation }) => {
   const { height } = Dimensions.get("window");
   const [amountFiat, setAmountFiat] = useState(false);
   const sendModal = useObjectSelector(state => state.sendModal);
-  const activeAccount = useSelector(state => state.authentication.activeAccount);
   const addressBlocklist = useObjectSelector(selectAddressBlocklist);
   const balances = useObjectSelector(state => {
     const chainTicker = state.sendModal.coinObj.id;
@@ -181,25 +179,19 @@ const TraditionalCryptoSendForm = ({ setLoading, setModalHeight, updateSendFormD
   };
 
   const submitData = async () => {
+    if (formHasError()) return;
+
     setLoading(true);
 
     const { subWallet, coinObj, data } = sendModal;
     const channel = subWallet.api_channels[API_SEND]
     const address = data[SEND_MODAL_TO_ADDRESS_FIELD];
+    const amount = getProcessedAmount()
     const memo = data[SEND_MODAL_MEMO_FIELD];
 
     let tradCryptoFees;
 
     try {
-      // Check the previous payment first. Its inputs may already be spent and its
-      // amount may exceed the balance shown after a restart.
-      const handledPrevious = channel.split('.')[0] === ELECTRUM
-        ? await reviewPendingElectrumPayment(coinObj, activeAccount)
-        : await reviewPendingVrpcPayment(activeAccount.accountHash, channel);
-      if (handledPrevious) return;
-
-      if (formHasError()) return;
-
       if (FEE_CALCULATORS[coinObj.id] && FEE_CALCULATORS[coinObj.id][channel]) {
         const feeData = FEE_CALCULATORS[coinObj.id][channel];
 
@@ -217,7 +209,7 @@ const TraditionalCryptoSendForm = ({ setLoading, setModalHeight, updateSendFormD
         coinObj,
         channel,
         address,
-        BigNumber(truncateDecimal(getProcessedAmount(), coinObj.decimals)),
+        BigNumber(truncateDecimal(amount, coinObj.decimals)),
         memo,
         tradCryptoFees,
         true
@@ -234,9 +226,9 @@ const TraditionalCryptoSendForm = ({ setLoading, setModalHeight, updateSendFormD
       if (!showFundRawTransactionErrorAlert(e)) {
         Alert.alert("Error", e.message);
       }
-    } finally {
-      setLoading(false);
     }
+
+    setLoading(false);
   };
 
   const maxAmount = () => {

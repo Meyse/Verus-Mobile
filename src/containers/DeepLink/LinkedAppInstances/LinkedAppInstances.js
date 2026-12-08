@@ -33,7 +33,10 @@ import {
   AUTHORIZATION_STATUS,
 } from '../../../utils/appAuthorization/jobs';
 import {loadConnectedApps} from '../../../utils/appAuthorization/connectedApps';
-import {revokeAuthorization} from '../../../utils/appAuthorization/workflow';
+import {
+  cancelAuthorization,
+  revokeAuthorization,
+} from '../../../utils/appAuthorization/workflow';
 import {
   addAuthorizationStorageToWallet,
   removeAuthorizationStorageAccess,
@@ -208,10 +211,13 @@ export default function LinkedAppInstances({navigation}) {
   }, [load, inventoryKey]);
 
   useEffect(() => {
+    // A cancelled removal stops waiting, like one that completed or expired.
     const finishedWaiting = Object.keys(pending).filter(key =>
-      [AUTHORIZATION_STATUS.COMPLETE, AUTHORIZATION_STATUS.READY].includes(
-        jobs?.[pending[key]]?.status,
-      ),
+      [
+        AUTHORIZATION_STATUS.COMPLETE,
+        AUTHORIZATION_STATUS.READY,
+        AUTHORIZATION_STATUS.CANCELLED,
+      ].includes(jobs?.[pending[key]]?.status),
     );
     if (!finishedWaiting.length) return;
     setPending(previous =>
@@ -245,10 +251,17 @@ export default function LinkedAppInstances({navigation}) {
       if (result.pending) {
         setPending(previous => ({...previous, [key]: result.jobId}));
         setMessage(
-          'Removal submitted. You can leave this screen while it confirms. Refresh to check its status.',
+          [
+            'Removal submitted. You can leave this screen while it confirms. Refresh to check its status.',
+            ...(result.warnings || []),
+          ].join('\n\n'),
         );
       } else {
-        setMessage(completedMessage);
+        setMessage(
+          typeof completedMessage === 'function'
+            ? completedMessage(result)
+            : completedMessage,
+        );
       }
       submitted = true;
     } catch (failure) {
@@ -257,11 +270,17 @@ export default function LinkedAppInstances({navigation}) {
         viewSession.current === sessionKey &&
         failure.code !== 'SESSION_CHANGED'
       ) {
-        setError({
-          message:
-            failure.message ||
-            'Unable to update app access. Please refresh and try again.',
-        });
+        if (failure.code === 'AUTHORIZATION_FEES_DECLINED') {
+          // Declining the fee is the user's own decision, not a failure. The
+          // unsent removal is already discarded, so nothing is left pending.
+          setMessage('Removal cancelled. Nothing was sent.');
+        } else {
+          setError({
+            message:
+              failure.message ||
+              'Unable to update app access. Please refresh and try again.',
+          });
+        }
       }
     } finally {
       if (busy.current === context) {
@@ -272,6 +291,51 @@ export default function LinkedAppInstances({navigation}) {
           // cannot clear the busy state of an inventory read already in flight.
           if (submitted) void load();
         }
+      }
+    }
+  };
+
+  // Removals this wallet is still following: submitted and unconfirmed, or
+  // expired and waiting for a new fee review. Each can be cancelled here.
+  const accountHash = useSelector(
+    state => state.authentication.activeAccount?.accountHash,
+  );
+  const openRemovals = useMemo(
+    () =>
+      Object.values(jobs || {}).filter(
+        job =>
+          job.kind === 'removal' &&
+          (!job.accountHash || job.accountHash === accountHash) &&
+          [
+            AUTHORIZATION_STATUS.READY,
+            AUTHORIZATION_STATUS.WAITING_FOR_REMOVAL,
+          ].includes(job.status),
+      ),
+    [jobs, accountHash],
+  );
+
+  // Cancelling is one local write. It never signs or sends anything, and it
+  // does not wait for a running inventory read or removal to finish.
+  const cancelRemoval = async jobId => {
+    try {
+      assertAuthorizationContext(context);
+      await cancelAuthorization(jobId, null, context);
+      assertAuthorizationContext(context);
+      setPending(previous =>
+        Object.fromEntries(
+          Object.entries(previous).filter(([, id]) => id !== jobId),
+        ),
+      );
+      setMessage(
+        'Removal cancelled in this wallet. A transaction already sent to the network can still confirm.',
+      );
+    } catch (failure) {
+      if (
+        mounted.current &&
+        viewSession.current === sessionKey &&
+        failure.code !== 'SESSION_CHANGED'
+      ) {
+        setError({message: failure.message || 'Unable to cancel the removal.'});
       }
     }
   };
@@ -339,7 +403,13 @@ export default function LinkedAppInstances({navigation}) {
                   storageSelection(storage),
                   storageActionOptions(context, storage),
                 ),
-              'App access is removed. The identity is now linked to your wallet.',
+              result =>
+                [
+                  result.linked === false
+                    ? 'App access is removed. The identity was not added to your wallet.'
+                    : 'App access is removed. The identity is now linked to your wallet.',
+                  ...(result.warnings || []),
+                ].join('\n\n'),
             ),
         },
       ],
@@ -442,6 +512,8 @@ export default function LinkedAppInstances({navigation}) {
     error,
     message,
     pending,
+    openRemovals,
+    cancelRemoval,
     actionsDisabled: !!activity || !!error?.blocksRemoval,
     refresh: () => load(true),
     removeInstance,
@@ -498,7 +570,8 @@ export default function LinkedAppInstances({navigation}) {
 
 /** Reuse registration's errors, scroll-to-error behavior and pull-to-refresh. */
 function ManagementPage({children}) {
-  const {activity, error, message, refresh} = useContext(ManagementContext);
+  const {activity, error, message, refresh, openRemovals, cancelRemoval} =
+    useContext(ManagementContext);
   return (
     <SafeAreaView style={styles.root}>
       <AuthorizationPage
@@ -527,6 +600,30 @@ function ManagementPage({children}) {
             </Text>
           </View>
         )}
+        {openRemovals.map(job => {
+          const expired = job.status === AUTHORIZATION_STATUS.READY;
+          return (
+            <View key={job.id} style={registrationStyles.notice}>
+              <Text style={registrationStyles.subtitle}>
+                {expired
+                  ? 'Access removal not completed'
+                  : 'Access removal waiting for confirmation'}
+              </Text>
+              <Text style={registrationStyles.body}>
+                {expired
+                  ? 'Its transaction expired before it confirmed. Choose the same removal again to review a new fee, or cancel it.'
+                  : 'You can leave this screen while it confirms. Cancelling stops tracking it here; a transaction already sent can still confirm.'}
+              </Text>
+              <Button
+                mode="outlined"
+                contentStyle={styles.buttonContent}
+                accessibilityLabel="Cancel this access removal"
+                onPress={() => cancelRemoval(job.id)}>
+                Cancel removal
+              </Button>
+            </View>
+          );
+        })}
         {children}
         {(error || message) && (
           <Button
@@ -815,7 +912,10 @@ function ConnectedAppStorage({route}) {
               storage.status === STORAGE_ACCESS_STATE.UNAVAILABLE;
             const hasOwner = storage.users.length > 0;
             const canAdd =
-              hasOwner && walletOnly && storage.hasCredentials === false;
+              hasOwner &&
+              walletOnly &&
+              storage.hasCredentials === false &&
+              storage.adoptable !== false;
             const canRemove =
               hasOwner && (shared || (walletOnly && storage.hasCredentials));
             const needsManagement = !canAdd && !canRemove;
@@ -840,6 +940,9 @@ function ConnectedAppStorage({route}) {
                     ? 'Only your wallet can sign for this identity. Remove the remaining app records to add it to your wallet.'
                     : 'Other keys can still sign for this identity, even if its app approval was revoked. Remove app access to take full ownership and add it to your wallet.'}
                 </Text>
+                {!!storage.removalWarning && (
+                  <Text style={registrationStyles.body}>{storage.removalWarning}</Text>
+                )}
                 {!!storage.partialAuthorizationJobIds?.length && (canAdd || canRemove) && (
                   <Text style={registrationStyles.body}>{partialStorageNotice}</Text>
                 )}

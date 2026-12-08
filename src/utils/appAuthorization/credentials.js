@@ -159,11 +159,21 @@ export const assertAuthorizationCredentialsCurrent = async (
 /**
  * Load one complete, removal-aware self-encrypted bucket. Cache only decoded
  * values at the exact U revision and active block; never merge height windows.
+ *
+ * The default read is strict: any stored value that cannot be decoded rejects
+ * the whole view, so a partial bucket can never authorize a request. Listing
+ * and removal may pass `{tolerateUnreadable: true}` as the third argument.
+ * That read omits each undecodable stored value, reports it in
+ * `view.unreadable` and never shares its partial result with a strict read.
+ * A tolerant view is only for display and for removing the exact stored
+ * values it did decode; it must not be used to authorize anything.
  */
 export const loadAuthorizationCredentials = async (
   user,
   requestContext = {},
+  {tolerateUnreadable = false} = {},
 ) => {
+  const tolerant = tolerateUnreadable === true;
   ensureSessionSubscription();
   const context = authorizationContext(requestContext, user);
   const source = authorizationSource(user.systemID, context);
@@ -177,7 +187,15 @@ export const loadAuthorizationCredentials = async (
   // reopening the self channel. No derived viewing/spending key is cached.
   const cacheKey =
     endpoint && JSON.stringify([sessionFingerprint(), endpoint, user]);
-  const previous = cacheKey && cache.get(cacheKey);
+  // A partial read has its own entry. A strict read never looks at it, so an
+  // omitted value can never be mistaken for a complete bucket.
+  const partialKey = cacheKey && tolerant ? `${cacheKey}:partial` : null;
+  const saved = [cacheKey, partialKey]
+    .map(key => key && cache.get(key))
+    .filter(Boolean);
+  const previous =
+    saved.find(entry => sameRevision(current, entry.snapshot.revision)) ||
+    saved[0];
   const unchanged =
     previous && sameRevision(current, previous.snapshot.revision);
   let snapshot = unchanged ? previous.snapshot : null;
@@ -185,16 +203,30 @@ export const loadAuthorizationCredentials = async (
   let outerKey = unchanged ? previous.outerKey : null;
   let keys;
   let decrypted = new Map(previous?.decrypted || []);
+  // Stored values this wallet could not turn into exact bytes. Only a
+  // tolerant read can have any.
+  let undecoded = unchanged ? previous.undecoded || [] : [];
+  const unreadable = [];
+  const selfChannel = async () => {
+    if (!keys) {
+      keys = await deriveCredentialSelfChannel(
+        user.systemID,
+        current,
+        source.coin,
+        context,
+      );
+      context.assertActive();
+      if (outerKey && keys.outerKey !== outerKey) {
+        throw new Error(
+          'Authorization content changed while being read. Review the request again.',
+        );
+      }
+    }
+    return keys;
+  };
 
   if (!snapshot) {
-    keys = await deriveCredentialSelfChannel(
-      user.systemID,
-      current,
-      source.coin,
-      context,
-    );
-    context.assertActive();
-    outerKey = keys.outerKey;
+    outerKey = (await selfChannel()).outerKey;
     snapshot = await loadCurrentIdentityContent(source, user, outerKey);
     context.assertActive();
     const raw = snapshot.revision.identity.contentmultimap[outerKey];
@@ -206,38 +238,65 @@ export const loadAuthorizationCredentials = async (
     }
 
     let size = 0;
-    members = entries.map(entry => {
-      const bytes = storedBytes(entry);
+    members = [];
+    undecoded = [];
+    entries.forEach((entry, index) => {
+      let bytes;
+      try {
+        bytes = storedBytes(entry);
+      } catch (error) {
+        if (!tolerant) throw error;
+        // Without exact bytes there is no removal hash for this value either.
+        undecoded.push({index, stage: 'encoding', reason: error.message});
+        return;
+      }
       size += bytes.length;
       if (size > MAX_AUTHORIZATION_BUCKET_BYTES) {
         throw new Error(
           'The encrypted credential bucket exceeds this wallet’s supported size.',
         );
       }
-      return bytes.toString('hex');
+      members.push(bytes.toString('hex'));
     });
   }
+  unreadable.push(...undecoded);
 
   for (let index = 0; index < members.length; index++) {
     context.assertActive();
     const hex = members[index];
     if (!decrypted.has(hex)) {
-      const credentials = await decryptAuthorizationCredentialValue(
-        Buffer.from(hex, 'hex'),
-        keys.ivk,
-        context.assertActive,
-      );
-      decrypted.set(
-        hex,
-        credentials.map(credential => credential.toBuffer().toString('hex')),
-      );
+      try {
+        const credentials = await decryptAuthorizationCredentialValue(
+          Buffer.from(hex, 'hex'),
+          (await selfChannel()).ivk,
+          context.assertActive,
+        );
+        decrypted.set(
+          hex,
+          credentials.map(credential => credential.toBuffer().toString('hex')),
+        );
+      } catch (error) {
+        context.assertActive();
+        if (!tolerant || error.code === 'SESSION_CHANGED') throw error;
+        // A failed value is never remembered as decrypted, so every later
+        // read tries it again and a strict read still rejects it.
+        unreadable.push({
+          stage: 'decryption',
+          storedValue: hex,
+          reason: error.message || 'The stored value could not be decrypted.',
+        });
+      }
     }
     context.onProgress?.({completed: index + 1, total: members.length});
   }
 
   // Drop deleted ciphertext from both membership and the decryption cache.
-  decrypted = new Map(members.map(hex => [hex, decrypted.get(hex)]));
-  const entries = members.flatMap(hex =>
+  decrypted = new Map(
+    members
+      .filter(hex => decrypted.has(hex))
+      .map(hex => [hex, decrypted.get(hex)]),
+  );
+  const entriesOf = hex =>
     decrypted.get(hex).map(credential => ({
       credential: Buffer.from(credential, 'hex'),
       source: {
@@ -245,9 +304,31 @@ export const loadAuthorizationCredentials = async (
         outerKey,
         storedValue: Buffer.from(hex, 'hex'),
       },
-    })),
-  );
-  const records = decodeAppAuthorizationRecords(entries);
+    }));
+  let entries = [...decrypted.keys()].flatMap(entriesOf);
+  let records;
+  try {
+    records = decodeAppAuthorizationRecords(entries);
+  } catch (error) {
+    if (!tolerant) throw error;
+    // Decode one stored value at a time. A malformed value is omitted whole,
+    // so none of its contents can appear as a usable record.
+    entries = [];
+    records = [];
+    for (const hex of decrypted.keys()) {
+      const group = entriesOf(hex);
+      try {
+        records.push(...decodeAppAuthorizationRecords(group));
+        entries.push(...group);
+      } catch (failure) {
+        unreadable.push({
+          stage: 'record',
+          storedValue: hex,
+          reason: failure.message || 'The stored record is malformed.',
+        });
+      }
+    }
+  }
   // Identity labels and lookup indexes are derived metadata, not extra fields
   // in the persisted grant. Keep unreadable grants removable and let other
   // complete authorizations remain usable if one historical lookup fails.
@@ -291,17 +372,30 @@ export const loadAuthorizationCredentials = async (
     identity = await assertSnapshotCurrent(source, user, snapshot, context);
   } catch (error) {
     if (cacheKey) cache.delete(cacheKey);
+    if (partialKey) cache.delete(partialKey);
     throw error;
   }
 
-  if (cacheKey) {
+  // Only a read in which every stored value was decrypted may serve a strict
+  // read later. Record decoding runs again on every load in either mode.
+  const complete =
+    !undecoded.length && members.every(hex => decrypted.has(hex));
+  const writeKey = complete ? cacheKey : partialKey;
+  if (writeKey) {
     if (
       cache.size >= MAX_CACHED_AUTHORIZATION_IDENTITIES &&
-      !cache.has(cacheKey)
+      !cache.has(writeKey)
     ) {
       cache.delete(cache.keys().next().value);
     }
-    cache.set(cacheKey, {snapshot, members, decrypted, outerKey});
+    cache.set(writeKey, {
+      snapshot,
+      members,
+      decrypted,
+      outerKey,
+      ...(complete ? {} : {undecoded}),
+    });
+    if (complete && partialKey) cache.delete(partialKey);
   }
 
   const view = {
@@ -311,6 +405,8 @@ export const loadAuthorizationCredentials = async (
     outerKey,
     entries,
     records,
+    // Always empty for a strict read, which rejects instead of omitting.
+    unreadable,
     grants: records.filter(
       ({record}) => record instanceof AuthorizationCredential,
     ),

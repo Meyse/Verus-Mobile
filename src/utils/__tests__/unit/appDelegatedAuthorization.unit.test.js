@@ -39,6 +39,7 @@ import {
 } from 'verus-typescript-primitives';
 import {
   assertAppEncryptionAuthorization,
+  assertDelegatedResponseRelease,
   getStorageLoginResponse,
   assertPreparedAppEncryptionGrant,
   assertSignedRequestAuthorization,
@@ -268,6 +269,8 @@ beforeEach(() => {
     JSON.parse(JSON.stringify(mockServiceData)),
   );
   mockState = {
+    // Delegated grants are only honoured with Experimental deeplinks on.
+    settings: {generalWalletSettings: {enableExperimentalGenericRequests: true}},
     authentication: {
       sessionEpoch: 1,
       signedIn: true,
@@ -396,6 +399,71 @@ it.each(['delegate', 'app'])('withholds a prepared key when the %s signing autho
 
   await expect(assertPreparedAppEncryptionGrant(request, user, {}))
     .rejects.toThrow(/no current app approval/i);
+});
+
+describe('release of a saved delegated response', () => {
+  const NOT_AUTHORIZED = 'This app instance is no longer authorized. The saved response was not sent.';
+  // A delegated request with no encryption detail and no storage lookup.
+  const paymentRequest = () => signedRequest([retainedKey], [], undefined, invoice());
+
+  it('releases while the grant exists, including after the request expires', async () => {
+    const request = paymentRequest();
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 2 * 60 * 60 * 1000);
+    await expect(assertDelegatedResponseRelease(request, user, {}))
+      .resolves.toEqual(mockRecords[0].record);
+  });
+
+  it('blocks once the app instance is revoked', async () => {
+    mockRecords = [];
+    await expect(assertDelegatedResponseRelease(paymentRequest(), user, {}))
+      .rejects.toMatchObject({message: NOT_AUTHORIZED, code: 'APP_INSTANCE_NOT_AUTHORIZED'});
+  });
+
+  it.each(['delegate', 'app'])('blocks when the %s signing authority no longer covers the request', async who => {
+    if (who === 'delegate') mockCurrent = revision(delegateID, [addedKey], '22'.repeat(32), 110);
+    else mockApp = revision(appID, [userKey], '33'.repeat(32), 110);
+    await expect(assertDelegatedResponseRelease(paymentRequest(), user, {})).rejects.toThrow(NOT_AUTHORIZED);
+  });
+
+  it('blocks a rescanned request whose signature was not produced by the approved delegate keys', async () => {
+    // Same bytes, signed by a key outside the delegate's authority.
+    await expect(
+      assertDelegatedResponseRelease(signedRequest([userKey], [], undefined, invoice()), user, {}),
+    ).rejects.toThrow(NOT_AUTHORIZED);
+  });
+
+  it('blocks another user and any delegated release while experimental requests are disabled', async () => {
+    await expect(assertDelegatedResponseRelease(paymentRequest(), {...user, identityID: appID}, {}))
+      .rejects.toThrow();
+    await expect(assertDelegatedResponseRelease(paymentRequest(), null, {})).rejects.toThrow(NOT_AUTHORIZED);
+
+    mockState.settings.generalWalletSettings.enableExperimentalGenericRequests = false;
+    await expect(assertDelegatedResponseRelease(paymentRequest(), user, {}))
+      .rejects.toThrow(/experimental and disabled/);
+  });
+});
+
+describe('delegated grants with experimental requests disabled', () => {
+  beforeEach(() => {
+    mockState.settings.generalWalletSettings.enableExperimentalGenericRequests = false;
+  });
+
+  it.each([
+    ['authentication', () => signedRequest([retainedKey], [], undefined, invoice())],
+    ['invoice-only', () => signedRequest([retainedKey], null, undefined, invoice())],
+    ['storage login', () => signedStorageLogin()],
+  ])('does not honour a delegated %s request through a grant', async (_, build) => {
+    const request = build();
+    await expect(assertSignedRequestAuthorization(request)).rejects.toThrow(/experimental and disabled/);
+    await expect(assertSignedRequestAuthorization(request, {}, user)).rejects.toThrow(/experimental and disabled/);
+    await expect(withAppEncryptionSigningKeys(request, user, {executionStep: 'response'}, () => {}))
+      .rejects.toThrow(/experimental and disabled/);
+    expect(mockLoadCredentials).not.toHaveBeenCalled();
+  });
+
+  it('does not answer a storage lookup', async () => {
+    await expect(getStorageLoginResponse(signedStorageLogin(), user, {})).rejects.toThrow(/experimental and disabled/);
+  });
 });
 
 it('admits an external app only after finding a verified grant in a linked identity', async () => {

@@ -19,11 +19,21 @@ import {
 const COLLECTION_VERSION = 1;
 const REFRESH_INTERVAL_MS = 30000;
 const MAX_REFRESH_JOBS = 3;
+const IDLE_REMOVAL_GRACE_MS = 60000;
 const activeRefreshes = new Set();
 const lastRefreshes = new Map();
 
 export {AUTHORIZATION_STATUS} from './constants';
-import {AUTHORIZATION_STATUS} from './constants';
+import {AUTHORIZATION_STATUS, GRANT_RECEIPT_KEY} from './constants';
+import {receiptMayBeLive, supersededReceipts} from './submissionState';
+
+export {
+  receiptMayBeLive,
+  settleAuthorizationReview,
+  supersededReceipts,
+  withAuthorizationSubmissionError,
+  withoutAuthorizationReceipt,
+} from './submissionState';
 import {assertAvailableAppStorage, pendingStorageForOtherApps} from './storageExclusivity';
 import {compactCompletedAuthorizationJob} from './completedRequests';
 
@@ -50,12 +60,31 @@ export const withAuthorizationJob = async (
     return await operation({
       ...context,
       signal: controller.signal,
+      // Lets nested reconciliation know it runs inside this job's own lock.
+      authorizationJobLock: jobId,
       assertActive: () => assertAuthorizationContext(context),
     });
+  } catch (error) {
+    // A removal that failed or was declined before any handoff has nothing to
+    // resume. Forget it so no notification outlives the user's own decision.
+    if (!controller.signal.aborted) {
+      try {
+        await discardIdleRemovalJob(jobId, context);
+      } catch (_) {
+        // The original failure matters more than this local cleanup.
+      }
+    }
+    throw error;
   } finally {
     if (activeOperations.get(key) === controller) activeOperations.delete(key);
   }
 };
+
+// Unlocked readers must leave a job alone while its own operation is between
+// signing a transaction and handing it to the network.
+export const authorizationJobBusyElsewhere = (jobId, context) =>
+  context.authorizationJobLock !== jobId &&
+  activeOperations.has(`${context.sessionScope?.accountHash}:${jobId}`);
 
 export const captureAuthorizationContext = (context = {}) => ({
   ...context,
@@ -87,6 +116,10 @@ export const assertAuthorizationContext = context => {
 
 const recoverableReceipt = receipt => receipt && receipt.status !== 'expired';
 
+const hasRecoverableGrant = job =>
+  !!recoverableReceipt(job.transactions?.[GRANT_RECEIPT_KEY]) ||
+  supersededReceipts(job, GRANT_RECEIPT_KEY).some(recoverableReceipt);
+
 // Deliberately allowlist fields. The original request can contain a gift seed;
 // signed transaction bytes and response contents also stay in encrypted storage.
 export const summarizeAuthorizationJob = job => ({
@@ -106,7 +139,7 @@ export const summarizeAuthorizationJob = job => ({
   giftRecoveryPending:
     !!job.authorizationPlan &&
     job.hasGift &&
-    !!recoverableReceipt(job.transactions?.grant) &&
+    hasRecoverableGrant(job) &&
     !job.giftConfirmed,
   grantTxid: job.transactions?.grant?.txid,
 });
@@ -326,6 +359,52 @@ export const updateAuthorizationJob = (id, update, options) => {
   );
 };
 
+// Only local maintenance jobs are ever forgotten. A received app request stays
+// in the journal so its operation ID cannot be replayed.
+const deleteRemovalJob = async (id, context, canDelete) => {
+  let deleted = false;
+  const data = await modifyServiceStoredDataForUser(
+    current => {
+      assertAuthorizationContext(context);
+      const jobs = readJobs(current, context);
+      const job = jobs[id];
+      deleted = !!job && job.kind === 'removal' && canDelete(job);
+      if (!deleted) return current;
+
+      const remaining = {...jobs};
+      delete remaining[id];
+      return {
+        ...current,
+        authorizationJobs: {
+          version: COLLECTION_VERSION,
+          accountHash: context.sessionScope.accountHash,
+          jobs: remaining,
+        },
+      };
+    },
+    VERUSID_SERVICE_ID,
+    context.sessionScope.accountHash,
+    context,
+  );
+  assertAuthorizationContext(context);
+  if (deleted) publish(readJobs(data, context), context);
+  return deleted;
+};
+
+// Replaced removals keep their expired receipt under this prefix. Those
+// transactions were verified missing after their last valid block.
+const hasRemovalReceipt = job =>
+  Object.keys(job.transactions || {}).some(key => !key.startsWith('expired-'));
+
+const idleRemovalJob = job =>
+  job.kind === 'removal' &&
+  job.status !== AUTHORIZATION_STATUS.COMPLETE &&
+  !hasRemovalReceipt(job);
+
+/** Forget a removal that never handed a transaction to the network. */
+export const discardIdleRemovalJob = (id, options, canDelete = idleRemovalJob) =>
+  deleteRemovalJob(id, captureAuthorizationContext(options), canDelete);
+
 export const createAuthorizationJob = async (request, options) => {
   const context = captureAuthorizationContext(options);
   assertAuthorizationContext(context);
@@ -430,12 +509,130 @@ export const publishAuthorizationJobs = async options => {
   return publish(await loadJobs(context), context);
 };
 
+const unmanagedStorageReceipts = job =>
+  Object.entries(job.transactions || {}).some(
+    ([key, receipt]) =>
+      key.startsWith('storage-') &&
+      recoverableReceipt(receipt) &&
+      !job.managedStorageSystems?.includes(key.slice('storage-'.length)),
+  );
+
+// Only jobs with something on chain to reconcile cost a network round-trip.
+const needsChainRefresh = job => {
+  const status = job.status;
+  const cancelled = status === AUTHORIZATION_STATUS.CANCELLED;
+
+  if (job.kind === 'removal') {
+    if (status === AUTHORIZATION_STATUS.WAITING_FOR_REMOVAL) return true;
+    // A stopped removal may still confirm. Track it until it does or expires.
+    return (
+      cancelled &&
+      Object.entries(job.transactions || {}).some(
+        ([key, receipt]) => !key.startsWith('expired-') && receiptMayBeLive(receipt),
+      )
+    );
+  }
+
+  const superseded = supersededReceipts(job).some(recoverableReceipt);
+
+  if (
+    cancelled ||
+    status === AUTHORIZATION_STATUS.COMPLETE ||
+    status === AUTHORIZATION_STATUS.RESPONSE_READY
+  ) {
+    // Gift or storage transactions can confirm after the review closes.
+    // Keep polling until the wallet records the assets it now controls.
+    const pendingForeignStorage =
+      job.authorizationPlan?.foreignStorageUpdates?.some(batch => {
+        const receipt = job.transactions?.[`storage-${batch.systemID}`];
+
+        return (
+          recoverableReceipt(receipt) &&
+          !job.managedStorageSystems?.includes(batch.systemID)
+        );
+      });
+
+    const pendingGift = job.hasGift && !job.giftConfirmed;
+    const pendingStorage =
+      cancelled && job.storageBindings?.length && !job.storageIdentitiesManaged;
+    const pendingGrant =
+      job.authorizationPlan &&
+      hasRecoverableGrant(job) &&
+      (pendingGift || pendingStorage);
+
+    return !!(pendingForeignStorage || pendingGrant || (cancelled && superseded));
+  }
+
+  if (
+    status === AUTHORIZATION_STATUS.WAITING_FOR_GRANT ||
+    status === AUTHORIZATION_STATUS.WAITING_FOR_STORAGE
+  ) {
+    return true;
+  }
+
+  // Requests still under review, and expired ones, have nothing on chain
+  // unless an earlier submission left a transaction that may yet confirm.
+  return !!(
+    recoverableReceipt(job.transactions?.[GRANT_RECEIPT_KEY]) ||
+    superseded ||
+    unmanagedStorageReceipts(job)
+  );
+};
+
+// Local bookkeeping that needs no network: expire abandoned requests once and
+// forget removals that never produced a transaction.
+const settleIdleJobs = async (jobs, context) => {
+  const {accountHash} = context.sessionScope;
+
+  for (const job of Object.values(jobs)) {
+    if (
+      job.network !== context.network ||
+      activeOperations.has(`${accountHash}:${job.id}`)
+    ) {
+      continue;
+    }
+
+    try {
+      if (
+        idleRemovalJob(job) &&
+        // A removal being prepared takes its lock just after it is created.
+        Date.now() - (job.updatedAt || job.createdAt || 0) >= IDLE_REMOVAL_GRACE_MS
+      ) {
+        await deleteRemovalJob(job.id, context, idleRemovalJob);
+      } else if (
+        job.kind !== 'removal' &&
+        [
+          AUTHORIZATION_STATUS.RECEIVED,
+          AUTHORIZATION_STATUS.GIFT_REVIEW,
+          AUTHORIZATION_STATUS.READY,
+        ].includes(job.status) &&
+        !job.transactions?.[GRANT_RECEIPT_KEY] &&
+        Number.isSafeInteger(job.expiryTime) &&
+        Date.now() >= job.expiryTime * 1000
+      ) {
+        await writeJob(
+          job.id,
+          current =>
+            current.status === job.status &&
+            !current.transactions?.[GRANT_RECEIPT_KEY]
+              ? {...current, status: AUTHORIZATION_STATUS.EXPIRED}
+              : current,
+          context,
+        );
+      }
+    } catch (_) {
+      // Leave the job as it is. A session change stops the whole refresh.
+      assertAuthorizationContext(context);
+    }
+  }
+};
+
 /** Check a limited number of saved jobs for on-chain confirmations. */
 export const refreshAuthorizationJobs = async options => {
   const context = captureAuthorizationContext(options);
   const {accountHash, sessionEpoch} = context.sessionScope;
   const scope = `${accountHash}:${sessionEpoch}`;
-  const jobs = await loadJobs(context);
+  let jobs = await loadJobs(context);
   publish(jobs, context);
 
   // Several services can request a refresh for the same wallet session.
@@ -443,53 +640,31 @@ export const refreshAuthorizationJobs = async options => {
   activeRefreshes.add(scope);
 
   try {
+    await settleIdleJobs(jobs, context);
+    jobs = await loadJobs(context);
+
+    const lastRefresh = job => lastRefreshes.get(`${scope}:${job.id}`) || 0;
+    const now = Date.now();
     const candidates = Object.values(jobs)
-      .filter(job => {
-        if (
-          job.network !== context.network ||
-          activeOperations.has(`${accountHash}:${job.id}`)
-        ) {
-          return false;
-        }
-
-        const cancelled = job.status === AUTHORIZATION_STATUS.CANCELLED;
-        const closedOrReady =
-          cancelled ||
-          job.status === AUTHORIZATION_STATUS.COMPLETE ||
-          job.status === AUTHORIZATION_STATUS.RESPONSE_READY;
-
-        // Gift or storage transactions can confirm after the review closes.
-        // Keep polling until the wallet records the assets it now controls.
-        if (closedOrReady) {
-          const pendingForeignStorage =
-            job.authorizationPlan?.foreignStorageUpdates?.some(batch => {
-              const receipt = job.transactions?.[`storage-${batch.systemID}`];
-
-              return (
-                recoverableReceipt(receipt) &&
-                !job.managedStorageSystems?.includes(batch.systemID)
-              );
-            });
-
-          const pendingGift = job.hasGift && !job.giftConfirmed;
-          const pendingStorage =
-            cancelled &&
-            job.storageBindings?.length &&
-            !job.storageIdentitiesManaged;
-          const pendingGrant =
-            job.authorizationPlan &&
-            recoverableReceipt(job.transactions?.grant) &&
-            (pendingGift || pendingStorage);
-
-          if (!pendingForeignStorage && !pendingGrant) return false;
-        }
-
-        const lastRefresh = lastRefreshes.get(`${scope}:${job.id}`) || 0;
-        return Date.now() - lastRefresh >= REFRESH_INTERVAL_MS;
-      })
+      .filter(
+        job =>
+          job.network === context.network &&
+          !activeOperations.has(`${accountHash}:${job.id}`) &&
+          needsChainRefresh(job) &&
+          now - lastRefresh(job) >= REFRESH_INTERVAL_MS,
+      )
+      // Never-checked jobs first, then the one checked longest ago, so a few
+      // old jobs cannot keep newer ones from ever being reconciled.
+      .sort(
+        (left, right) =>
+          lastRefresh(left) - lastRefresh(right) ||
+          (left.createdAt || 0) - (right.createdAt || 0),
+      )
       .slice(0, MAX_REFRESH_JOBS);
 
     for (const job of candidates) {
+      // An operation may have started on this job during an earlier check.
+      if (activeOperations.has(`${accountHash}:${job.id}`)) continue;
       lastRefreshes.set(`${scope}:${job.id}`, Date.now());
 
       try {

@@ -13,12 +13,14 @@ const mockConfirmFees = jest.fn();
 const mockVerifiedFees = jest.fn();
 const mockIdentity = {clearContentMultiMap: jest.fn()};
 const mockStorageBeforeBroadcast = jest.fn();
+const mockDiscardRemoval = jest.fn();
 
 jest.mock('../../../store', () => ({getState: () => mockState}));
 jest.mock('../../appAuthorization/jobs', () => ({
   captureAuthorizationContext: options => options || mockScope,
   assertAuthorizationContext: jest.fn(),
   getAuthorizationJob: async () => mockJob,
+  discardIdleRemovalJob: (...args) => mockDiscardRemoval(...args),
   updateAuthorizationJob: async (_id, update) => {
     mockJob =
       typeof update === 'function' ? update(mockJob) : {...mockJob, ...update};
@@ -189,6 +191,9 @@ beforeEach(() => {
   require('../../appAuthorization/jobs')
     .assertAuthorizationContext.mockReset()
     .mockImplementation(context => context.assertActive?.());
+  // The saved test transaction expires at height 100.
+  require('../../identityUpdate/verifiedSubmission')
+    .getIdentityUpdateLockContext.mockResolvedValue({nextBlockHeight: 50});
   mockSign.mockImplementation(async options => {
     await options.getKeys();
     await options.persistSignedTransaction({
@@ -461,6 +466,7 @@ test('authorization retry reuses its saved bytes and never reconstructs or reope
       txid,
       systemId: 'chain',
       status: 'prepared',
+      broadcastAttempted: true,
       fundingApproval: {identities: [], changeAddress: 'storage'},
       inputs: [donorInput],
     },
@@ -555,6 +561,7 @@ test('retry acknowledgement preserves the original admitted handoff time', async
       broadcastAttempted: true,
       admittedAt,
       status: 'prepared',
+      broadcastAttempted: true,
     },
   };
   getTransaction.mockResolvedValue({result: {confirmations: 0}});
@@ -695,7 +702,7 @@ test.each(['fresh', 'retained'])('rejects wallet inputs reported as donor funds 
 
   if (kind === 'retained') {
     mockJob.transactions = {grant: {
-      rawTx, txid, systemId: 'chain', status: 'prepared',
+      rawTx, txid, systemId: 'chain', status: 'prepared', broadcastAttempted: true,
       fundingApproval: {identities: [], changeAddress: 'storage'},
       inputs: [walletInput],
     }};
@@ -749,7 +756,10 @@ test.each([true, false])('reviews fees before replacing an expired missing remov
     expect(mockJob.transactions[`expired-${previous.txid}`]).toEqual(previous);
   } else {
     await expect(submission).rejects.toMatchObject({code: 'AUTHORIZATION_FEES_DECLINED'});
-    expect(mockJob.transactions).toEqual({'remove-grants': previous});
+    // The expired removal can never confirm and its replacement was declined:
+    // nothing is kept, so no notification outlives the user's own decision.
+    expect(mockJob.transactions).toEqual({});
+    expect(mockDiscardRemoval).toHaveBeenCalledWith('job', expect.any(Object));
     expect(mockSign).not.toHaveBeenCalled();
   }
   expect(mockConfirmFees).toHaveBeenCalledTimes(1);
@@ -772,6 +782,7 @@ test.each(['fresh', 'retained'])('checks the signed deadline at the %s transacti
         rawTx,
         systemId: 'chain',
         status: 'prepared',
+      broadcastAttempted: true,
         fundingApproval: {identities: [], changeAddress: userKey.getAddress()},
         inputs: [walletInput],
       }};
@@ -873,4 +884,444 @@ test('does not rebuild or rebroadcast a compact completed transaction after lost
   expect(broadcastPendingTransactions).not.toHaveBeenCalled();
   expect(mockCreateUpdate).not.toHaveBeenCalled();
   expect(mockSign).not.toHaveBeenCalled();
+});
+
+// --- Failed, rejected and rebuilt submissions -------------------------------
+
+const approvedPlan = {updates: [{identityID: user.identityID}]};
+const approval = {
+  approved: true,
+  selectedIdentity: user,
+  grantID: 'grant-id',
+  authorizationPlan: approvedPlan,
+  expectedGrant: {grantID: 'grant-id'},
+};
+const submitGrant = (options = {}, context) =>
+  submitAuthorizationIdentityUpdate(
+    'job',
+    {...user, receiptKey: 'grant', jobChanges: approval, ...options},
+    context,
+  );
+// A second transaction that spends the same output as `rawTx`, or another one.
+const otherTransaction = (input = Buffer.alloc(32, 9), expiry = 120) => {
+  const builder = new TransactionBuilder(networks.verus);
+  builder.setVersion(4);
+  builder.setVersionGroupId(0x892f2085);
+  builder.setExpiryHeight(expiry);
+  builder.addInput(input, 0);
+  builder.addOutput(userKey.getAddress(), 9000);
+  const built = builder.buildIncomplete();
+  return {rawTx: built.toHex(), txid: built.getId()};
+};
+const signAs = signed => async options => {
+  await options.getKeys();
+  await options.persistSignedTransaction({
+    ...signed,
+    systemId: 'chain',
+    inputs: options.built.utxos,
+    fundingApproval: options.built.fundingApproval,
+  });
+  await options.beforeSend();
+  await options.beforeBroadcast?.();
+  options.assertCanBroadcast();
+  return {txid: signed.txid};
+};
+const unknownBroadcast = () =>
+  Object.assign(new Error('Delivery of identity update is not confirmed.'), {
+    code: 'BROADCAST_UNKNOWN',
+    txid,
+    submitted: true,
+  });
+
+beforeEach(() => {
+  mockJob.status = 'received';
+});
+
+test.each([
+  ['the reviewed plan no longer matching', async options => {
+    await options.getKeys();
+    await options.persistSignedTransaction({rawTx, txid, systemId: 'chain',
+      inputs: options.built.utxos, fundingApproval: options.built.fundingApproval});
+    // beforeSend records the attempt, then the caller's final check fails.
+    await options.beforeSend();
+  }, 'identity changed'],
+  ['a deposit arriving on the shared storage', async options => {
+    await options.getKeys();
+    await options.persistSignedTransaction({rawTx, txid, systemId: 'chain',
+      inputs: options.built.utxos, fundingApproval: options.built.fundingApproval});
+    await options.beforeSend();
+    await options.beforeBroadcast();
+  }, 'has funds'],
+  ['the final identity inspection failing', async options => {
+    await options.getKeys();
+    await options.persistSignedTransaction({rawTx, txid, systemId: 'chain',
+      inputs: options.built.utxos, fundingApproval: options.built.fundingApproval});
+    await options.beforeSend();
+    throw Object.assign(new Error('An approved transaction input is no longer available.'), {
+      code: 'REVIEW_CHANGED',
+    });
+  }, 'no longer available'],
+])('a pre-broadcast failure (%s) discards the signed grant and returns the job to review', async (_label, sign, message) => {
+  mockSign.mockImplementation(sign);
+  mockJob.storageBindings = [{storageID: 'storage'}];
+  mockStorageBeforeBroadcast.mockRejectedValue(new Error('storage has funds'));
+  const beforeSend = message === 'identity changed'
+    ? jest.fn().mockRejectedValue(new Error('An identity changed after review.'))
+    : jest.fn();
+
+  const failure = await submitGrant({beforeSend}).catch(error => error);
+  expect(failure.message).toContain(message);
+  expect(failure.authorizationReceiptDiscarded).toBe(true);
+
+  // Nothing was handed off: no receipt, no frozen plan, and no waiting stage.
+  expect(mockJob.transactions).toBeUndefined();
+  expect(mockJob.authorizationPlan).toBeUndefined();
+  expect(mockJob.approved).toBeUndefined();
+  expect(mockJob.selectedIdentity).toBeUndefined();
+  expect(mockJob.status).toBe('received');
+  expect(mockJob.lastSubmissionError.message).toContain(message);
+  expect(require('../../spendableKey/durableBroadcast').broadcastPendingTransactions)
+    .not.toHaveBeenCalled();
+
+  // The next approval builds and reviews a new transaction.
+  mockSign.mockImplementation(signAs({rawTx, txid}));
+  mockStorageBeforeBroadcast.mockResolvedValue(undefined);
+  await submitGrant();
+  expect(mockConfirmFees).toHaveBeenCalledTimes(2);
+  expect(mockJob.status).toBe('waiting_for_grant_confirmation');
+  expect(mockJob.lastSubmissionError).toBeUndefined();
+});
+
+test('a definite node rejection discards the grant, shows the node’s reason and returns to review', async () => {
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  mockSign.mockImplementation(async options => {
+    await signAs({rawTx, txid})(options);
+    throw unknownBroadcast();
+  });
+  // Asking again with the same bytes makes the node state its rejection.
+  broadcastPendingTransactions.mockImplementationOnce(async options => {
+    expect(options.pendingBroadcast.transactions[0]).toMatchObject({rawTx, txid});
+    await options.beforeSend();
+    options.assertCanBroadcast();
+    throw Object.assign(new Error('16: bad-txns-inputs-spent'), {
+      nodeRejected: true, submitted: true, txid, code: 'BROADCAST_UNKNOWN',
+    });
+  });
+
+  const failure = await submitGrant().catch(error => error);
+  expect(failure.message).toBe('16: bad-txns-inputs-spent');
+  expect(failure.authorizationReceiptDiscarded).toBe(true);
+  expect(mockJob.transactions).toBeUndefined();
+  expect(mockJob.supersededTransactions).toBeUndefined();
+  expect(mockJob.authorizationPlan).toBeUndefined();
+  expect(mockJob.status).toBe('received');
+  expect(mockJob.lastSubmissionError.message).toBe('16: bad-txns-inputs-spent');
+});
+
+test('an ambiguous handoff keeps the grant, waits for it and records why', async () => {
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  mockSign.mockImplementation(async options => {
+    await signAs({rawTx, txid})(options);
+    throw unknownBroadcast();
+  });
+  broadcastPendingTransactions.mockRejectedValueOnce(
+    Object.assign(new Error('Transaction broadcast timed out.'), {
+      submitted: true, txid, code: 'BROADCAST_UNKNOWN',
+    }),
+  );
+
+  const failure = await submitGrant().catch(error => error);
+  expect(failure.code).toBe('BROADCAST_UNKNOWN');
+  expect(failure.authorizationReceiptDiscarded).toBeUndefined();
+  expect(mockJob.transactions.grant).toMatchObject({
+    txid, rawTx, status: 'prepared', broadcastAttempted: true,
+  });
+  expect(mockJob.transactions.grant.admittedAt).toEqual(expect.any(Number));
+  expect(mockJob.authorizationPlan).toBe(approvedPlan);
+  expect(mockJob.status).toBe('waiting_for_grant_confirmation');
+  expect(mockJob.lastSubmissionError.message).toContain('not confirmed');
+});
+
+test('a lost acknowledgement is settled by looking the same bytes up again', async () => {
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  mockSign.mockImplementation(async options => {
+    await signAs({rawTx, txid})(options);
+    throw unknownBroadcast();
+  });
+  broadcastPendingTransactions.mockImplementationOnce(async options => {
+    await options.persistPendingBroadcast({
+      transactions: [{...options.pendingBroadcast.transactions[0], status: 'submitted'}],
+    });
+  });
+
+  const receipt = await submitGrant();
+  expect(receipt).toMatchObject({txid, status: 'submitted'});
+  expect(mockJob.status).toBe('waiting_for_grant_confirmation');
+  expect(mockCreateUpdate).toHaveBeenCalledTimes(1);
+});
+
+test('a grant signed but never handed off is rebuilt through fee review instead of resent', async () => {
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  const stale = otherTransaction();
+  mockJob = {
+    ...mockJob,
+    ...approval,
+    transactions: {grant: {...stale, systemId: 'chain', status: 'prepared'}},
+  };
+
+  const receipt = await submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant'});
+  expect(broadcastPendingTransactions).not.toHaveBeenCalled();
+  expect(mockConfirmFees).toHaveBeenCalledTimes(1);
+  expect(receipt).toMatchObject({txid, status: 'submitted'});
+  // Never-sent bytes are not worth tracking.
+  expect(mockJob.supersededTransactions).toBeUndefined();
+});
+
+test('resuming resends a submitted grant the node lost, but never builds a replacement', async () => {
+  const {getTransaction} = require('../../api/channels/vrpc/callCreators');
+  const {getIdentityUpdateLockContext} = require('../../identityUpdate/verifiedSubmission');
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  const saved = {
+    rawTx, txid, systemId: 'chain', status: 'submitted', broadcastAttempted: true,
+    fundingApproval: {identities: [], changeAddress: userKey.getAddress()},
+    inputs: [walletInput],
+  };
+  mockJob = {...mockJob, ...approval, status: 'waiting_for_grant_confirmation', transactions: {grant: saved}};
+  getTransaction.mockResolvedValue({error: {code: -5}});
+
+  await submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', resendOnly: true});
+  expect(broadcastPendingTransactions).toHaveBeenCalledTimes(1);
+  expect(broadcastPendingTransactions.mock.calls[0][0].pendingBroadcast.transactions)
+    .toEqual([{...saved, status: 'prepared'}]);
+  expect(mockSign).not.toHaveBeenCalled();
+
+  // Past its expiry height there is nothing to resend and nothing is built.
+  broadcastPendingTransactions.mockClear();
+  getIdentityUpdateLockContext.mockResolvedValue({nextBlockHeight: 101});
+  await expect(
+    submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', resendOnly: true}),
+  ).resolves.toBe(mockJob.transactions.grant);
+  expect(broadcastPendingTransactions).not.toHaveBeenCalled();
+  expect(mockConfirmFees).not.toHaveBeenCalled();
+  expect(mockSign).not.toHaveBeenCalled();
+});
+
+test('a node rejection while resending a lost grant returns it to review', async () => {
+  const {getTransaction} = require('../../api/channels/vrpc/callCreators');
+  const {broadcastPendingTransactions} = require('../../spendableKey/durableBroadcast');
+  mockJob = {
+    ...mockJob, ...approval, status: 'waiting_for_grant_confirmation',
+    transactions: {grant: {
+      rawTx, txid, systemId: 'chain', status: 'submitted', broadcastAttempted: true,
+      fundingApproval: {identities: [], changeAddress: userKey.getAddress()},
+      inputs: [walletInput],
+    }},
+  };
+  getTransaction.mockResolvedValue({error: {code: -5}});
+  broadcastPendingTransactions.mockImplementationOnce(async options => {
+    options.assertCanBroadcast();
+    throw Object.assign(new Error('18: bad-txns-in-belowout'), {nodeRejected: true});
+  });
+
+  await expect(
+    submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', resendOnly: true}),
+  ).rejects.toThrow('bad-txns-in-belowout');
+  expect(mockJob.transactions).toBeUndefined();
+  expect(mockJob.status).toBe('received');
+  expect(mockJob.lastSubmissionError.message).toContain('bad-txns-in-belowout');
+});
+
+describe('rebuilding a submitted transaction', () => {
+  const waitingJob = (saved, extra = {}) => {
+    mockJob = {
+      ...mockJob, ...approval, status: 'waiting_for_grant_confirmation',
+      transactions: {grant: {
+        systemId: 'chain', status: 'submitted', broadcastAttempted: true, admittedAt: 5,
+        ...saved,
+      }},
+      ...extra,
+    };
+    return mockJob.transactions.grant;
+  };
+  const {getTransaction} = require('../../api/channels/vrpc/callCreators');
+
+  test('keeps the earlier transaction, which the rebuilt one must conflict with', async () => {
+    // Both spend the same (identity) output, so at most one can confirm.
+    const earlier = waitingJob(otherTransaction());
+    getTransaction.mockResolvedValue({error: {code: -5}});
+
+    const receipt = await submitAuthorizationIdentityUpdate('job', {
+      ...user, receiptKey: 'grant', rebuild: true,
+    });
+    expect(mockConfirmFees).toHaveBeenCalledTimes(1);
+    expect(receipt).toMatchObject({txid, status: 'submitted', broadcastAttempted: true});
+    expect(receipt.admittedAt).toBeGreaterThan(earlier.admittedAt);
+    expect(mockJob.supersededTransactions).toEqual([{receiptKey: 'grant', receipt: earlier}]);
+    expect(mockJob.authorizationPlan).toBe(approvedPlan);
+    expect(mockJob.status).toBe('waiting_for_grant_confirmation');
+  });
+
+  test('declining the rebuilt fee leaves the earlier transaction exactly as it was', async () => {
+    const earlier = waitingJob(otherTransaction());
+    getTransaction.mockResolvedValue({error: {code: -5}});
+    mockConfirmFees.mockResolvedValue(false);
+
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', rebuild: true}),
+    ).rejects.toMatchObject({code: 'AUTHORIZATION_FEES_DECLINED'});
+    expect(mockJob.transactions.grant).toEqual(earlier);
+    expect(mockJob.supersededTransactions).toBeUndefined();
+    expect(mockJob.status).toBe('waiting_for_grant_confirmation');
+    expect(mockSign).not.toHaveBeenCalled();
+  });
+
+  test('a rebuild that fails before its own handoff goes back to waiting on the earlier transaction', async () => {
+    const earlier = waitingJob(otherTransaction());
+    getTransaction.mockResolvedValue({error: {code: -5}});
+    mockSign.mockImplementation(async options => {
+      await options.getKeys();
+      await options.persistSignedTransaction({rawTx, txid, systemId: 'chain',
+        inputs: options.built.utxos, fundingApproval: options.built.fundingApproval});
+      await options.beforeSend();
+    });
+
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {
+        ...user, receiptKey: 'grant', rebuild: true,
+        beforeSend: async () => { throw new Error('The delegate authority changed.'); },
+      }),
+    ).rejects.toThrow('delegate authority changed');
+    expect(mockJob.transactions.grant).toEqual(earlier);
+    expect(mockJob.supersededTransactions).toBeUndefined();
+    expect(mockJob.status).toBe('waiting_for_grant_confirmation');
+    expect(mockJob.authorizationPlan).toBe(approvedPlan);
+    expect(mockJob.lastSubmissionError.message).toContain('delegate authority changed');
+  });
+
+  test('refuses a rebuild that could confirm alongside its predecessor', async () => {
+    // The earlier transaction spends a different output entirely.
+    const earlier = waitingJob(otherTransaction(Buffer.alloc(32, 7)));
+    getTransaction.mockResolvedValue({error: {code: -5}});
+
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', rebuild: true}),
+    ).rejects.toMatchObject({code: 'AUTHORIZATION_REBUILD_NOT_EXCLUSIVE'});
+    expect(mockConfirmFees).not.toHaveBeenCalled();
+    expect(mockSign).not.toHaveBeenCalled();
+    expect(mockJob.transactions.grant).toEqual(earlier);
+  });
+
+  test('requires every earlier live transaction to conflict, not only the latest', async () => {
+    const earlier = waitingJob(otherTransaction(), {
+      supersededTransactions: [{
+        receiptKey: 'grant',
+        receipt: {
+          ...otherTransaction(Buffer.alloc(32, 7), 130),
+          systemId: 'chain', status: 'prepared', broadcastAttempted: true,
+        },
+      }],
+    });
+    getTransaction.mockResolvedValue({error: {code: -5}});
+
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', rebuild: true}),
+    ).rejects.toMatchObject({code: 'AUTHORIZATION_REBUILD_NOT_EXCLUSIVE'});
+    expect(mockJob.transactions.grant).toEqual(earlier);
+  });
+
+  test('is unnecessary while the node still holds the earlier transaction', async () => {
+    waitingJob({rawTx, txid});
+    getTransaction.mockResolvedValue({result: {confirmations: 0}});
+
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', rebuild: true}),
+    ).rejects.toMatchObject({code: 'AUTHORIZATION_REBUILD_UNNEEDED'});
+    expect(mockConfirmFees).not.toHaveBeenCalled();
+  });
+
+  test('stops once the list of transactions that may still confirm is full', async () => {
+    const entry = marker => ({
+      receiptKey: 'grant',
+      receipt: {
+        ...otherTransaction(Buffer.alloc(32, 9), 100 + marker),
+        systemId: 'chain', status: 'prepared', broadcastAttempted: true,
+      },
+    });
+    waitingJob(otherTransaction(), {supersededTransactions: [entry(1), entry(2), entry(3)]});
+    getTransaction.mockResolvedValue({error: {code: -5}});
+
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'grant', rebuild: true}),
+    ).rejects.toThrow('Wait for them to expire');
+    expect(mockConfirmFees).not.toHaveBeenCalled();
+  });
+
+  test('replaces an expired transaction without keeping it', async () => {
+    const {getIdentityUpdateLockContext} = require('../../identityUpdate/verifiedSubmission');
+    waitingJob(otherTransaction(Buffer.alloc(32, 7), 60), {
+      status: 'waiting_for_storage_confirmation',
+      transactions: {'storage-chain': {
+        ...otherTransaction(Buffer.alloc(32, 7), 60),
+        systemId: 'chain', status: 'submitted', broadcastAttempted: true,
+      }},
+    });
+    getTransaction.mockResolvedValue({error: {code: -5}});
+    getIdentityUpdateLockContext.mockResolvedValue({nextBlockHeight: 61});
+
+    const receipt = await submitAuthorizationIdentityUpdate('job', {
+      ...user, receiptKey: 'storage-chain',
+    });
+    // An expired transaction cannot confirm, so no conflict is required.
+    expect(receipt).toMatchObject({txid, status: 'submitted'});
+    expect(mockConfirmFees).toHaveBeenCalledTimes(1);
+    expect(mockJob.supersededTransactions).toBeUndefined();
+    expect(mockJob.status).toBe('waiting_for_storage_confirmation');
+  });
+});
+
+describe('access removals that never reach the network', () => {
+  beforeEach(() => {
+    mockJob = {id: 'job', kind: 'removal', selectedIdentity: user, status: 'ready_for_authorization'};
+  });
+
+  test('declining the removal fee leaves no job behind', async () => {
+    mockConfirmFees.mockResolvedValue(false);
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'remove-grants'}),
+    ).rejects.toMatchObject({code: 'AUTHORIZATION_FEES_DECLINED'});
+    expect(mockJob.transactions).toEqual({});
+    expect(mockDiscardRemoval).toHaveBeenCalledWith('job', expect.any(Object));
+    expect(mockSign).not.toHaveBeenCalled();
+  });
+
+  test('a pre-broadcast failure drops the signed removal', async () => {
+    mockSign.mockImplementation(async options => {
+      await options.getKeys();
+      await options.persistSignedTransaction({rawTx, txid, systemId: 'chain',
+        inputs: options.built.utxos, fundingApproval: options.built.fundingApproval});
+      await options.beforeSend();
+    });
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {
+        ...user, receiptKey: 'remove-grants',
+        beforeSend: async () => { throw new Error('Credentials changed.'); },
+      }),
+    ).rejects.toThrow('Credentials changed.');
+    expect(mockJob.transactions).toEqual({});
+    expect(mockDiscardRemoval).toHaveBeenCalledTimes(1);
+  });
+
+  test('an ambiguous handoff keeps the removal for reconciliation', async () => {
+    mockSign.mockImplementation(async options => {
+      await signAs({rawTx, txid})(options);
+      throw unknownBroadcast();
+    });
+    await expect(
+      submitAuthorizationIdentityUpdate('job', {...user, receiptKey: 'remove-grants'}),
+    ).rejects.toMatchObject({code: 'BROADCAST_UNKNOWN'});
+    expect(mockJob.transactions['remove-grants']).toMatchObject({txid, broadcastAttempted: true});
+    expect(mockDiscardRemoval).not.toHaveBeenCalled();
+    expect(require('../../spendableKey/durableBroadcast').broadcastPendingTransactions)
+      .not.toHaveBeenCalled();
+  });
 });

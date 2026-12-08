@@ -3,6 +3,8 @@ let mockSignerSystemID;
 let mockScopedRequest;
 let mockResponseUris;
 let mockStorageLogin;
+let mockEncryptionChannel;
+const mockEncryptionAuthorization = jest.fn();
 const mockStorageResponse = jest.fn();
 const mockLoadDelegatedResponse = jest.fn();
 const mockGrantCheck = jest.fn();
@@ -59,10 +61,10 @@ jest.mock('verusid-ts-client', () => ({
   requestsStorageIdentities: () => mockStorageLogin,
 }));
 jest.mock('../../appAuthorization/delegatedOperations', () => ({loadDelegatedResponse: (...args) => mockLoadDelegatedResponse(...args)}));
-jest.mock('../../appAuthorization/channelScope', () => ({assertAppEncryptionSystem: () => true}));
+jest.mock('../../appAuthorization/channelScope', () => ({assertAppEncryptionSystem: () => mockEncryptionChannel}));
 jest.mock('../../deeplink/validator/appEncryptionAuthorization', () => ({
-  assertPreparedAppEncryptionGrant: (...args) => mockGrantCheck(...args),
-  assertAppEncryptionAuthorization: jest.fn(),
+  assertDelegatedResponseRelease: (...args) => mockGrantCheck(...args),
+  assertAppEncryptionAuthorization: (...args) => mockEncryptionAuthorization(...args),
   getStorageLoginResponse: (...args) => mockStorageResponse(...args),
 }));
 jest.mock('../../deeplink/experimentalDeeplinks', () => ({assertExperimentalGenericRequestAllowed: (...args) => mockExperimentalGate(...args)}));
@@ -116,6 +118,8 @@ beforeEach(() => {
   mockSignerSystemID = 'i5w5MuNik5NtLcYmNzcvaoixooEebB6MGV';
   mockScopedRequest = false;
   mockStorageLogin = false;
+  mockEncryptionChannel = true;
+  mockEncryptionAuthorization.mockReset().mockResolvedValue(undefined);
   mockResponseUris = [{type: 1, getUriString: () => 'https://example.invalid/response'}];
   mockLoadDelegatedResponse.mockReset().mockResolvedValue(null);
   mockExperimentalGate.mockReset();
@@ -250,6 +254,187 @@ it.each([
   expect(clipboard.setString).not.toHaveBeenCalled();
   expect(mockSign).toHaveBeenCalledTimes(restored ? 0 : 1);
   expect(mockMarkComplete).not.toHaveBeenCalled();
+});
+
+const NOT_AUTHORIZED = 'This app instance is no longer authorized. The saved response was not sent.';
+const handoffUris = {
+  post: [{type: 1, getUriString: () => 'https://example.invalid/response'}],
+  redirect: [{type: 2, getUriString: () => 'https://example.invalid/return'}],
+  copy: [],
+};
+const releaseCases = ['post', 'redirect', 'copy'].flatMap(handoff => [[handoff, true], [handoff, false]]);
+
+// These delegated requests carry no encryption detail and ask for no storage
+// identities (for example user data, a data packet or an identity update).
+it.each(releaseCases)('releases a delegated non-encryption response by %s only after rechecking its grant (restored=%s)', async (handoff, restored) => {
+  const clipboard = require('react-native').Clipboard;
+  mockScopedRequest = true;
+  mockEncryptionChannel = false;
+  mockResponseUris = handoffUris[handoff];
+  const saved = new GenericResponse();
+  mockLoadDelegatedResponse.mockResolvedValue(saved);
+  if (!restored) mockLoadDelegatedResponse.mockResolvedValueOnce(null);
+  const {view, complete, navigation} = mount();
+
+  await act(async () => complete());
+  if (handoff === 'copy') {
+    expect(mockGrantCheck).not.toHaveBeenCalled();
+    await act(async () => view.root.findByProps({accessibilityLabel: 'Copy signed response'}).props.onPress());
+  }
+
+  expect(mockGrantCheck).toHaveBeenCalledTimes(1);
+  expect(mockGrantCheck.mock.calls[0][1]).toEqual({systemID: mockSignerSystemID, identityID: 'user-identity'});
+  expect(mockEncryptionAuthorization).not.toHaveBeenCalled();
+  expect(mockSign).toHaveBeenCalledTimes(restored ? 0 : 1);
+  expect(mockPost).toHaveBeenCalledTimes(handoff === 'post' ? 1 : 0);
+  expect(mockOpenURL).toHaveBeenCalledTimes(handoff === 'redirect' ? 1 : 0);
+  expect(clipboard.setString).toHaveBeenCalledTimes(handoff === 'copy' ? 1 : 0);
+  expect(mockAlert).not.toHaveBeenCalled();
+  expect(navigation.dispatch).toHaveBeenCalledTimes(handoff === 'copy' ? 0 : 1);
+});
+
+it.each(releaseCases)('does not release a delegated non-encryption response by %s after its grant is revoked (restored=%s)', async (handoff, restored) => {
+  const clipboard = require('react-native').Clipboard;
+  mockScopedRequest = true;
+  mockEncryptionChannel = false;
+  mockResponseUris = handoffUris[handoff];
+  mockLoadDelegatedResponse.mockResolvedValue(new GenericResponse());
+  if (!restored) mockLoadDelegatedResponse.mockResolvedValueOnce(null);
+  mockGrantCheck.mockRejectedValue(new Error(NOT_AUTHORIZED));
+  const {view, complete, navigation} = mount();
+
+  await act(async () => complete());
+  if (handoff === 'copy') {
+    await act(async () => view.root.findByProps({accessibilityLabel: 'Copy signed response'}).props.onPress());
+  }
+  // A retry checks again and is blocked again.
+  await act(async () => (handoff === 'copy'
+    ? view.root.findByProps({accessibilityLabel: 'Copy signed response'}).props.onPress()
+    : view.root.findByType('GradientButton').props.onPress()));
+
+  expect(mockGrantCheck).toHaveBeenCalledTimes(2);
+  expect(mockAlert).toHaveBeenCalledWith('Error', NOT_AUTHORIZED);
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockOpenURL).not.toHaveBeenCalled();
+  expect(clipboard.setString).not.toHaveBeenCalled();
+  expect(mockMarkComplete).not.toHaveBeenCalled();
+  expect(navigation.dispatch).not.toHaveBeenCalled();
+  // The user is never stranded: the screen is idle and offers Cancel.
+  expect(view.root.findAllByType('Loading')).toHaveLength(0);
+  expect(view.root.findAllByType('Button').some(button => button.props.children === 'Cancel')).toBe(true);
+});
+
+it.each(['post', 'redirect', 'copy'])('leaves non-delegated %s delivery unchanged', async handoff => {
+  const clipboard = require('react-native').Clipboard;
+  mockScopedRequest = false;
+  mockEncryptionChannel = false;
+  mockResponseUris = handoffUris[handoff];
+  mockGrantCheck.mockRejectedValue(new Error(NOT_AUTHORIZED));
+  const {view, complete} = mount();
+
+  await act(async () => complete());
+  if (handoff === 'copy') {
+    await act(async () => view.root.findByProps({accessibilityLabel: 'Copy signed response'}).props.onPress());
+  }
+
+  expect(mockLoadDelegatedResponse).not.toHaveBeenCalled();
+  expect(mockGrantCheck).not.toHaveBeenCalled();
+  expect(mockEncryptionAuthorization).not.toHaveBeenCalled();
+  expect(mockSign).toHaveBeenCalledTimes(1);
+  expect(mockPost).toHaveBeenCalledTimes(handoff === 'post' ? 1 : 0);
+  expect(mockOpenURL).toHaveBeenCalledTimes(handoff === 'redirect' ? 1 : 0);
+  expect(clipboard.setString).toHaveBeenCalledTimes(handoff === 'copy' ? 1 : 0);
+  expect(mockAlert).not.toHaveBeenCalled();
+});
+
+it('leaves a wallet-controlled scoped request without a saved delegated response unchanged', async () => {
+  mockScopedRequest = true;
+  mockEncryptionChannel = false;
+  const {complete} = mount();
+  await act(async () => complete());
+
+  expect(mockGrantCheck).not.toHaveBeenCalled();
+  expect(mockEncryptionAuthorization).not.toHaveBeenCalled();
+  expect(mockPost).toHaveBeenCalledTimes(1);
+  expect(mockAlert).not.toHaveBeenCalled();
+});
+
+const cancelButton = view => view.root.findAllByType('Button').find(button => button.props.children === 'Cancel');
+const confirmCancel = () => mockAlert.mockImplementation(title => (title === 'Cancel response?' ? Promise.resolve(true) : undefined));
+
+it('offers Cancel on the manual-copy state and leaves like a finished request', async () => {
+  mockResponseUris = [];
+  const {view, complete, navigation} = mount();
+  expect(cancelButton(view)).toBeUndefined();
+  await act(async () => complete());
+
+  expect(view.root.findByType('GradientButton').props.children).toBe('Done');
+  confirmCancel();
+  await act(async () => cancelButton(view).props.onPress());
+
+  expect(mockAlert).toHaveBeenCalledWith('Cancel response?', expect.any(String), expect.any(Array), expect.any(Object));
+  expect(mockState.deeplink).toMatchObject({id: null, data: {}});
+  expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+  expect(navigation.dispatch.mock.calls[0][0].routes).toEqual([{name: 'SignedInStack'}]);
+  expect(mockMarkComplete).not.toHaveBeenCalled();
+});
+
+it('keeps the request open when Cancel is not confirmed', async () => {
+  mockResponseUris = [];
+  const {view, complete, navigation} = mount();
+  await act(async () => complete());
+  mockAlert.mockResolvedValue(false);
+  await act(async () => cancelButton(view).props.onPress());
+
+  expect(navigation.dispatch).not.toHaveBeenCalled();
+  expect(view.root.findByProps({accessibilityLabel: 'Copy signed response'})).toBeTruthy();
+});
+
+it('offers Cancel when entering the manual-copy state fails', async () => {
+  mockResponseUris = [];
+  const security = require('../../deeplink/genericResponse/responseDeliverySecurity');
+  security.assertNoPlaintextAppEncryptionResponse.mockImplementationOnce(() => {
+    throw new Error('Refusing to deliver an unencrypted app encryption response.');
+  });
+  const {view, complete, navigation} = mount();
+  await act(async () => complete());
+
+  expect(mockAlert).toHaveBeenCalledWith('Error', 'Refusing to deliver an unencrypted app encryption response.');
+  expect(view.root.findAllByType('Loading')).toHaveLength(0);
+  expect(view.root.findAllByProps({accessibilityLabel: 'Copy signed response'})).toHaveLength(0);
+  confirmCancel();
+  await act(async () => cancelButton(view).props.onPress());
+  expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+  expect(mockState.deeplink).toMatchObject({id: null, data: {}});
+});
+
+it.each(['sign', 'verify'])('offers Cancel after a %s failure that is not a POST failure', async phase => {
+  if (phase === 'sign') mockSign.mockRejectedValueOnce(new Error('Signing failed'));
+  else mockVerify.mockResolvedValueOnce(false);
+  const {view, complete, navigation} = mount();
+  await act(async () => complete());
+
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(view.root.findAllByType('Loading')).toHaveLength(0);
+  confirmCancel();
+  await act(async () => cancelButton(view).props.onPress());
+  expect(navigation.dispatch).toHaveBeenCalledTimes(1);
+});
+
+it('returns from the spinner and lets the user leave when the session changes mid-completion', async () => {
+  const wait = deferred();
+  mockSign.mockReturnValueOnce(wait.promise);
+  const {view, complete, navigation} = mount();
+  let pending;
+  await act(async () => {pending = complete(); await Promise.resolve();});
+  mockState.authentication = {...mockState.authentication, sessionEpoch: 2};
+  await act(async () => {wait.resolve(new GenericResponse()); await pending;});
+
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(view.root.findAllByType('Loading')).toHaveLength(0);
+  confirmCancel();
+  await act(async () => cancelButton(view).props.onPress());
+  expect(navigation.dispatch).toHaveBeenCalledTimes(1);
 });
 
 it('does not deliver a restored response after experimental requests are disabled during verification', async () => {
