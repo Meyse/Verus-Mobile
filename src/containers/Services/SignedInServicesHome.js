@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -10,13 +10,16 @@ import {loadAddressBook} from '../../utils/addressBook/addressBook';
 import {requestServiceStoredData} from '../../utils/auth/authBox';
 import {
   CONNECTED_APPS_SERVICE_ID,
-  CONNECTED_SERVICE_DISPLAY_INFO,
   GIFT_CARD_SERVICE_ID,
   VERUSID_SERVICE_ID,
 } from '../../utils/constants/services';
 import {isExperimentalGenericRequestsEnabled} from '../../utils/deeplink/experimentalDeeplinks';
 import {hasLocalConnectedAppsState} from './ServicesOverview/ServicesOverview';
 import {normalizeGiftCardServiceData} from '../../utils/giftCard/giftCard';
+import {useAuthorizationIdentities} from '../../hooks/useAuthorizationIdentities';
+import {getAppEncryptionSessionKey} from '../../utils/deeplink/appEncryptionSession';
+import {captureAuthorizationContext} from '../../utils/appAuthorization/jobs';
+import {loadConnectedApps} from '../../utils/appAuthorization/connectedApps';
 
 const GRID_COLUMNS = 2;
 const TILE_ICON_SIZE = 24;
@@ -63,11 +66,69 @@ const useConnectedAppsAvailable = () => {
   }, [accountHash, verusIdServiceData]);
   const hasLocalConnectedApps = useFocusedCount(loadLocalState);
 
-  return (
-    experimentalRequestsEnabled ||
-    hasAuthorizationJobs ||
-    hasLocalConnectedApps === true
+  return {
+    available:
+      experimentalRequestsEnabled ||
+      hasAuthorizationJobs ||
+      hasLocalConnectedApps === true,
+    // Redesign 2026-12-09: only local state can hold a connected app.
+    hasLocalConnectedApps,
+  };
+};
+
+// Redesign 2026-12-09 (board r8-01/r8-02): the Connected apps tile always
+// shows. Its line counts the apps with the lead developer's inventory read
+// (cached for a minute and shared with Connected apps), and reads only when
+// the profile holds local approvals or storage.
+const useConnectedAppsCount = hasLocalConnectedApps => {
+  const sessionKey = useSelector(state => getAppEncryptionSessionKey(state, null));
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const context = useMemo(
+    () =>
+      captureAuthorizationContext({
+        assertActive: () => {
+          if (!mounted.current) {
+            throw Object.assign(new Error('Services closed.'), {code: 'SESSION_CHANGED'});
+          }
+        },
+      }),
+    [sessionKey],
   );
+  const identities = useAuthorizationIdentities(context, 0, true, hasLocalConnectedApps !== true);
+  const [count, setCount] = useState(null);
+  useEffect(() => {
+    if (hasLocalConnectedApps == null) return undefined;
+    if (hasLocalConnectedApps === false) {
+      setCount(0);
+      return undefined;
+    }
+    // The inventory is empty until its first read ends.
+    if (!identities.length) return undefined;
+    let active = true;
+    loadConnectedApps(identities, context)
+      .then(result => {
+        if (active) setCount(result.apps.length);
+      })
+      .catch(() => {
+        if (active) setCount(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [context, hasLocalConnectedApps, identities]);
+  return count;
+};
+
+const getConnectedAppsLine = count => {
+  if (count == null) return null;
+  if (count === 0) return 'Connect your apps';
+  return count === 1 ? '1 app' : `${count} apps`;
 };
 
 // The count stays null until the first load ends, so a tile does not show its
@@ -143,8 +204,8 @@ const SignedInServicesHome = ({navigation}) => {
   const insets = useSafeAreaInsets();
   const giftCardCount = useFocusedCount(loadGiftCardCount);
   const addressCount = useFocusedCount(loadAddressCount);
-  const connectedAppsAvailable = useConnectedAppsAvailable();
-  const connectedAppsInfo = CONNECTED_SERVICE_DISPLAY_INFO[CONNECTED_APPS_SERVICE_ID];
+  const {hasLocalConnectedApps} = useConnectedAppsAvailable();
+  const connectedAppsCount = useConnectedAppsCount(hasLocalConnectedApps);
 
   const services = [
     {
@@ -162,20 +223,16 @@ const SignedInServicesHome = ({navigation}) => {
       line: getAddressBookLine(addressCount),
       onPress: () => navigation.navigate('AddressBook'),
     },
-    ...(connectedAppsAvailable
-      ? [
-          {
-            key: 'connected-apps',
-            title: connectedAppsInfo.title,
-            Icon: AppWindow,
-            line: connectedAppsInfo.description,
-            onPress: () =>
-              navigation.navigate('Service', {
-                service: CONNECTED_APPS_SERVICE_ID,
-              }),
-          },
-        ]
-      : []),
+    {
+      key: 'connected-apps',
+      title: 'Connected apps',
+      Icon: AppWindow,
+      line: getConnectedAppsLine(connectedAppsCount),
+      onPress: () =>
+        navigation.navigate('Service', {
+          service: CONNECTED_APPS_SERVICE_ID,
+        }),
+    },
   ];
   const rows = [];
   for (let index = 0; index < services.length; index += GRID_COLUMNS) {
