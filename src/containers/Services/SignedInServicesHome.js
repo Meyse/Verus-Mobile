@@ -103,6 +103,8 @@ const useConnectedAppsCount = hasLocalConnectedApps => {
   const identities = useAuthorizationIdentities(context, 0, true);
   const [count, setCount] = useState(null);
   useEffect(() => {
+    // A new session or inventory starts unknown, never with an old count.
+    setCount(null);
     if (hasLocalConnectedApps == null) return undefined;
     // Without linked VerusIDs or local records there is nothing to count.
     // With local records the inventory is still being read.

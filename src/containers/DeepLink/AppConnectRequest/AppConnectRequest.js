@@ -132,6 +132,8 @@ function AppConnectRequestContent({route, navigation}) {
   const mounted = useRef(true);
   const viewContext = useRef(null);
   const feeConsent = useRef(null);
+  // Redesign: a cancel confirmed while the fee is prepared declines that fee.
+  const cancelPending = useRef(null);
   const selectionContext = useRef(null);
   const userEdited = useRef(false);
   const storageEdits = useRef({structure: false, fields: []});
@@ -168,6 +170,7 @@ function AppConnectRequestContent({route, navigation}) {
       // prepared transaction and keys local until this explicit review finishes.
       confirmFees: details => {
         assertAuthorizationContext(context);
+        if (cancelPending.current === localContext) return Promise.resolve(false);
         return new Promise(resolve => {
           feeConsent.current = {context, details, resolve};
           setFeeReview(details);
@@ -901,15 +904,25 @@ function AppConnectRequestContent({route, navigation}) {
     const target = cancelTarget.current;
     cancelTarget.current = null;
     if (!target || target.jobId !== jobId || target.context !== viewContext.current) return;
+    cancelPending.current = localContext;
     respondToFees(false);
     if (!mounted.current) return;
     const stop = () =>
-      perform(() => cancelAuthorization(jobId, localContext), {
+      perform(async () => {
+        try {
+          return await cancelAuthorization(jobId, localContext);
+        } catch (failure) {
+          // A cancel that failed leaves later fee reviews to the user.
+          cancelPending.current = null;
+          throw failure;
+        }
+      }, {
         activity: 'cancelling',
         context: localContext,
         // Cancellation returns the saved local review. A network
         // refresh or invalid request must not hide that it succeeded.
         after: result => {
+          cancelPending.current = null;
           setReview(result);
           setSelectedIdentity(result.selectedIdentity || selectedIdentity);
           setStorageBindings(result.storageBindings || []);
@@ -1053,6 +1066,13 @@ function AppConnectRequestContent({route, navigation}) {
           </TextAction>,
         );
       }
+    } else if (balanceCheck?.error && stage === 'choose') {
+      notices.push(<ConnectNotice key="balance" tone="danger">{balanceCheck.error}</ConnectNotice>);
+      notices.push(
+        <TextAction key="retry" disabled={loading} onPress={refreshProgress} style={styles.inlineAction}>
+          Try again
+        </TextAction>,
+      );
     } else if (stage === 'keys') {
       notices.push(<ConnectNotice key="keys" tone="neutral">This wallet has no Z recovery secret. Connecting needs one to encrypt the connection.</ConnectNotice>);
     } else if (stage === 'resume') {
@@ -1172,7 +1192,9 @@ function AppConnectRequestContent({route, navigation}) {
         {rows.map((row, index) => index === 0 ? React.cloneElement(row, {first: true}) : row)}
         {foreignStorageFee ? (
           <Text style={[theme.typography.bodyMd, styles.caption, {color: theme.colors.textSecondary}]}>
-            After one block, you approve the connection on {networkName(review.systemId)}.{foreignSystems.size === 1 ? ' That is payment 2.' : ''}
+            {foreignSystems.size === 1
+              ? `After one block, you approve the connection on ${networkName(review.systemId)}. That is payment 2.`
+              : 'After one block, the wallet shows the next payment.'}
           </Text>
         ) : giftAllocation ? (
           <Text style={[theme.typography.bodyMd, styles.caption, {color: theme.colors.textSecondary}]}>
@@ -1679,7 +1701,7 @@ function AppConnectRequestContent({route, navigation}) {
         title={picker?.field === 'user' || !picker ? 'Choose a VerusID' : STORAGE_IDENTITY_FIELDS.find(([field]) => field === picker.field)?.[1]}>
         {visibleChoices.length === 0 ? (
           <Text style={[theme.typography.bodyMd, styles.sheetNote, {color: theme.colors.textSecondary}]}>
-            No VerusID in this wallet can take this role.
+            {query ? 'No matching VerusIDs' : 'No VerusID in this wallet can take this role.'}
           </Text>
         ) : visibleChoices.map(item => (
           <SelectionRow
