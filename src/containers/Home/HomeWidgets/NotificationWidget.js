@@ -23,6 +23,7 @@ import {useOnboardingTheme} from '../../../theme/onboarding';
 import {fontStyle} from '../../../globals/fonts';
 import {BasicNotification, LoadingNotification, VerusIdProvisioningNotification} from '../../../utils/notification';
 import VerusIdReadyCard from './VerusIdReadyCard';
+import {authorizationNotifications} from '../../../utils/appAuthorization/notifications';
 import LinkVerusIdSheet from '../../Services/ServiceComponents/VerusIdService/LinkVerusIdSheet';
 import {createRegistrationContext} from '../../../utils/identityRegistration';
 import {updateRegistrationUiState} from '../../../actions/actions/services/dispatchers/verusid/registration';
@@ -60,7 +61,12 @@ const NotificationWidget = ({followsHomeNotice = false}) => {
   const activeAccount = useSelector(state => state.authentication.activeAccount);
   const accountHash = activeAccount?.accountHash ?? null;
   const jobs = useObjectSelector(state => state.channelStore_verusid.registrationJobs || {});
-  const registrationNotices = registrationNotifications(jobs, accountHash);
+  const authorizationJobs = useObjectSelector(state => state.channelStore_verusid.authorizationJobs || {});
+  // App authorization and registration share the durable Activity rows.
+  const registrationNotices = [
+    ...authorizationNotifications(authorizationJobs, accountHash),
+    ...registrationNotifications(jobs, accountHash),
+  ];
   const [linkTarget, setLinkTarget] = useState(null);
   // The link sheet stays mounted until its close animation ends, also when its
   // card was the last one.
@@ -124,7 +130,7 @@ const NotificationWidget = ({followsHomeNotice = false}) => {
           {/* No flex here: these lines sit in a column, where flex 1 gave them zero height.
               The status is its own sentence, so it gets its own line under the name. */}
           <Text style={[theme.typography.bodySm, styles.title, styles.columnTitle, styles.highlight, {color: theme.colors.textPrimary}]}>
-            {notice.identityName}
+            {notice.identityName || notice.title[0]}
           </Text>
           <View style={{flexDirection: 'row', alignItems: 'center', gap: 4}}>
           {!!notice.tone && <CircleAlert size={14} color={theme.colors[`${notice.tone}Text`]} />}

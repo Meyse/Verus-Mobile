@@ -2,12 +2,20 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {ScrollView, StyleSheet, Text, TouchableOpacity, View} from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {BookUser, Gift} from 'lucide-react-native';
+import {AppWindow, BookUser, Gift} from 'lucide-react-native';
+import {useSelector} from 'react-redux';
 import signedInCopy from '../../copy/signedIn';
 import {useOnboardingTheme} from '../../theme/onboarding';
 import {loadAddressBook} from '../../utils/addressBook/addressBook';
 import {requestServiceStoredData} from '../../utils/auth/authBox';
-import {GIFT_CARD_SERVICE_ID} from '../../utils/constants/services';
+import {
+  CONNECTED_APPS_SERVICE_ID,
+  CONNECTED_SERVICE_DISPLAY_INFO,
+  GIFT_CARD_SERVICE_ID,
+  VERUSID_SERVICE_ID,
+} from '../../utils/constants/services';
+import {isExperimentalGenericRequestsEnabled} from '../../utils/deeplink/experimentalDeeplinks';
+import {hasLocalConnectedAppsState} from './ServicesOverview/ServicesOverview';
 import {normalizeGiftCardServiceData} from '../../utils/giftCard/giftCard';
 
 const GRID_COLUMNS = 2;
@@ -22,6 +30,45 @@ const loadGiftCardCount = async () => {
 };
 
 const loadAddressCount = async () => (await loadAddressBook()).length;
+
+// Lead developer's availability rule (ServicesOverview): Connected Apps shows
+// with Experimental deeplinks on, or while the profile still has approvals,
+// storage or unfinished jobs to manage. It reads local state only.
+const useConnectedAppsAvailable = () => {
+  const accountHash = useSelector(
+    state => state.authentication.activeAccount?.accountHash,
+  );
+  const experimentalRequestsEnabled = useSelector(
+    isExperimentalGenericRequestsEnabled,
+  );
+  const hasAuthorizationJobs = useSelector(state =>
+    Object.values(state.channelStore_verusid?.authorizationJobs || {}).some(
+      job => job?.accountHash === accountHash,
+    ),
+  );
+  const verusIdServiceData = useSelector(
+    state => state.services?.stored?.[VERUSID_SERVICE_ID],
+  );
+  const loadLocalState = useCallback(async () => {
+    try {
+      return hasLocalConnectedAppsState(
+        await requestServiceStoredData(VERUSID_SERVICE_ID),
+        accountHash,
+      );
+    } catch (_) {
+      return false;
+    }
+    // The stored service data is a dependency so a change reloads the state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountHash, verusIdServiceData]);
+  const hasLocalConnectedApps = useFocusedCount(loadLocalState);
+
+  return (
+    experimentalRequestsEnabled ||
+    hasAuthorizationJobs ||
+    hasLocalConnectedApps === true
+  );
+};
 
 // The count stays null until the first load ends, so a tile does not show its
 // purpose line and then change to a count.
@@ -96,6 +143,8 @@ const SignedInServicesHome = ({navigation}) => {
   const insets = useSafeAreaInsets();
   const giftCardCount = useFocusedCount(loadGiftCardCount);
   const addressCount = useFocusedCount(loadAddressCount);
+  const connectedAppsAvailable = useConnectedAppsAvailable();
+  const connectedAppsInfo = CONNECTED_SERVICE_DISPLAY_INFO[CONNECTED_APPS_SERVICE_ID];
 
   const services = [
     {
@@ -113,6 +162,20 @@ const SignedInServicesHome = ({navigation}) => {
       line: getAddressBookLine(addressCount),
       onPress: () => navigation.navigate('AddressBook'),
     },
+    ...(connectedAppsAvailable
+      ? [
+          {
+            key: 'connected-apps',
+            title: connectedAppsInfo.title,
+            Icon: AppWindow,
+            line: connectedAppsInfo.description,
+            onPress: () =>
+              navigation.navigate('Service', {
+                service: CONNECTED_APPS_SERVICE_ID,
+              }),
+          },
+        ]
+      : []),
   ];
   const rows = [];
   for (let index = 0; index < services.length; index += GRID_COLUMNS) {

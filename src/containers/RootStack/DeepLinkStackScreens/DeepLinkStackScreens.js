@@ -4,17 +4,40 @@ import { defaultHeaderOptions } from '../../../utils/navigation/header';
 import DeepLink from '../../DeepLink/DeepLink';
 import LoginRequestIdentity from '../../DeepLink/LoginRequestIdentity/LoginRequestIdentity';
 import LoginRequestComplete from '../../DeepLink/LoginRequestComplete/LoginRequestComplete';
+// Kept for delegated (app-scoped) responses and their resume path. Other
+// requests finish on the redesigned delivery sheet in GenericRequestHome.
+import GenericRequestComplete from '../../DeepLink/GenericRequestComplete/GenericRequestComplete';
+import AppAuthorizationRequestInfo from '../../DeepLink/AppAuthorizationRequestInfo/AppAuthorizationRequestInfo';
+import LinkedAppInstances from '../../DeepLink/LinkedAppInstances/LinkedAppInstances';
 
 const DeepLinkStack = createStackNavigator();
 
 const DeepLinkStackScreens = props => {
   return (
     <DeepLinkStack.Navigator
+      initialRouteName="VerifyDeepLink"
       screenOptions={defaultHeaderOptions}
     >
       <DeepLinkStack.Screen
+        name="AppAuthorizationRequestInfo"
+        component={AppAuthorizationRequestInfo}
+        options={{title: 'App authorization', headerBackTitleVisible: false, headerRight: () => null}}
+      />
+      <DeepLinkStack.Screen
+        name="LinkedAppInstances"
+        component={LinkedAppInstances}
+        options={{headerShown: false}}
+      />
+      <DeepLinkStack.Screen
         name="VerifyDeepLink"
         component={DeepLink}
+        options={{
+          headerShown: false
+        }}
+      />
+      <DeepLinkStack.Screen
+        name="GenericRequestComplete"
+        component={GenericRequestComplete}
         options={{
           headerShown: false
         }}
