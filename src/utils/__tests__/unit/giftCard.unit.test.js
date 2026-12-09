@@ -49,6 +49,7 @@ const mockGetIdentity = jest.fn();
 const mockFundRawTransaction = jest.fn();
 const mockGetInfo = jest.fn();
 const mockGetSpendableUtxos = jest.fn();
+const mockIsSupportedFundingUtxo = jest.fn(() => true);
 const mockGetTransaction = jest.fn();
 const mockSendRawTransaction = jest.fn();
 const mockCreateUpdateIdentityTxWithUtxos = jest.fn();
@@ -122,6 +123,7 @@ jest.mock('../../api/channels/vrpc/callCreators', () => ({
   }))),
   getUsedUtxos: (...args) => jest.requireActual('../../api/channels/vrpc/requests/getAddressUtxos').getUsedUtxos(...args),
   getSignedFundingUtxos: jest.fn((_system, inputs) => inputs),
+  isSupportedFundingUtxo: (...args) => mockIsSupportedFundingUtxo(...args),
   getTransaction: mockGetTransaction,
   sendRawTransaction: mockSendRawTransaction,
 }));
@@ -879,6 +881,114 @@ describe('gift card helpers', () => {
         },
       }),
     ).rejects.toThrow('Fee exceeds maximum gift card funding fee.');
+  });
+
+  describe('outputs the funding address cannot spend by itself', () => {
+    const plainUtxo = {
+      txid: 'aa'.repeat(32),
+      outputIndex: 0,
+      satoshis: 100000000,
+      script: '00',
+    };
+    // The address index lists it under the funding address, but its script is
+    // not a simple single-owner output (a staking output, for example).
+    const stakingUtxo = {
+      txid: 'bb'.repeat(32),
+      outputIndex: 1,
+      satoshis: 500000000,
+      script: '01',
+    };
+    const fund = async () => preflightGiftCardFunding({
+      card: await createGiftCard({
+        requestIsTestnet: false,
+        activeCoinsForUser: [],
+      }),
+      selections: {
+        funds: [
+          {
+            systemId: mockRootCoin.system_id,
+            currencyId: mockRootCoin.system_id,
+            amount: '1',
+            coinObj: mockRootCoin,
+          },
+        ],
+        identities: [],
+      },
+      activeCoinsForUser: [mockRootCoin],
+      activeAccount: {
+        keys: {
+          [mockRootCoin.id]: {
+            vrpc: {
+              addresses: ['RSourceAddress'],
+            },
+          },
+        },
+      },
+    });
+
+    beforeEach(() => {
+      mockDeriveKeyPair.mockImplementation(async () => ({
+        addresses: ['RDCr3h5wYGoMh2QF7akoZy2GNsjCeSqgpu'],
+        privKey: `K-${mockRootCoin.system_id}`,
+      }));
+      mockGetSpendableUtxos.mockResolvedValue([stakingUtxo, plainUtxo]);
+      mockIsSupportedFundingUtxo.mockImplementation(
+        (_systemId, utxo) => utxo !== stakingUtxo,
+      );
+    });
+
+    afterEach(() => {
+      mockIsSupportedFundingUtxo.mockImplementation(() => true);
+    });
+
+    it('are never offered to the node as funding inputs', async () => {
+      mockTransactionFromHex.mockImplementation(hex => ({
+        expiryHeight: 1200,
+        ins: hex === 'funded-gift'
+          ? [{hash: Buffer.from(plainUtxo.txid, 'hex').reverse(), index: plainUtxo.outputIndex}]
+          : [],
+        getId: () => `${hex}-txid`,
+      }));
+      mockValidateFundedCurrencyTransfer.mockReturnValueOnce({
+        valid: true,
+        sent: {[mockRootCoin.system_id]: '100000000'},
+        fees: {[mockRootCoin.system_id]: '10000'},
+      });
+
+      const plan = await fund();
+
+      expect(mockIsSupportedFundingUtxo).toHaveBeenCalledWith(
+        mockRootCoin.system_id,
+        stakingUtxo,
+        'RSourceAddress',
+      );
+      expect(mockFundRawTransaction).toHaveBeenCalledWith(
+        mockRootCoin.system_id,
+        'unfunded-gift',
+        [{txid: plainUtxo.txid, voutnum: plainUtxo.outputIndex}],
+        'RSourceAddress',
+        0.0001,
+      );
+      expect(plan.transactions[0].inputs).toEqual([plainUtxo]);
+    });
+
+    it('are explained when the remaining funds fall short', async () => {
+      mockFundRawTransaction.mockResolvedValueOnce({
+        error: {code: -6, message: 'Insufficient funds'},
+      });
+
+      await expect(fund()).rejects.toThrow(
+        /^Insufficient funds Some funds at this address are in outputs that a gift card cannot be funded from\./,
+      );
+    });
+
+    it('are not blamed for an unrelated funding error', async () => {
+      mockFundRawTransaction.mockResolvedValueOnce({
+        error: {code: -32603, message: 'Request timed out'},
+      });
+
+      await expect(fund()).rejects.toThrow(/^Request timed out$/);
+    });
   });
 
   it('rejects gift card funding that consumes an unrelated reserve currency as a fee', async () => {
@@ -2508,7 +2618,11 @@ describe('gift card helpers', () => {
         txHex: 'identity-update-tx', inputs: []}]},
       persistPendingBroadcast,
     })).rejects.toThrow(/expired before submission/);
-    expect(persistPendingBroadcast).toHaveBeenCalledTimes(2);
+    // The batch is saved, then the attempt marker. Nothing was handed over,
+    // so the marker is withdrawn again.
+    expect(persistPendingBroadcast).toHaveBeenCalledTimes(3);
+    expect(persistPendingBroadcast.mock.calls[1][0].transactions[0].broadcastAttempted).toBe(true);
+    expect(persistPendingBroadcast.mock.calls[2][0].transactions[0]).not.toHaveProperty('broadcastAttempted');
     expect(mockSendRawTransaction).not.toHaveBeenCalled();
   });
 

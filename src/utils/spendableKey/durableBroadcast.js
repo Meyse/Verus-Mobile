@@ -498,26 +498,45 @@ export const broadcastPendingTransactions = async ({
       }
     }
 
+    const beforeAttempt = transaction;
+
     transaction = {...transaction, broadcastAttempted: true};
     currentBroadcast = replaceTransaction(currentBroadcast, index, transaction);
     await persistPendingBroadcast(currentBroadcast);
 
-    // Persistence may involve authentication, so the reviewed transaction is
-    // rechecked once, after it returns and immediately before the handoff.
-    if (beforeSend) await beforeSend(transaction, currentBroadcast);
+    try {
+      // Persistence may involve authentication, so the reviewed transaction is
+      // rechecked once, after it returns and immediately before the handoff.
+      if (beforeSend) await beforeSend(transaction, currentBroadcast);
 
-    await validatePendingTransaction(
-      transaction,
-      identityContext,
-      true,
-      resumeSavedTransactions,
-    );
+      await validatePendingTransaction(
+        transaction,
+        identityContext,
+        true,
+        resumeSavedTransactions,
+      );
 
-    if (beforeBroadcast) await beforeBroadcast();
-    if (assertCurrent) assertCurrent();
+      if (beforeBroadcast) await beforeBroadcast();
+      if (assertCurrent) assertCurrent();
+      assertCanBroadcast?.();
+    } catch (refusal) {
+      // A check refused the transaction before any bytes were handed over.
+      // Withdraw the marker saved above, so a transaction that never left the
+      // device is not recorded as attempted. A marker from an earlier attempt
+      // stays. If this save fails the marker stays too, which only costs a
+      // lookup before the next attempt.
+      if (beforeAttempt.broadcastAttempted !== true) {
+        try {
+          await persistPendingBroadcast(
+            replaceTransaction(currentBroadcast, index, beforeAttempt),
+          );
+        } catch (_) {}
+      }
+
+      throw refusal;
+    }
 
     // The RPC call hands off the bytes; only a matching reply acknowledges them.
-    assertCanBroadcast?.();
     try {
       await broadcastSignedTransaction(
         transaction,

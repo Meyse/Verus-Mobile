@@ -45,6 +45,7 @@ import {
   getSpendableUtxos,
   getUsedUtxos,
   getSignedFundingUtxos,
+  isSupportedFundingUtxo,
   getTransaction,
 } from '../api/channels/vrpc/callCreators';
 import {getIdentity} from '../api/channels/verusid/callCreators';
@@ -1676,6 +1677,29 @@ const addTopupsToGroups = (groups, topups, activeCoinsForUser, activeAccount) =>
   });
 };
 
+const UNSUPPORTED_FUNDING_OUTPUTS_HINT =
+  'Some funds at this address are in outputs that a gift card cannot be funded from. Send your balance to your own address in an ordinary transaction first, then try again.';
+
+// Gift funding signs only simple outputs that the source address controls by
+// itself. The address index also lists others there, such as a staking output
+// or one that names a second controller. They are never offered as inputs, so
+// one of them cannot stop the funding. An ordinary send can still spend them.
+const selectFundingUtxos = (systemId, sourceAddress, utxos, excludedUtxos) => {
+  const supported = utxos.filter(utxo =>
+    isSupportedFundingUtxo(systemId, utxo, sourceAddress),
+  );
+
+  return {
+    utxos: excludeUtxos(supported, excludedUtxos),
+    hasUnsupported: supported.length < utxos.length,
+  };
+};
+
+// The outputs left out above can be the reason funds fall short. Say how to
+// make them usable.
+const withUnsupportedFundingHint = (message, hasUnsupported) =>
+  hasUnsupported ? `${message} ${UNSUPPORTED_FUNDING_OUTPUTS_HINT}` : message;
+
 const getFundingUtxos = async (
   systemId,
   sourceAddress,
@@ -1685,7 +1709,7 @@ const getFundingUtxos = async (
   const currencies = [systemId, ...(outputs || []).map(output => output.currency)];
   const utxos = await getSpendableUtxos(systemId, currencies, [sourceAddress]);
 
-  return excludeUtxos(utxos, excludedUtxos);
+  return selectFundingUtxos(systemId, sourceAddress, utxos, excludedUtxos);
 };
 
 // Fresh outputs use currency. Saved receipts keep the same ID as currencyId.
@@ -1757,7 +1781,7 @@ const buildCurrencyFundingTransaction = async ({
     toCurrencyTransferOutputs(outputs, getTransferDestinationKey),
     Number(BigNumber(infoRes.result.longestchain).plus(100).toString()),
   );
-  const fundingUtxos = await getFundingUtxos(
+  const {utxos: fundingUtxos, hasUnsupported} = await getFundingUtxos(
     group.systemId,
     sourceAddress,
     outputs,
@@ -1773,7 +1797,14 @@ const buildCurrencyFundingTransaction = async ({
     satsToCoins(getParentFeeSats(group.systemId, outputs)).toNumber(),
   );
 
-  if (fundRes.error) throw new Error(fundRes.error.message);
+  if (fundRes.error) {
+    throw new Error(
+      withUnsupportedFundingHint(
+        fundRes.error.message,
+        hasUnsupported && /insufficient funds/i.test(fundRes.error.message),
+      ),
+    );
+  }
 
   const inputs = getSignedFundingUtxos(
     group.systemId,
@@ -1836,14 +1867,16 @@ const getIdentityFundingInputPlan = async ({
   excludedUtxos = [],
 }) => {
   const usesCurrencyTransfer = outputs.length > 0;
-  const sourceUtxos = usesCurrencyTransfer
+  const {utxos: sourceUtxos, hasUnsupported} = usesCurrencyTransfer
     ? await getFundingUtxos(
         group.systemId,
         sourceAddress,
         outputs,
         excludedUtxos,
       )
-    : excludeUtxos(
+    : selectFundingUtxos(
+        group.systemId,
+        sourceAddress,
         await getSpendableUtxos(
           group.systemId,
           group.systemId,
@@ -1875,7 +1908,10 @@ const getIdentityFundingInputPlan = async ({
 
   if (usesCurrencyTransfer) {
     throw new Error(
-      `Wallet does not contain enough native funds for the gift card outputs and transaction fee on ${group.systemId}.`,
+      withUnsupportedFundingHint(
+        `Wallet does not contain enough native funds for the gift card outputs and transaction fee on ${group.systemId}.`,
+        hasUnsupported,
+      ),
     );
   }
 
@@ -1889,7 +1925,10 @@ const getIdentityFundingInputPlan = async ({
 
   if (identityFeeUtxos == null) {
     throw new Error(
-      `Wallet cannot fund the transaction fee, and the VerusID does not contain enough native funds to pay it while retaining the gift card claim fee on ${group.systemId}.`,
+      withUnsupportedFundingHint(
+        `Wallet cannot fund the transaction fee, and the VerusID does not contain enough native funds to pay it while retaining the gift card claim fee on ${group.systemId}.`,
+        hasUnsupported,
+      ),
     );
   }
 

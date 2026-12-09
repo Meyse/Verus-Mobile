@@ -14,7 +14,10 @@ import { CoinDirectory } from '../CoinData/CoinDirectory';
 import { coinsList } from '../CoinData/CoinsList';
 import VrpcProvider from '../vrpc/vrpcInterface';
 import { requestServiceStoredData } from '../auth/authBox';
-import { VERUSID_SERVICE_ID } from '../constants/services';
+import {
+  STORAGE_IDENTITY_NOT_LINKABLE,
+  VERUSID_SERVICE_ID,
+} from '../constants/services';
 import { SET_WATCHED_VERUSIDS } from '../constants/storeType';
 import { convertFqnToDisplayFormat } from '../fullyqualifiedname';
 import { getIdentity } from '../api/channels/verusid/requests/getIdentity';
@@ -383,8 +386,7 @@ export const linkSelectedIdentities = async ({ context, identities }) => {
             context,
           );
           assertCurrent(context);
-          if (saved === false)
-            throw new Error('This storage identity is managed in Connected Apps.');
+          if (saved === false) throw new Error(STORAGE_IDENTITY_NOT_LINKABLE);
           record.linked.add(identity.identityAddress);
         }
 

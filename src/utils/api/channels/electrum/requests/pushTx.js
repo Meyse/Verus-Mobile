@@ -13,6 +13,8 @@ import { networks, Transaction } from 'bitgo-utxo-lib';
 import { requestPrivKey } from '../../../../auth/authBox';
 import {
   broadcastStatusUnknownMessage,
+  earlierBroadcastSentMessage,
+  isElectrumTransactionRejection,
   isNodeTransactionRejection,
 } from '../../../../errors';
 import {
@@ -31,10 +33,32 @@ import {
 
 export const ELECTRUM_BROADCAST_REJECTED_CODE =
   "ELECTRUM_BROADCAST_REJECTED";
+export const ELECTRUM_EARLIER_BROADCAST_SENT_CODE =
+  "ELECTRUM_EARLIER_BROADCAST_SENT";
 // After an unclear broadcast response the signed transaction is looked up
-// exactly once, following a short pause. Nothing is retried or stored.
+// exactly once, following a short pause. Its signed bytes are never retried or
+// stored. Only its ID is remembered, in memory, so that the next send from the
+// same address can look it up again first.
 export const ELECTRUM_RECONCILIATION_PROPAGATION_DELAY_MS = 3000;
 export const ELECTRUM_RECONCILIATION_LOOKUP_TIMEOUT_MS = 10000;
+// A later send gives relays this long, counted from the unclear broadcast,
+// before it accepts a server's answer that the transaction is not there.
+export const ELECTRUM_UNRESOLVED_BROADCAST_SETTLE_MS = 15000;
+
+const MAX_UNRESOLVED_BROADCASTS = 5;
+const LOOKUP_FOUND = 'found';
+const LOOKUP_ABSENT = 'absent';
+const LOOKUP_FAILED = 'failed';
+
+// Sends of this app session whose broadcast status stayed unknown, by coin and
+// sending address. Each entry is a public transaction ID and the time of its
+// broadcast. Nothing is written to storage.
+const unresolvedBroadcasts = new Map();
+
+// Unit tests use this to start from an empty session.
+export const resetUnresolvedElectrumBroadcasts = () => {
+  unresolvedBroadcasts.clear();
+};
 
 const isTransactionId = value =>
   typeof value === "string" && /^[0-9a-f]{64}$/i.test(value);
@@ -97,11 +121,14 @@ const normalizeReconciliationOptions = options => {
   return options != null && typeof options === 'object' ? options : {};
 };
 
-export const reconcileElectrumBroadcast = async (
+// Looks the exact signed transaction up once. It is absent when a server
+// answers without it. A lookup that cannot be completed proves nothing.
+const lookUpElectrumBroadcast = async (
   coinObj,
   localTxid,
   network,
   options = {},
+  status = {},
 ) => {
   const {
     requestTimeoutMs = ELECTRUM_RECONCILIATION_LOOKUP_TIMEOUT_MS,
@@ -110,15 +137,16 @@ export const reconcileElectrumBroadcast = async (
     onReconciliationStatus,
   } = normalizeReconciliationOptions(options);
 
-  if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) return false;
-  if (!Number.isFinite(propagationDelayMs) || propagationDelayMs < 0) return false;
-  if (typeof wait !== 'function') return false;
+  if (!Number.isFinite(requestTimeoutMs) || requestTimeoutMs <= 0) return LOOKUP_FAILED;
+  if (!Number.isFinite(propagationDelayMs) || propagationDelayMs < 0) return LOOKUP_FAILED;
+  if (typeof wait !== 'function') return LOOKUP_FAILED;
 
   try {
     // A response can be lost after one backend accepts the transaction while
     // the backend selected for the lookup has not indexed it yet, so pause
     // briefly before the single lookup.
     notifyReconciliationStatus(onReconciliationStatus, {
+      ...status,
       phase: 'waiting',
       delayMs: propagationDelayMs,
       txid: localTxid,
@@ -128,6 +156,7 @@ export const reconcileElectrumBroadcast = async (
     if (propagationDelayMs > 0) await wait(propagationDelayMs);
 
     notifyReconciliationStatus(onReconciliationStatus, {
+      ...status,
       phase: 'checking',
       delayMs: propagationDelayMs,
       txid: localTxid,
@@ -139,12 +168,88 @@ export const reconcileElectrumBroadcast = async (
       requestTimeoutMs,
     );
 
-    if (typeof response?.result !== 'string') return false;
+    if (typeof response?.result !== 'string') return LOOKUP_ABSENT;
 
     parseAndVerifyRawTransaction(response.result, localTxid, network);
-    return true;
+    return LOOKUP_FOUND;
   } catch (_) {
-    return false;
+    return LOOKUP_FAILED;
+  }
+};
+
+export const reconcileElectrumBroadcast = async (
+  coinObj,
+  localTxid,
+  network,
+  options = {},
+) =>
+  (await lookUpElectrumBroadcast(coinObj, localTxid, network, options)) ===
+  LOOKUP_FOUND;
+
+const rememberUnresolvedBroadcast = (guardKey, txid) => {
+  const others = (unresolvedBroadcasts.get(guardKey) || []).filter(
+    broadcast => broadcast.txid !== txid,
+  );
+
+  unresolvedBroadcasts.set(
+    guardKey,
+    [...others, {txid, at: Date.now()}].slice(-MAX_UNRESOLVED_BROADCASTS),
+  );
+};
+
+// A transaction whose broadcast status stayed unknown may still have been
+// sent. Look each one up again before another payment is built from the same
+// address. If one is on the network, stop: the user has to see that payment
+// before deciding to send anything else. A server that answers without it
+// settles the question. A lookup that cannot be completed is repeated before
+// the next send, and does not hold this one back.
+const assertEarlierBroadcastsNotSent = async (
+  coinObj,
+  guardKey,
+  network,
+  reconciliationOptions,
+) => {
+  const earlier = unresolvedBroadcasts.get(guardKey);
+  if (!earlier?.length) return;
+
+  const options = normalizeReconciliationOptions(reconciliationOptions);
+  const outcomes = await Promise.all(
+    earlier.map(broadcast => {
+      const age = Date.now() - broadcast.at;
+      const settleMs = Math.min(
+        ELECTRUM_UNRESOLVED_BROADCAST_SETTLE_MS,
+        Math.max(0, ELECTRUM_UNRESOLVED_BROADCAST_SETTLE_MS - age),
+      );
+
+      return lookUpElectrumBroadcast(
+        coinObj,
+        broadcast.txid,
+        network,
+        {...options, propagationDelayMs: options.propagationDelayMs ?? settleMs},
+        {earlier: true},
+      );
+    }),
+  );
+
+  const txidsWith = outcome =>
+    earlier
+      .filter((_, index) => outcomes[index] === outcome)
+      .map(broadcast => broadcast.txid);
+  const sent = txidsWith(LOOKUP_FOUND);
+  const settled = new Set([...sent, ...txidsWith(LOOKUP_ABSENT)]);
+  const remaining = (unresolvedBroadcasts.get(guardKey) || []).filter(
+    broadcast => !settled.has(broadcast.txid),
+  );
+
+  if (remaining.length) unresolvedBroadcasts.set(guardKey, remaining);
+  else unresolvedBroadcasts.delete(guardKey);
+
+  if (sent.length) {
+    throw Object.assign(new Error(earlierBroadcastSentMessage(sent)), {
+      code: ELECTRUM_EARLIER_BROADCAST_SENT_CODE,
+      earlierBroadcastSent: true,
+      earlierTxids: sent,
+    });
   }
 };
 
@@ -223,15 +328,32 @@ export const pushTx = async (
           : "The Electrum proxy returned an unclear broadcast response.");
 
       // Only a node's decode or validation rejection proves the first relay
-      // failed. Proxies also return error envelopes for lost responses.
-      if ((response.error != null && response.result != null) || !isNodeTransactionRejection(responseError)) {
+      // failed. Proxies also return error envelopes for lost responses. The
+      // rejection arrives with the node's RPC code, or in the wording an
+      // Electrum server wraps around it.
+      const rejected =
+        isNodeTransactionRejection(responseError) ||
+        isElectrumTransactionRejection(responseError);
+
+      if ((response.error != null && response.result != null) || !rejected) {
         return resolveAmbiguousBroadcast({detail: message, response});
       }
 
       return broadcastErrorResult({
         ambiguous: false,
-        code: responseError.code,
+        code: responseError.code ?? ELECTRUM_BROADCAST_REJECTED_CODE,
         message,
+        response,
+        localTxid,
+      });
+    }
+
+    // Older Electrum servers return the node's refusal as the result.
+    if (isElectrumTransactionRejection(response?.result)) {
+      return broadcastErrorResult({
+        ambiguous: false,
+        code: ELECTRUM_BROADCAST_REJECTED_CODE,
+        message: response.result,
         response,
         localTxid,
       });
@@ -660,6 +782,18 @@ export const sendRawTx = async (
     throw new Error('The Electrum payment amount changed. Review the transaction again.');
   }
 
+  const ownerAddress = activeUser?.keys?.[coinObj.id]?.[ELECTRUM]?.addresses?.[0];
+  const guardKey = `${coinObj.id}:${ownerAddress}`;
+
+  // Nothing is built or signed while an earlier payment from this address may
+  // have gone through unnoticed.
+  await assertEarlierBroadcastsNotSent(
+    coinObj,
+    guardKey,
+    network,
+    reconciliationOptions,
+  );
+
   // Rebuild from current inputs and sign. txPreflight refuses to sign unless
   // the rebuilt payment matches the reviewed address, value and fee.
   const preflight = await txPreflight(
@@ -675,6 +809,10 @@ export const sendRawTx = async (
   const sent = await pushTx(coinObj, reviewed.params.rawtx, reconciliationOptions);
 
   if (sent.err) {
+    if (sent.ambiguousBroadcast === true && isTransactionId(sent.localTxid)) {
+      rememberUnresolvedBroadcast(guardKey, sent.localTxid);
+    }
+
     throw Object.assign(new Error(sent.result.message), {
       code: sent.code,
       ambiguousBroadcast: sent.ambiguousBroadcast === true,

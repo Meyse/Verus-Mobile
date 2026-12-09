@@ -159,3 +159,19 @@ export const getSignedFundingUtxos = (systemId, candidates, source, options = {}
     return {...input, address: source, currencyvalues};
   });
 };
+
+/**
+ * Whether `source` alone controls this candidate through a script the strict
+ * reader above accepts. The address index also lists outputs it does not, such
+ * as a staking output or one that names a second controller. Gift funding and
+ * claims leave those out of their candidates, so one of them cannot stop the
+ * transaction. An ordinary send can still spend them.
+ */
+export const isSupportedFundingUtxo = (systemId, candidate, source) => {
+  try {
+    getSignedFundingUtxos(systemId, [candidate], source);
+    return true;
+  } catch (_) {
+    return false;
+  }
+};

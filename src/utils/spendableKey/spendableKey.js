@@ -28,6 +28,7 @@ import {
   getFundingPrevouts,
   getUsedUtxos,
   getSignedFundingUtxos,
+  isSupportedFundingUtxo,
 } from '../api/channels/vrpc/requests/getAddressUtxos';
 import {
   getFriendlyNameMap,
@@ -1482,6 +1483,7 @@ export const preflightSpendableKeyClaim = async ({
 }) => {
   const reviewContext = captureIdentityUpdateContext();
   const transactions = [];
+  const unclaimable = [];
   const unsupportedIdentities = [];
 
   for (const system of claimPlan.systems) {
@@ -1509,7 +1511,25 @@ export const preflightSpendableKeyClaim = async ({
       throw new Error(`No destination address found for ${system.coinObj.display_ticker || system.coinObj.id}.`);
     }
 
-    let availableUtxos = [...system.utxos];
+    // The address index can list outputs the claim key cannot sweep by itself,
+    // such as one that also names another controller. They stay on the key and
+    // are reported with the plan. One of them must not stop the claim of
+    // everything else.
+    let availableUtxos = system.utxos.filter(utxo =>
+      isSupportedFundingUtxo(system.systemId, utxo, system.claimAddress),
+    );
+    const leftOnKey = system.utxos.filter(utxo => !availableUtxos.includes(utxo));
+
+    for (const [currencyId, sats] of sumUtxoBalances(system.systemId, leftOnKey)) {
+      if (sats.isGreaterThan(0)) {
+        unclaimable.push({
+          systemId: system.systemId,
+          currencyId,
+          satoshis: sats.toString(),
+          amount: satsToCoins(sats).toString(),
+        });
+      }
+    }
 
     for (let i = 0; i < system.identities.length; i++) {
       const identity = system.identities[i];
@@ -1659,7 +1679,11 @@ export const preflightSpendableKeyClaim = async ({
   }
 
   if (transactions.length === 0) {
-    throw new Error('No claimable transparent funds or VerusIDs were found on this spendable key.');
+    throw new Error(
+      unclaimable.length
+        ? 'The funds on this spendable key are in outputs this wallet cannot claim with the key alone.'
+        : 'No claimable transparent funds or VerusIDs were found on this spendable key.',
+    );
   }
 
   assertIdentityUpdateContext(reviewContext);
@@ -1670,6 +1694,8 @@ export const preflightSpendableKeyClaim = async ({
     destinationBySystem,
     privateAddressBySystem,
     transactions,
+    // Funds left on the key because the claim key cannot spend them by itself.
+    unclaimable,
   };
 };
 

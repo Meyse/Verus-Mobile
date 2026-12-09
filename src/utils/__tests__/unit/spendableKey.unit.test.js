@@ -160,6 +160,7 @@ const mockFindCoinObj = jest.fn((key, _userName, useSystemId) => {
 const mockDeriveKeyPair = jest.fn();
 const mockGetAddressUtxos = jest.fn();
 const mockGetSignedFundingUtxos = jest.fn((_systemId, inputs) => inputs);
+const mockIsSupportedFundingUtxo = jest.fn(() => true);
 const mockGetInfo = jest.fn();
 const mockGetTransaction = jest.fn();
 const mockSendRawTransaction = jest.fn();
@@ -246,6 +247,7 @@ jest.mock('../../api/channels/vrpc/requests/getAddressUtxos', () => ({
   ...jest.requireActual('../../api/channels/vrpc/requests/getAddressUtxos'),
   getFundingPrevouts: jest.fn(async (_systemId, inputs) => inputs),
   getSignedFundingUtxos: (...args) => mockGetSignedFundingUtxos(...args),
+  isSupportedFundingUtxo: (...args) => mockIsSupportedFundingUtxo(...args),
 }));
 
 jest.mock('../../api/channels/verusid/callCreators', () => ({
@@ -1215,6 +1217,118 @@ describe('spendable key claim utilities', () => {
       ],
       1300,
     );
+  });
+
+  describe('outputs the claim key cannot spend by itself', () => {
+    // The address index lists it under the claim address, but its script also
+    // names another controller.
+    const sharedUtxo = makeUtxo({
+      txid: '5a'.repeat(32),
+      outputIndex: 3,
+      satoshis: 5000,
+      currencyvalues: {[mockRootCoin.system_id]: '0.00005'},
+    });
+    const claim = utxos => preflightSpendableKeyClaim({
+      claimPlan: {
+        requestIsTestnet: false,
+        systems: [
+          {
+            systemId: mockRootCoin.system_id,
+            coinObj: mockRootCoin,
+            claimWif: 'claim-wif',
+            claimAddress: mockRootClaimAddress,
+            utxos,
+            identities: [],
+          },
+        ],
+      },
+      destinationBySystem: {
+        [mockRootCoin.system_id]: mockDestinationAddress,
+      },
+    });
+
+    beforeEach(() => {
+      mockIsSupportedFundingUtxo.mockImplementation(
+        (_systemId, utxo) => utxo !== sharedUtxo,
+      );
+    });
+
+    afterEach(() => {
+      mockIsSupportedFundingUtxo.mockImplementation(() => true);
+    });
+
+    it('stay on the key while everything else is claimed', async () => {
+      mockTxInputsByHex['funded-sweep'] = [
+        inputForUtxo(rootFeeUtxo),
+        inputForUtxo(rootTokenUtxo),
+      ];
+
+      const plan = await claim([sharedUtxo, rootFeeUtxo, rootTokenUtxo]);
+
+      expect(mockIsSupportedFundingUtxo).toHaveBeenCalledWith(
+        mockRootCoin.system_id,
+        sharedUtxo,
+        mockRootClaimAddress,
+      );
+      // It is neither bound for signing nor offered to the node as an input.
+      expect(mockGetSignedFundingUtxos).toHaveBeenCalledWith(
+        mockRootCoin.system_id,
+        [rootFeeUtxo, rootTokenUtxo],
+        mockRootClaimAddress,
+      );
+      expect(mockEndpoints[mockRootCoin.system_id].fundRawTransaction).toHaveBeenCalledWith(
+        'unfunded-sweep',
+        [
+          {txid: rootFeeUtxo.txid, voutnum: rootFeeUtxo.outputIndex},
+          {txid: rootTokenUtxo.txid, voutnum: rootTokenUtxo.outputIndex},
+        ],
+        mockDestinationAddress,
+        0.0002,
+      );
+      expect(plan.transactions).toHaveLength(1);
+      expect(plan.transactions[0].inputs).toEqual([rootFeeUtxo, rootTokenUtxo]);
+      // The review is told what the claim leaves behind.
+      expect(plan.unclaimable).toEqual([
+        {
+          systemId: mockRootCoin.system_id,
+          currencyId: mockRootCoin.system_id,
+          satoshis: '5000',
+          amount: '0.00005',
+        },
+      ]);
+    });
+
+    it('are named as the reason when nothing else is on the key', async () => {
+      await expect(claim([sharedUtxo])).rejects.toThrow(
+        'cannot claim with the key alone',
+      );
+      expect(mockEndpoints[mockRootCoin.system_id].fundRawTransaction).not.toHaveBeenCalled();
+    });
+  });
+
+  it('reports nothing left behind when the claim key controls every output', async () => {
+    mockTxInputsByHex['funded-sweep'] = [inputForUtxo(rootFeeUtxo)];
+
+    const plan = await preflightSpendableKeyClaim({
+      claimPlan: {
+        requestIsTestnet: false,
+        systems: [
+          {
+            systemId: mockRootCoin.system_id,
+            coinObj: mockRootCoin,
+            claimWif: 'claim-wif',
+            claimAddress: mockRootClaimAddress,
+            utxos: [rootFeeUtxo],
+            identities: [],
+          },
+        ],
+      },
+      destinationBySystem: {
+        [mockRootCoin.system_id]: mockDestinationAddress,
+      },
+    });
+
+    expect(plan.unclaimable).toEqual([]);
   });
 
   it.each([

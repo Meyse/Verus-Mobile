@@ -56,13 +56,21 @@ export const confirmVerifiedClaimFees = (
   const description =
     fees.map(fee => `${fee.coins} ${currencyName(fee.currency)}`).join('\n') ||
     '0';
+  // A claim leaves out funds the claim key cannot spend by itself. Say so
+  // before the user agrees, because the amount shown for the key includes them.
+  const leftOnKey = (preflightPlan.unclaimable || [])
+    .map(item => `${item.amount} ${currencyName(item.currencyId)}`)
+    .join('\n');
+  const notClaimed = leftOnKey
+    ? `\n\nNot included in this claim:\n\n${leftOnKey}\n\nThese funds are in outputs this wallet cannot spend with the claim key alone. They stay on the key.`
+    : '';
 
   return new Promise(resolve =>
     Alert.alert(
       title,
       feeDescription
         ? `${feeDescription}\n\n${description}`
-        : `Network fees will be deducted from the claim:\n\n${description}\n\nContinue with this claim?`,
+        : `Network fees will be deducted from the claim:\n\n${description}${notClaimed}\n\nContinue with this claim?`,
       [
         {text: 'Cancel', style: 'cancel', onPress: () => resolve(false)},
         {text: actionLabel, onPress: () => resolve(true)},
