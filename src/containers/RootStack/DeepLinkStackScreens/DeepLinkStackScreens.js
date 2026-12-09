@@ -7,8 +7,11 @@ import LoginRequestComplete from '../../DeepLink/LoginRequestComplete/LoginReque
 // Kept for delegated (app-scoped) responses and their resume path. Other
 // requests finish on the redesigned delivery sheet in GenericRequestHome.
 import GenericRequestComplete from '../../DeepLink/GenericRequestComplete/GenericRequestComplete';
-import AppAuthorizationRequestInfo from '../../DeepLink/AppAuthorizationRequestInfo/AppAuthorizationRequestInfo';
-import LinkedAppInstances from '../../DeepLink/LinkedAppInstances/LinkedAppInstances';
+// Redesign 2026-12-09: the Connect screens replace the lead developer's
+// AppAuthorizationRequestInfo and LinkedAppInstances (kept as legacy files).
+// The route names stay, so his navigation targets keep working.
+import AppConnectRequest from '../../DeepLink/AppConnectRequest/AppConnectRequest';
+import ConnectedApps from '../../DeepLink/ConnectedApps/ConnectedApps';
 
 const DeepLinkStack = createStackNavigator();
 
@@ -20,12 +23,12 @@ const DeepLinkStackScreens = props => {
     >
       <DeepLinkStack.Screen
         name="AppAuthorizationRequestInfo"
-        component={AppAuthorizationRequestInfo}
-        options={{title: 'App authorization', headerBackTitleVisible: false, headerRight: () => null}}
+        component={AppConnectRequest}
+        options={{headerShown: false}}
       />
       <DeepLinkStack.Screen
         name="LinkedAppInstances"
-        component={LinkedAppInstances}
+        component={ConnectedApps}
         options={{headerShown: false}}
       />
       <DeepLinkStack.Screen
