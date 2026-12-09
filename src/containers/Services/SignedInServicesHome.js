@@ -300,7 +300,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 12,
   },
-  gridFiller: {flex: 1},
+  // The filler takes the tile's padding too: flex-basis 0 still counts padding,
+  // so a bare filler made the lone tile wider than the tiles of a full row.
+  gridFiller: {flex: 1, padding: 16},
   tile: {
     flex: 1,
     minHeight: 140,

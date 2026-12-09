@@ -18,6 +18,7 @@ import {InfoSheetRow} from '../../../components/InfoSheetSection';
 import ServiceManagerHeader from '../../../components/ServiceManagerHeader';
 import SkeletonLoader, {SkeletonSection} from '../../../components/SkeletonLoader';
 import StatusBadge from '../../../components/StatusBadge';
+import CopyAction from '../../../components/CopyAction';
 import TextAction from '../../../components/TextAction';
 import VerusIdDetailsModal from '../../../components/VerusIdDetailsModal/VerusIdDetailsModal';
 import {OnboardingThemeProvider, useOnboardingTheme} from '../../../theme/onboarding';
@@ -42,7 +43,7 @@ import {STORAGE_ACCESS_STATE} from '../../../utils/appAuthorization/constants';
 import {getFriendlyNameMap} from '../../../utils/api/channels/verusid/requests/getFriendlyNameMap';
 import {getIdentity} from '../../../utils/api/channels/verusid/requests/getIdentity';
 import RequestName from '../components/RequestReview/RequestName';
-import {HowConnectingSheet} from '../AppConnectRequest/ConnectParts';
+import {ConnectNotice, HowConnectingSheet} from '../AppConnectRequest/ConnectParts';
 
 const Stack = createStackNavigator();
 const networkLabel = systemID => {
@@ -118,6 +119,9 @@ function ConnectedAppsContent({navigation}) {
   const [label, setLabel] = useState('Loading connected apps');
   const [message, setMessage] = useState(null);
   const [submitted, setSubmitted] = useState({});
+  // Disconnects sent: the notice and transaction ID stay while the install
+  // is still listed as it was, and leave with it.
+  const [sent, setSent] = useState({});
   // Redesign: one confirmation sheet replaces the native alerts.
   const [confirm, setConfirm] = useState(null);
   const context = useMemo(
@@ -206,6 +210,13 @@ function ConnectedAppsContent({navigation}) {
               ),
             ),
           );
+          setSent(previous =>
+            Object.fromEntries(
+              Object.entries(previous).filter(
+                ([key, item]) => rows.get(key) === item.state,
+              ),
+            ),
+          );
         },
       );
       if (wanted.current || loadedKey !== currentInventoryKey.current) {
@@ -231,6 +242,7 @@ function ConnectedAppsContent({navigation}) {
     setStorageDetails(null);
     setMessage(null);
     setSubmitted({});
+    setSent({});
     setConfirm(null);
     return () => {
       mounted.current = false;
@@ -307,8 +319,13 @@ function ConnectedAppsContent({navigation}) {
                   },
                   {...context, relatedUsers: users},
                 ),
-              result =>
-                `Disconnect sent. The install stays listed until it confirms. Transaction ${result.txid}`,
+              result => {
+                setSent(previous => ({
+                  ...previous,
+                  [key]: {state: rowState(instance), txid: result.txid},
+                }));
+                return null;
+              },
             ),
     });
   };
@@ -441,6 +458,7 @@ function ConnectedAppsContent({navigation}) {
     error: error || notices,
     message,
     submitted,
+    sent,
     refresh: () => load(true),
     removeInstance,
     removeStorage,
@@ -517,9 +535,9 @@ function ConfirmSheet({confirm, busy, onClose}) {
 }
 
 /** Errors, messages, pull to refresh and the activity line of every page. */
-function ManagementPage({management, title, onBack, children}) {
+function ManagementPage({management, title, onBack, sentPrefix, children}) {
   const theme = useOnboardingTheme();
-  const {activity, error, message, refresh} = management;
+  const {activity, error, message, refresh, sent} = management;
   // The pull spinner shows only for a pull; a first load has its skeleton.
   const [pulled, setPulled] = useState(false);
   useEffect(() => {
@@ -556,6 +574,34 @@ function ManagementPage({management, title, onBack, children}) {
             {message}
           </Text>
         )}
+        {sentPrefix &&
+          Object.entries(sent || {})
+            .filter(([key]) => key.startsWith(sentPrefix))
+            .map(([key, {txid}]) => (
+            <View key={key} style={styles.notice}>
+              <ConnectNotice tone="neutral">
+                Disconnect sent. The install stays listed until it confirms.
+              </ConnectNotice>
+              <View style={styles.sentTx}>
+                <Text style={[theme.typography.labelMd, {color: theme.colors.textSecondary}]}>
+                  Transaction
+                </Text>
+                <View style={styles.sentTxRow}>
+                  <Text
+                    ellipsizeMode="middle"
+                    numberOfLines={1}
+                    style={[theme.typography.bodyMd, styles.sentTxid, {color: theme.colors.textPrimary}]}>
+                    {txid}
+                  </Text>
+                  <CopyAction
+                    accessibilityLabel="Copy transaction ID"
+                    copiedAccessibilityLabel="Transaction ID copied"
+                    value={txid}
+                  />
+                </View>
+              </View>
+            </View>
+          ))}
         {!!error?.message && (
           <Text
             selectable
@@ -725,6 +771,7 @@ function ConnectedApp({route, navigation, management}) {
     <ManagementPage
       management={management}
       title={app ? app.title : 'Storage to check'}
+      sentPrefix={app && !storageKey ? `${app.key}:` : null}
       onBack={onBack}>
       {app && !storageKey && (
         <>
@@ -926,6 +973,9 @@ const styles = StyleSheet.create({
   screen: {flex: 1},
   content: {paddingHorizontal: 20, paddingBottom: 40},
   notice: {marginBottom: 12},
+  sentTx: {marginTop: 12},
+  sentTxRow: {minHeight: 40, flexDirection: 'row', alignItems: 'center'},
+  sentTxid: {minWidth: 0, flex: 1, marginRight: 8},
   refresh: {alignSelf: 'flex-start', marginTop: 12},
   section: {marginTop: 32, marginBottom: 4},
   sectionFirst: {marginTop: 8, marginBottom: 4},

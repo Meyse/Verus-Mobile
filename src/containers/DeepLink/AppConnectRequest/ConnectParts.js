@@ -214,7 +214,7 @@ export const StatusSheetButton = ({secondary, ...props}) => (
 
 export const StatusSheetLink = props => (
   <View style={styles.statusLink}>
-    <TextAction {...props} />
+    <TextAction {...props} style={[styles.statusLinkAction, props.style]} />
   </View>
 );
 
@@ -328,6 +328,8 @@ const styles = StyleSheet.create({
   statusActions: {marginTop: 20},
   secondaryButton: {marginTop: 10},
   statusLink: {alignItems: 'center', marginTop: 6},
+  // TextAction is alignSelf flex-start; centre it under the button.
+  statusLinkAction: {alignSelf: 'center'},
   step: {flexDirection: 'row', gap: 16, marginBottom: 20},
   stepNumber: {width: 16},
   stepText: {flex: 1, minWidth: 0},
