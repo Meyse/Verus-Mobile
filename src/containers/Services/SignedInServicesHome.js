@@ -78,8 +78,8 @@ const useConnectedAppsAvailable = () => {
 
 // Redesign 2026-12-09 (board r8-01/r8-02): the Connected apps tile always
 // shows. Its line counts the apps with the lead developer's inventory read
-// (cached for a minute and shared with Connected apps), and reads only when
-// the profile holds local approvals or storage.
+// (cached for a minute and shared with Connected apps), the same read the
+// manager makes. A linked VerusID can hold approvals without local records.
 const useConnectedAppsCount = hasLocalConnectedApps => {
   const sessionKey = useSelector(state => getAppEncryptionSessionKey(state, null));
   const mounted = useRef(true);
@@ -100,20 +100,21 @@ const useConnectedAppsCount = hasLocalConnectedApps => {
       }),
     [sessionKey],
   );
-  const identities = useAuthorizationIdentities(context, 0, true, hasLocalConnectedApps !== true);
+  const identities = useAuthorizationIdentities(context, 0, true);
   const [count, setCount] = useState(null);
   useEffect(() => {
     if (hasLocalConnectedApps == null) return undefined;
-    if (hasLocalConnectedApps === false) {
-      setCount(0);
+    // Without linked VerusIDs or local records there is nothing to count.
+    // With local records the inventory is still being read.
+    if (!identities.length) {
+      if (hasLocalConnectedApps === false) setCount(0);
       return undefined;
     }
-    // The inventory is empty until its first read ends.
-    if (!identities.length) return undefined;
     let active = true;
     loadConnectedApps(identities, context)
       .then(result => {
-        if (active) setCount(result.apps.length);
+        // A partial read leaves the count unknown, as the manager shows.
+        if (active) setCount(result.errors?.length ? null : result.apps.length);
       })
       .catch(() => {
         if (active) setCount(null);

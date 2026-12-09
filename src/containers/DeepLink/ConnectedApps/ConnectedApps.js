@@ -13,6 +13,8 @@ import {useSelector} from 'react-redux';
 import {AppWindow, ChevronRight} from 'lucide-react-native';
 import AcknowledgeSheet from '../../../components/AcknowledgeSheet';
 import EmptyState from '../../../components/EmptyState';
+import InfoSheet from '../../../components/InfoSheet';
+import {InfoSheetRow} from '../../../components/InfoSheetSection';
 import ServiceManagerHeader from '../../../components/ServiceManagerHeader';
 import SkeletonLoader, {SkeletonSection} from '../../../components/SkeletonLoader';
 import StatusBadge from '../../../components/StatusBadge';
@@ -305,8 +307,8 @@ function ConnectedAppsContent({navigation}) {
                   },
                   {...context, relatedUsers: users},
                 ),
-              () =>
-                'Disconnect sent. The install stays listed until it confirms.',
+              result =>
+                `Disconnect sent. The install stays listed until it confirms. Transaction ${result.txid}`,
             ),
     });
   };
@@ -340,8 +342,10 @@ function ConnectedAppsContent({navigation}) {
                   storageSelection(storage),
                   storageOptions(storage, users),
                 ),
-              () =>
-                'Removal sent. After it confirms, refresh and choose Add to wallet.',
+              result =>
+                `Removal sent. After it confirms, refresh and choose Add to wallet. Transaction ${result.sent
+                  .map(item => item.txid)
+                  .join(', ')}`,
             ),
     });
   };
@@ -516,6 +520,11 @@ function ConfirmSheet({confirm, busy, onClose}) {
 function ManagementPage({management, title, onBack, children}) {
   const theme = useOnboardingTheme();
   const {activity, error, message, refresh} = management;
+  // The pull spinner shows only for a pull; a first load has its skeleton.
+  const [pulled, setPulled] = useState(false);
+  useEffect(() => {
+    if (!activity) setPulled(false);
+  }, [activity]);
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={[styles.screen, {backgroundColor: theme.colors.background}]}>
       <ServiceManagerHeader title={title} onBack={onBack} />
@@ -524,8 +533,11 @@ function ManagementPage({management, title, onBack, children}) {
         refreshControl={
           <RefreshControl
             accessibilityLabel="Refresh app access"
-            refreshing={!!activity}
-            onRefresh={refresh}
+            refreshing={pulled && !!activity}
+            onRefresh={() => {
+              setPulled(true);
+              refresh();
+            }}
             tintColor={theme.colors.textSecondary}
           />
         }>
@@ -771,6 +783,7 @@ function ConnectedApp({route, navigation, management}) {
 
 function InstanceRow({app, instance, management, first}) {
   const theme = useOnboardingTheme();
+  const [detailsVisible, setDetailsVisible] = useState(false);
   const {activity, submitted, removeInstance} = management;
   const waiting = !!submitted[instanceRowKey(app, instance)];
   const disabled = !!activity || waiting;
@@ -778,7 +791,12 @@ function InstanceRow({app, instance, management, first}) {
   return (
     <View
       style={[styles.actionRow, !first && {borderTopColor: theme.colors.border, borderTopWidth: StyleSheet.hairlineWidth}]}>
-      <View style={styles.rowText}>
+      <TouchableOpacity
+        accessibilityRole="button"
+        accessibilityHint="Shows the install's full VerusID"
+        activeOpacity={0.72}
+        onPress={() => setDetailsVisible(true)}
+        style={styles.rowText}>
         <RequestName compact name={instance.title} />
         {waiting ? (
           <StatusBadge label="Waiting for confirmation" tone="warning" style={styles.badge} />
@@ -787,7 +805,17 @@ function InstanceRow({app, instance, management, first}) {
             {`Connected to ${users}${instance.systemID !== app.systemID ? ` on ${networkLabel(instance.systemID)}` : ''}`}
           </Text>
         )}
-      </View>
+      </TouchableOpacity>
+      <InfoSheet visible={detailsVisible} onClose={() => setDetailsVisible(false)} title={instance.title}>
+        <InfoSheetRow label="Install VerusID" value={instance.delegateID} copy valueStyle={MONO} />
+        <InfoSheetRow label="Network" value={networkLabel(instance.systemID)} />
+        <InfoSheetRow
+          label="Connected to"
+          value={instance.users.map(user => user.title && user.title !== user.identityID
+            ? `${user.title} (${user.identityID})`
+            : user.identityID).join('\n')}
+        />
+      </InfoSheet>
       {!waiting && (
         <TextAction
           accessibilityLabel={`Disconnect ${instance.title}`}
@@ -809,12 +837,18 @@ function StorageRow({storage, management, first}) {
   const waiting = !!submitted[storageRowKey(storage)];
   const disabled = !!activity || waiting;
   const managedBy = storage.users.map(user => user.title || user.identityID).join(', ');
+  const [detailsVisible, setDetailsVisible] = useState(false);
   return (
     <View
       style={[styles.storageRow, !first && {borderTopColor: theme.colors.border, borderTopWidth: StyleSheet.hairlineWidth}]}>
       <View style={styles.actionRowInner}>
-        <View style={styles.rowText}>
-          <Text selectable style={[styles.mono, MONO, {color: theme.colors.textPrimary}]}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityHint="Shows the full storage VerusID"
+          activeOpacity={0.72}
+          onPress={() => setDetailsVisible(true)}
+          style={styles.rowText}>
+          <Text style={[styles.mono, MONO, {color: theme.colors.textPrimary}]}>
             {storage.title}
           </Text>
           {waiting ? (
@@ -824,7 +858,7 @@ function StorageRow({storage, management, first}) {
               {storageLine(storage)}
             </Text>
           )}
-        </View>
+        </TouchableOpacity>
         {canRemove && !waiting && (
           <TextAction
             accessibilityLabel={`Remove access to ${storage.title}`}
@@ -854,6 +888,18 @@ function StorageRow({storage, management, first}) {
           {`Managed by ${managedBy} on ${networkLabel(storage.storageSystemID)}`}
         </Text>
       )}
+      <InfoSheet visible={detailsVisible} onClose={() => setDetailsVisible(false)} title="Shared storage">
+        <InfoSheetRow label="Storage VerusID" value={storage.storageID} copy valueStyle={MONO} />
+        <InfoSheetRow label="Network" value={networkLabel(storage.storageSystemID)} />
+        {storage.users.length > 0 && (
+          <InfoSheetRow
+            label="Managed by"
+            value={storage.users.map(user => user.title && user.title !== user.identityID
+              ? `${user.title} (${user.identityID})`
+              : user.identityID).join('\n')}
+          />
+        )}
+      </InfoSheet>
       <View style={styles.rowActions}>
         <TextAction size="small" disabled={!!activity} onPress={() => openStorage(storage)}>
           {canAdd || canRemove ? 'Manage VerusID' : 'View VerusID'}

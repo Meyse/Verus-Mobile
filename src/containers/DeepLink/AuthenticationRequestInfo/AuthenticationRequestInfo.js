@@ -2038,7 +2038,7 @@ const AuthenticationRequestInfoContent = props => {
             ? 'No linked VerusID can sign this request.'
             : `${deliveryInfo.type === GENERIC_REQUEST_DELIVERY_TYPES.NONE
               ? 'No response will be sent to the requester.'
-              : `The wallet sends your VerusID and a signature to ${getResponseHostLabel(deliveryInfo.destinationHost)}.`}${details.returnStorageIdentities() ? ` The app also gets the names of your shared storage${appOrDelegatorFqn ? ` for ${appOrDelegatorFqn}` : ''}.` : ''}${invoiceNotice ? ` ${invoiceNotice}` : ''}`}
+              : `The wallet sends your VerusID and a signature to ${getResponseHostLabel(deliveryInfo.destinationHost)}.`}${details.returnStorageIdentities() ? ` The app also gets the VerusIDs and networks of your shared storage${appOrDelegatorFqn ? ` for ${appOrDelegatorFqn}` : ''}.` : ''}${invoiceNotice ? ` ${invoiceNotice}` : ''}`}
         />
 
         {hasRequirements && (

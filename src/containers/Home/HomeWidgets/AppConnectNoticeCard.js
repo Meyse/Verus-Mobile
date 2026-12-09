@@ -58,6 +58,9 @@ const AppConnectNoticeCard = ({notice, job, theme, styles, navigation, dispatch,
   const [closeSheet, setCloseSheet] = useState(false);
   const [closing, setClosing] = useState(false);
   const mounted = useRef(true);
+  // The wallet session is read when the sheet opens, so a confirmation that
+  // lands after a wallet change stops at the engine's session check.
+  const closeContext = useRef(null);
   useEffect(() => () => {
     mounted.current = false;
   }, []);
@@ -66,21 +69,28 @@ const AppConnectNoticeCard = ({notice, job, theme, styles, navigation, dispatch,
   const install = name || 'This install';
   const canClose = status === CONFIRMED;
 
-  const closeRequest = () => {
-    if (closing) return;
-    setClosing(true);
-    // His cancel at CONFIRMED keeps the confirmed connection and drops only
-    // the answer. A changed wallet stops it at its next check.
-    cancelAuthorization(
-      notice.jobId,
-      captureAuthorizationContext({
+  const openClose = () => {
+    closeContext.current = {
+      jobId: notice.jobId,
+      context: captureAuthorizationContext({
         assertActive: () => {
           if (!mounted.current) {
             throw Object.assign(new Error('Home closed.'), {code: 'SESSION_CHANGED'});
           }
         },
       }),
-    )
+    };
+    setCloseSheet(true);
+  };
+
+  const closeRequest = () => {
+    const target = closeContext.current;
+    closeContext.current = null;
+    if (closing || !target || target.jobId !== notice.jobId) return;
+    setClosing(true);
+    // His cancel at CONFIRMED keeps the confirmed connection and drops only
+    // the answer. A changed wallet stops it at its next check.
+    cancelAuthorization(target.jobId, target.context)
       .catch(failure => {
         if (failure?.code === 'SESSION_CHANGED') return;
         createAlert('Request not closed', 'The wallet could not close this request. Try again.');
@@ -110,7 +120,7 @@ const AppConnectNoticeCard = ({notice, job, theme, styles, navigation, dispatch,
             accessibilityLabel="Close request"
             accessibilityRole="button"
             disabled={closing}
-            onPress={() => setCloseSheet(true)}
+            onPress={openClose}
             style={styles.dismissButton}>
             <MaterialCommunityIcons color={theme.colors.textSubtle} name="close" size={18} />
           </TouchableOpacity>

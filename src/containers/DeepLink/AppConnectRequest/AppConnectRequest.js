@@ -15,6 +15,7 @@ import {useDispatch, useSelector} from 'react-redux';
 import {AppAuthorizationOfferRole} from 'verus-typescript-primitives';
 import AcknowledgeSheet from '../../../components/AcknowledgeSheet';
 import AppButton from '../../../components/AppButton';
+import AppSearchField, {APP_SEARCH_MIN_ITEMS} from '../../../components/AppSearchField';
 import AppTextInput from '../../../components/AppTextInput';
 import InfoSheet from '../../../components/InfoSheet';
 import {InfoSheetTopic} from '../../../components/InfoSheetSection';
@@ -888,9 +889,18 @@ function AppConnectRequestContent({route, navigation}) {
     !review || status === REVIEW || status === EXPIRED || confirmed;
   // Redesign: the native alert became a confirmation sheet with a visible
   // way out. Confirming runs his handler unchanged.
+  // The sheet remembers the request and session it was opened for; a
+  // confirmation that arrives after either changed does nothing.
   const [cancelSheet, setCancelSheet] = useState(false);
-  const cancel = () => setCancelSheet(true);
+  const cancelTarget = useRef(null);
+  const cancel = () => {
+    cancelTarget.current = {jobId, context: localContext};
+    setCancelSheet(true);
+  };
   const confirmCancel = () => {
+    const target = cancelTarget.current;
+    cancelTarget.current = null;
+    if (!target || target.jobId !== jobId || target.context !== viewContext.current) return;
     respondToFees(false);
     if (!mounted.current) return;
     const stop = () =>
@@ -930,6 +940,15 @@ function AppConnectRequestContent({route, navigation}) {
   const backToStorage = useRef(false);
   const shownChoices = useRef([]);
   if (picker) shownChoices.current = pickerChoices;
+  // His picker searched names and addresses; the search shows from 7 choices.
+  const [pickerQuery, setPickerQuery] = useState('');
+  const searchable = shownChoices.current.length >= APP_SEARCH_MIN_ITEMS;
+  const query = searchable ? pickerQuery.trim().toLowerCase() : '';
+  const visibleChoices = query
+    ? shownChoices.current.filter(item =>
+        [item.title, item.identityID, item.description]
+          .some(value => String(value || '').toLowerCase().includes(query)))
+    : shownChoices.current;
   const install = delegateeName || 'This install';
   const app = delegatorName || review?.appId || 'the app';
   const user = chosenName || selectedIdentity?.identityID || null;
@@ -1027,6 +1046,13 @@ function AppConnectRequestContent({route, navigation}) {
     }
     if (errorText) {
       notices.push(<ConnectNotice key="error" tone="danger" accessibilityLiveRegion="polite">{errorText}</ConnectNotice>);
+      if (stage !== 'loading') {
+        notices.push(
+          <TextAction key="retry" disabled={loading} onPress={refreshProgress} style={styles.inlineAction}>
+            Try again
+          </TextAction>,
+        );
+      }
     } else if (stage === 'keys') {
       notices.push(<ConnectNotice key="keys" tone="neutral">This wallet has no Z recovery secret. Connecting needs one to encrypt the connection.</ConnectNotice>);
     } else if (stage === 'resume') {
@@ -1105,8 +1131,13 @@ function AppConnectRequestContent({route, navigation}) {
       ? identityName(feeReview.identityID, feeReview.systemID)
       : null;
     const rows = [];
+    // The plan has one foreign storage payment per other network, then the
+    // connection. Count them only when that total is known.
+    const foreignSystems = new Set(storageBindings
+      .map(binding => binding.storageSystemID)
+      .filter(systemID => systemID && systemID !== review.systemId));
     if (foreignStorageFee) {
-      rows.push(<FactRow key="payment" label="Payment" value="1 of 2" />);
+      if (foreignSystems.size === 1) rows.push(<FactRow key="payment" label="Payment" value="1 of 2" />);
       rows.push(<FactRow key="for" label="For" value={`Shared storage on ${networkTicker(feeReview.systemID)}`} />);
     }
     if (giftTotal) {
@@ -1123,9 +1154,7 @@ function AppConnectRequestContent({route, navigation}) {
       giftAllocation.storage.forEach(allocation => rows.push(
         <FactRow
           key={`storage:${allocation.identityID}`}
-          label={giftAllocation.storage.length > 1
-            ? `To ${identityName(allocation.identityID, feeReview.systemID)}`
-            : 'To the shared storage'}
+          label={`To ${identityName(allocation.identityID, feeReview.systemID)}`}
           value={`${allocation.coins} ${ticker}`}
         />,
       ));
@@ -1135,7 +1164,7 @@ function AppConnectRequestContent({route, navigation}) {
     } else {
       rows.push(<FactRow key="paid" label="Paid from" value={paidFromGift ? 'The gift' : 'Wallet funds'} />);
     }
-    if (updatedName && !foreignStorageFee && feeReview.identityID !== selectedIdentity?.identityID) {
+    if (updatedName && (foreignStorageFee || feeReview.identityID !== selectedIdentity?.identityID)) {
       rows.push(<FactRow key="updates" label="Updates" value={updatedName} />);
     }
     return (
@@ -1143,7 +1172,7 @@ function AppConnectRequestContent({route, navigation}) {
         {rows.map((row, index) => index === 0 ? React.cloneElement(row, {first: true}) : row)}
         {foreignStorageFee ? (
           <Text style={[theme.typography.bodyMd, styles.caption, {color: theme.colors.textSecondary}]}>
-            After one block, you approve the connection on {networkName(review.systemId)}. That is payment 2.
+            After one block, you approve the connection on {networkName(review.systemId)}.{foreignSystems.size === 1 ? ' That is payment 2.' : ''}
           </Text>
         ) : giftAllocation ? (
           <Text style={[theme.typography.bodyMd, styles.caption, {color: theme.colors.textSecondary}]}>
@@ -1188,9 +1217,9 @@ function AppConnectRequestContent({route, navigation}) {
           title="Shared storage"
           line={storageLookupPending
             ? 'Checking this VerusID’s app storage…'
-            : 'This app can save data here without asking.'}
+            : 'The app can save data here and spend funds sent to it.'}
           identifier={storageLine || null}
-          onPress={() => setSheet('storage')}
+          onPress={choosingIdentity ? () => setSheet('storage') : undefined}
         />
       )}
       {review.appEncryption && (open || stage === 'preparing') && (
@@ -1277,6 +1306,8 @@ function AppConnectRequestContent({route, navigation}) {
   );
 
   // --- Result sheets ---
+  const twoPayments = storageBindings.some(binding =>
+    binding.storageSystemID && binding.storageSystemID !== review?.systemId);
   const resultSheet = (() => {
     if (!resultStage) return null;
     const delivered = stage === DELIVERED;
@@ -1284,10 +1315,24 @@ function AppConnectRequestContent({route, navigation}) {
       return {
         mark: 'busy',
         busyLabel: 'Checking confirmation',
-        title: 'Connection sent',
-        message: 'It starts after one block, in about 1 minute. Home tells you when it is ready.',
+        // With storage on another network the payment sent can be the
+        // storage payment; the connection then needs its own approval.
+        ...(twoPayments
+          ? {
+              title: 'Payment sent',
+              message: 'It confirms after one block, in about 1 minute. Home tells you when the next step is ready.',
+            }
+          : {
+              title: 'Connection sent',
+              message: 'It starts after one block, in about 1 minute. Home tells you when it is ready.',
+            }),
         actions: (
-          <StatusSheetButton onPress={finish}>Go to Home</StatusSheetButton>
+          <>
+            <StatusSheetButton onPress={finish}>Go to Home</StatusSheetButton>
+            <StatusSheetLink disabled={loading} onPress={refreshProgress}>
+              Check progress
+            </StatusSheetLink>
+          </>
         ),
       };
     }
@@ -1371,8 +1416,10 @@ function AppConnectRequestContent({route, navigation}) {
         confirm: 'Cancel request',
       };
 
-  const anySheetOpen = !!sheet || picker != null;
   const storageSheetVisible = sheet === 'storage' && choosingIdentity && !!selectedIdentity && usingSharedStorage;
+  // Only a sheet that is really shown holds back the result sheet.
+  const anySheetOpen = storageSheetVisible || picker != null ||
+    (sheet === 'how' && !!review) || (sheet === 'channel' && !!review?.appEncryption);
   const feeStage = stage === 'fees' || stage === 'submitting' ||
     (stage === 'preparing' && !feeReview);
   const compactCard = feeStage || resultStage;
@@ -1450,6 +1497,22 @@ function AppConnectRequestContent({route, navigation}) {
                 loadingText={stage === 'submitting' ? 'Sending' : 'Preparing fee'}
                 onPress={() => respondToFees(true)}
               />
+              {stage !== 'fees' && canCancel && (
+                <AppButton
+                  disabled={activity === 'cancelling'}
+                  height={56}
+                  onPress={cancel}
+                  style={styles.secondaryAction}
+                  themeMode={theme.mode}
+                  variant="secondary">
+                  Cancel
+                </AppButton>
+              )}
+              {stage !== 'fees' && canLeave && (
+                <AppButton height={44} onPress={finish} themeMode={theme.mode} variant="text">
+                  Done for now
+                </AppButton>
+              )}
             </>
           ) : resultStage ? null : (
             renderReviewFooter()
@@ -1594,20 +1657,31 @@ function AppConnectRequestContent({route, navigation}) {
       </ConnectFormSheet>
 
       <SelectionSheet
+        avoidKeyboard={searchable}
         visible={picker != null}
         onClose={closePicker}
+        header={searchable ? (
+          <AppSearchField
+            accessibilityLabel="Search VerusIDs"
+            onChangeText={setPickerQuery}
+            placeholder="Search VerusIDs"
+            resultCount={visibleChoices.length}
+            value={pickerQuery}
+          />
+        ) : null}
         onClosed={() => {
+          setPickerQuery('');
           if (backToStorage.current) {
             backToStorage.current = false;
             setSheet('storage');
           }
         }}
         title={picker?.field === 'user' || !picker ? 'Choose a VerusID' : STORAGE_IDENTITY_FIELDS.find(([field]) => field === picker.field)?.[1]}>
-        {shownChoices.current.length === 0 ? (
+        {visibleChoices.length === 0 ? (
           <Text style={[theme.typography.bodyMd, styles.sheetNote, {color: theme.colors.textSecondary}]}>
             No VerusID in this wallet can take this role.
           </Text>
-        ) : shownChoices.current.map(item => (
+        ) : visibleChoices.map(item => (
           <SelectionRow
             key={item.key}
             title={item.title}
