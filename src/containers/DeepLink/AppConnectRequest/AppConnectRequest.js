@@ -1475,6 +1475,7 @@ function AppConnectRequestContent({route, navigation}) {
               requester={requester}
               responderName={user || 'No VerusID chosen'}
               sections={requestSections}
+              closeDetails={resultStage}
               style={styles.cardGroup}
             />
           ) : (
@@ -1483,6 +1484,7 @@ function AppConnectRequestContent({route, navigation}) {
                 action={`wants to connect as ${app}`}
                 requester={requester}
                 sections={requestSections}
+                closeDetails={resultStage}
                 showResponder
                 responderWord="to"
                 responderName={user}
