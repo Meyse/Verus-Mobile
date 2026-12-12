@@ -14,7 +14,7 @@ import ValuButton from '../components/ValuButton';
 import {colors, type} from '../theme/tokens';
 import {setDeeplinkUrl} from '../../actions/actionCreators';
 import {classifyScan} from './credentialRequests';
-import {closeMark, closeMarkFrames} from '../closeMarks';
+import {closeMark, closeMarkFrames, closeMarksTrim} from '../closeMarks';
 
 const WINDOW = 218;
 const TITLE_LEFT = Platform.OS === 'android';
@@ -44,6 +44,7 @@ export default function ScanRequest({navigation}) {
   // unmount) changes it, so a paste that resolves later does nothing.
   const visit = useRef(0);
   useEffect(() => {
+    closeMarksTrim();
     closeMark('scan mount');
     return () => closeMark('scan unmount');
   }, []);
