@@ -57,7 +57,8 @@ export function installMemoryKeychain() {
 // (steps: readFile, exists, writeFile, moveFile, rename, copyTruncate, copyHalf, copyDone, unlink),
 // and after(op, path): runs after readFile, writeFile, moveFile and unlink took effect.
 // writes: the log of [path, options] of each writeFile (options.sync: the synced write of the
-// react-native-fs patch). readDir lists the files of a directory.
+// react-native-fs patch). readDir lists the files of a directory. undecodable: paths whose bytes are
+// not UTF-8 (react-native-fs reads them, then its JS UTF-8 decoder throws, with no code).
 export function installMemoryFiles() {
   const files = new Map();
   files.failOpen = new Set();
@@ -65,6 +66,7 @@ export function installMemoryFiles() {
   files.renameFails = false;
   files.ops = [];
   files.writes = [];
+  files.undecodable = new Set();
   files.step = null;
   files.after = null;
   const os = () => require('react-native').Platform.OS;
@@ -76,6 +78,7 @@ export function installMemoryFiles() {
   RNFS.readFile.mockImplementation(async path => {
     await step('readFile', path);
     if (!files.has(path) || files.failOpen.has(path) || files.hidden.has(path)) throw missing();
+    if (files.undecodable.has(path)) throw new Error('Invalid continuation byte');
     const text = files.get(path);
     if (files.after) await files.after('readFile', path);
     return text;
@@ -89,8 +92,14 @@ export function installMemoryFiles() {
     files.writes.push([path, options]);
     if (files.failOpen.has(path)) throw missing();
     files.set(path, data);
+    files.undecodable.delete(path);
     if (files.after) await files.after('writeFile', path);
   });
+  // The not-UTF-8 flag follows the bytes of a move.
+  const moveUndecodable = (from, to) => {
+    if (files.undecodable.delete(from)) files.undecodable.add(to);
+    else files.undecodable.delete(to);
+  };
   RNFS.moveFile.mockImplementation(async (from, to) => {
     await step('moveFile', from);
     if (!files.has(from)) throw missing();
@@ -98,6 +107,7 @@ export function installMemoryFiles() {
       if (files.has(to)) throw Object.assign(new Error('The file exists'), {code: 'EUNSPECIFIED'});
       files.set(to, files.get(from));
       files.delete(from);
+      moveUndecodable(from, to);
       if (files.after) await files.after('moveFile', from);
       return true;
     }
@@ -105,6 +115,7 @@ export function installMemoryFiles() {
       await step('rename', to);
       files.set(to, files.get(from));
       files.delete(from);
+      moveUndecodable(from, to);
       if (files.after) await files.after('moveFile', from);
       return true;
     }
@@ -117,6 +128,7 @@ export function installMemoryFiles() {
     await step('copyDone', to);
     files.set(to, data);
     files.delete(from);
+    moveUndecodable(from, to);
     if (files.after) await files.after('moveFile', from);
     return true;
   });

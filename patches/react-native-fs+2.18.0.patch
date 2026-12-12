@@ -9,15 +9,30 @@ diff --git a/node_modules/react-native-fs/android/src/main/java/com/rnfs/RNFSMan
  import java.io.IOException;
  import java.io.InputStream;
  import java.io.OutputStream;
-@@ -156,6 +157,19 @@ public class RNFSManager extends ReactContextBaseJavaModule {
- 
-       OutputStream outputStream = getOutputStream(filepath, false);
-       outputStream.write(bytes);
+@@ -119,7 +120,9 @@ public class RNFSManager extends ReactContextBaseJavaModule {
+     Uri uri = getFileUri(filepath, false);
+     OutputStream stream;
+     try {
+-      stream = reactContext.getContentResolver().openOutputStream(uri, append ? "wa" : "w");
++      // Valu Wallet: "wt", not "w". Since Android 10, "w" no longer truncates a file, so a shorter
++      // write (writeFile, copyFile, the copy of moveFile) left the end of the old content behind.
++      stream = reactContext.getContentResolver().openOutputStream(uri, append ? "wa" : "wt");
+     } catch (FileNotFoundException ex) {
+       throw new IORejectionException("ENOENT", "ENOENT: " + ex.getMessage() + ", open '" + filepath + "'");
+     }
+@@ -153,9 +156,23 @@ public class RNFSManager extends ReactContextBaseJavaModule {
+   public void writeFile(String filepath, String base64Content, ReadableMap options, Promise promise) {
+     try {
+       byte[] bytes = Base64.decode(base64Content, Base64.DEFAULT);
 +      // Valu Wallet: writeFile(path, text, {sync: true}) puts the bytes on storage (fsync) before
 +      // the promise resolves, so a later rename never makes an empty file live after a power loss.
 +      // A file path opens as a FileOutputStream (ParcelFileDescriptor.AutoCloseOutputStream); any
 +      // other stream cannot be synced, and the write fails.
-+      if (options != null && options.hasKey("sync") && options.getBoolean("sync")) {
++      boolean sync = options != null && options.hasKey("sync") && options.getBoolean("sync");
+ 
+       OutputStream outputStream = getOutputStream(filepath, false);
+       outputStream.write(bytes);
++      if (sync) {
 +        try {
 +          outputStream.flush();
 +          ((FileOutputStream) outputStream).getFD().sync();

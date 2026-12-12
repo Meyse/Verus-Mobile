@@ -784,3 +784,83 @@ describe('Round 2: damaged file with no complete copy', () => {
     });
   }
 });
+
+// Codex review of b75e8d2e / 2f27d528.
+describe('Round 2 review', () => {
+  const damagedCopies = (files, extension) =>
+    [...files.keys()].filter(path => path.startsWith(`${extension === 'txt' ? LIVE : TEMP}.damaged-`)).sort();
+
+  it('a password change never acts on a temporary file read while the live file seemed absent', async () => {
+    const files = await twoAccountsWithCredentials();
+    const live = files.get(LIVE);
+    // A temporary file with the entry of Main wallet only (a save that stopped), beside the live file.
+    const mainOnly = {[hashOf('Main wallet')]: JSON.parse(live)[hashOf('Main wallet')]};
+    files.set(TEMP, JSON.stringify(mainOnly));
+    files.hidden.add(LIVE);
+    files.step = async (op, path) => {
+      if (op === 'readFile' && path === TEMP) files.hidden.clear();
+    };
+
+    await expect(resetPwd(hashOf('Main wallet'), P2, P1)).rejects.toThrow();
+    files.step = null;
+
+    expect(files.get(LIVE)).toBe(live);
+    expect(await entryOf('Daily')).toEqual({claim: 'of Daily'});
+    expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+  });
+
+  for (const os of ['android', 'ios']) {
+    it(`${os}: a live file that is not UTF-8 is damaged, not unreadable: a complete temporary file wins`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      const complete = files.get(LIVE);
+      files.set(TEMP, complete);
+      files.undecodable.add(LIVE);
+
+      expect(await credentialOfMain()).toEqual(CREDENTIAL);
+      expect(await entryOf('Daily')).toEqual({claim: 'of Daily'});
+      expect(damagedCopies(files, 'txt')).toEqual([]);
+    });
+
+    it(`${os}: a live file that is not UTF-8 and no copy: empty, and its bytes are moved aside`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      files.set(LIVE, 'bytes that are not UTF-8');
+      files.undecodable.add(LIVE);
+
+      expect(await loadAttestationData()).toEqual({});
+      await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+      expect(damagedCopies(files, 'txt').map(path => files.get(path))).toEqual(['bytes that are not UTF-8']);
+      files.undecodable.clear();
+      expect(JSON.parse(files.get(LIVE))).toEqual({[hashOf('Daily')]: {claim: 'new of Daily'}});
+    });
+  }
+
+  it('a damaged temporary file whose text is "unreadable temporary file" is moved aside like any other', async () => {
+    const files = await twoAccountsWithCredentials();
+    files.set(LIVE, '');
+    files.set(TEMP, 'unreadable temporary file');
+
+    await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+    expect(damagedCopies(files, 'tmp').map(path => files.get(path))).toEqual(['unreadable temporary file']);
+  });
+
+  it('a clock set back never removes the copy just moved aside; other files are never removed', async () => {
+    const files = await twoAccountsWithCredentials();
+    const DIR = String(RNFS.DocumentDirectoryPath);
+    for (const day of ['20', '21', '22']) files.set(`${LIVE}.damaged-2026-12-${day}T10-00-00-000Z`, `future ${day}`);
+    files.set(`${LIVE}.damaged-notes`, 'kept by hand');
+    jest.spyOn(Date, 'now').mockImplementation(() => Date.parse('2026-12-12T22:00:00.000Z'));
+    files.set(LIVE, 'damaged now');
+
+    await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+    const copies = damagedCopies(files, 'txt').map(path => files.get(path));
+    expect(copies).toContain('damaged now');
+    expect(copies).toContain('kept by hand');
+    expect(copies.filter(text => text.startsWith('future'))).toHaveLength(2);
+    expect(DIR.length).toBeGreaterThan(0);
+  });
+});

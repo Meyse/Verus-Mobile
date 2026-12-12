@@ -51,6 +51,20 @@ export const withAttestationLock = operation => {
   return run;
 };
 
+// react-native-fs reads the bytes natively, then decodes UTF-8 in JS: these errors (utf8 package,
+// no code) come after a read that worked, so the file is there and its content is damaged.
+const UTF8_DECODE_ERRORS = [
+  'Invalid UTF-8 detected',
+  'Invalid continuation byte',
+  'Invalid byte index',
+];
+const isUtf8DecodeError = err =>
+  err?.code == null &&
+  typeof err?.message === 'string' &&
+  (UTF8_DECODE_ERRORS.includes(err.message) || /^Lone surrogate U\+[0-9A-F]+ is not a scalar value$/.test(err.message));
+// Stands for the content of a file that was read but is not UTF-8 text (never parses as JSON).
+const UNDECODABLE = '\u0000credentials file content is not UTF-8';
+
 // The text of a file, or null when the file is not there. Any other failure throws.
 // Residual (owner decision 2026-12-12, no marker file): when exists() also reports a file as absent
 // while it is there, the file counts as absent here, and a save can write over it.
@@ -59,6 +73,7 @@ const readFileText = async path => {
   try {
     text = await RNFS.readFile(path, 'utf8');
   } catch (err) {
+    if (isUtf8DecodeError(err)) return UNDECODABLE;
     if (err?.code !== 'ENOENT') {
       throw codedError(ATTESTATION_READ_ERROR, 'The credentials file could not be read');
     }
@@ -95,7 +110,7 @@ const parseObject = text => {
 // Text null: not there. Data null: not a complete JSON object.
 // A temporary file that could not be read beside a complete live file: the live file counts, and
 // a save writes the temporary name again (a failure there stops the save).
-const UNREADABLE = 'unreadable temporary file';
+const UNREADABLE = Symbol('unreadable temporary file');
 const readBothUnlocked = async () => {
   const liveText = await readFileText(attestationFilePath('txt'));
   let tempText;
@@ -134,6 +149,7 @@ const dataOf = ({liveData, tempData}) => {
 
 const DAMAGED_KEPT = 3;
 const DAMAGED_MARK = '.damaged-';
+const DAMAGED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z(-\d+)?$/;
 
 // Moves each damaged file of a read aside to <name>.damaged-<time> beside it (never deletes it), then
 // removes the oldest of those copies past the 3 newest of each name. A move that fails throws, and
@@ -141,6 +157,7 @@ const DAMAGED_MARK = '.damaged-';
 const moveDamagedAside = async files => {
   const time = new Date(Date.now()).toISOString().replace(/[:.]/g, '-');
   const moved = [];
+  const kept = new Set();
   for (const [text, extension] of [[files.liveText, 'txt'], [files.tempText, 'tmp']]) {
     if (text == null) continue;
     const from = attestationFilePath(extension);
@@ -148,6 +165,7 @@ const moveDamagedAside = async files => {
     for (let n = 1; await RNFS.exists(to); n++) to = `${from}${DAMAGED_MARK}${time}-${n}`;
     await RNFS.moveFile(from, to);
     moved.push(extension);
+    kept.add(to.slice(to.lastIndexOf('/') + 1));
   }
   // No file content in the log.
   console.warn(`Credentials file damaged with no complete copy: ${moved.join(' and ')} moved aside, a new file is written`);
@@ -155,12 +173,16 @@ const moveDamagedAside = async files => {
     const entries = await RNFS.readDir(RNFS.DocumentDirectoryPath);
     for (const extension of ['txt', 'tmp']) {
       const prefix = `${ATTESTATION_DATA_STORAGE_INTERNAL_KEY}.${extension}${DAMAGED_MARK}`;
+      // Only copies made here (the time format), never one moved just now (a clock set back
+      // makes it sort before older copies).
       const copies = entries
         .filter(entry => typeof entry?.name === 'string' && entry.name.startsWith(prefix))
         .map(entry => entry.name)
+        .filter(name => DAMAGED_TIME.test(name.slice(prefix.length)))
         .sort()
         .reverse();
-      for (const name of copies.slice(DAMAGED_KEPT)) {
+      const newestFirst = [...copies.filter(name => kept.has(name)), ...copies.filter(name => !kept.has(name))];
+      for (const name of newestFirst.slice(DAMAGED_KEPT)) {
         await RNFS.unlink(`${RNFS.DocumentDirectoryPath}/${name}`);
       }
     }
@@ -177,10 +199,13 @@ export const loadAttestationDataUnlocked = async () => {
   const files = await readBothUnlocked();
   const data = dataOf(files);
   if (files.liveData == null && files.tempData != null) {
+    // Only when a second read finds both files as the first did. Else (a live file that seemed
+    // absent is back) that read is no snapshot to act on: a password change would write it over
+    // the live file. A second read that fails stops too.
+    if (!sameFiles(await readBothUnlocked(), files)) {
+      throw codedError(ATTESTATION_READ_ERROR, 'The credentials file changed while it was read');
+    }
     try {
-      // Only when a second read finds both files as the first did (a live file that was missing
-      // for one lookup only is never replaced).
-      if (!sameFiles(await readBothUnlocked(), files)) return data;
       await replaceLiveWithTemporary();
     } catch (e) {
       console.warn('The complete temporary credentials file could not be put in place');
