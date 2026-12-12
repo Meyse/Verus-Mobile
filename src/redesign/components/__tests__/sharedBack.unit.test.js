@@ -361,9 +361,10 @@ describe('SharedBack', () => {
   });
   // A drag that starts on the fixed button goes to the swipe of the screen's card (the stack's own
   // PanGestureHandler, found through GestureHandlerRefContext), as a drag from the button in Settings.
-  function card({enabled = true, horizontal = true} = {}) {
+  // at: the card's gesture value (0: open and at rest; the width: still sliding in).
+  function card({enabled = true, horizontal = true, at = 0} = {}) {
     const {Animated} = require('react-native');
-    const value = new Animated.Value(0);
+    const value = new Animated.Value(at);
     const onHandlerStateChange = jest.fn();
     const props = {
       enabled,
@@ -377,108 +378,258 @@ describe('SharedBack', () => {
     };
     return {ref: {current: {props}}, value, states: () => onHandlerStateChange.mock.calls.map(([e]) => e.nativeEvent)};
   }
+  // The pan of the fixed button, driven step by step (fireGestureHandler sends a whole drag at once).
+  function pan(gestures) {
+    const h = () => gestures.getByGestureTestId('fixed-back-swipe').handlers;
+    const e = (translationX, velocityX = 0) => ({translationX, translationY: 0, velocityX, velocityY: 0});
+    return {
+      start: x => h().onStart(e(x)),
+      move: x => h().onUpdate(e(x)),
+      end: (x, v, success = true) => {
+        h().onEnd(e(x, v), success);
+        h().onFinalize(e(x, v), success);
+      },
+    };
+  }
+  const fullDrag = [
+    {state: 2 /* BEGAN */, translationX: 0},
+    {state: 4 /* ACTIVE */, translationX: 6},
+    {state: 4, translationX: 120},
+    {state: 5 /* END */, translationX: 200, velocityX: 300},
+  ];
   const glassInteractive = tree => tree.root.findAll(n => n.props.testID === 'glass-on')[0].parent.props.interactive;
+  function screens(nav) {
+    const {NavigationContext} = require('@react-navigation/native');
+    const {GestureHandlerRefContext} = require('@react-navigation/stack');
+    return (key, c, onPress) => (
+      <SharedBackOf>
+        <NavigationContext.Provider key={key} value={nav.of(key)}>
+          <GestureHandlerRefContext.Provider value={c.ref}>
+            <BackButtonOf onPress={onPress} label="Back" />
+          </GestureHandlerRefContext.Provider>
+        </NavigationContext.Provider>
+      </SharedBackOf>
+    );
+  }
+  let SharedBackOf;
+  let BackButtonOf;
+  function dragSetup() {
+    const lib = setup();
+    SharedBackOf = lib.SharedBack;
+    BackButtonOf = lib.BackButton;
+    return {...lib, screen: screens(lib.nav), drag: pan(lib.gestures)};
+  }
 
   it('a drag on the button moves the screen with the swipe of its card and runs no Back', () => {
-    const {act, create, SharedBack, BackButton, gestures, State, down, nav} = setup();
-    const {GestureHandlerRefContext} = require('@react-navigation/stack');
+    const {act, create, gestures, State, down, up, nav, screen} = dragSetup();
     const onBack = jest.fn();
     const security = card();
     nav.current = 'security';
     let tree;
     act(() => {
-      tree = create(
-        <SharedBack>
-          <GestureHandlerRefContext.Provider value={security.ref}>
-            <BackButton onPress={onBack} label="Back" />
-          </GestureHandlerRefContext.Provider>
-        </SharedBack>,
-      );
+      tree = create(screen('security', security, onBack));
     });
     act(() => jest.runAllTimers());
     down(tree);
-    act(() =>
-      gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), [
-        {state: State.BEGAN, translationX: 0},
-        {state: State.ACTIVE, translationX: 6},
-        {state: State.ACTIVE, translationX: 120},
-        {state: State.END, translationX: 200, velocityX: 300},
-      ]),
-    );
+    act(() => gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), fullDrag));
+    // The responder release that follows: a regression that runs Back on it fails here.
+    up(tree);
     // The card followed the finger.
     expect(security.value.__getValue()).toBe(120);
-    // The glass is not interactive while the card moves and settles: iOS ends its press state.
-    expect(glassInteractive(tree)).toBe(false);
     const states = security.states();
     expect(states.map(e => e.state)).toEqual([State.ACTIVE, State.END]);
     expect(states[1]).toMatchObject({translationX: 200, velocityX: 300});
     expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it('the glass is not interactive while the card moves with the finger', () => {
+    const {act, create, down, nav, screen, drag} = dragSetup();
+    const security = card();
+    nav.current = 'security';
+    let tree;
+    act(() => {
+      tree = create(screen('security', security, () => {}));
+    });
     act(() => jest.runAllTimers());
+    down(tree);
+    act(() => drag.start(6));
+    // iOS ends its press state, as Settings does when the drag takes over.
+    expect(glassInteractive(tree)).toBe(false);
+    act(() => drag.move(80));
+    act(() => drag.end(80, 0));
     expect(glassInteractive(tree)).toBe(true);
   });
 
-  it('a screen with the swipe off: a drag on the button moves nothing', () => {
-    const {act, create, SharedBack, BackButton, gestures, State, down, nav} = setup();
-    const {GestureHandlerRefContext} = require('@react-navigation/stack');
-    const off = card({enabled: false});
-    const modal = card({horizontal: false});
+  it('a screen that loses the button during the drag: its card goes back, the rest does nothing', () => {
+    // Onboarding Scan QR: a drag starts on Close, the scan opens Name Profile, the finger goes on and up.
+    const {act, create, State, down, up, nav, screen, drag} = dragSetup();
+    const scan = card();
+    const name = card();
+    const closeScan = jest.fn();
+    const backFromName = jest.fn();
+    nav.current = 'scan';
+    let tree;
+    act(() => {
+      tree = create(screen('scan', scan, closeScan));
+    });
+    down(tree);
+    act(() => drag.start(6));
+    act(() => drag.move(60));
+    expect(scan.value.__getValue()).toBe(60);
+    nav.current = 'name';
+    act(() => tree.update(screen('name', name, backFromName)));
+    act(() => drag.move(120));
+    act(() => drag.end(200, 300));
+    up(tree);
+    // Spring back (the stack's CANCELLED), no pop; Name Profile's card is not touched.
+    expect(scan.states().map(e => e.state)).toEqual([State.ACTIVE, State.CANCELLED]);
+    expect(scan.value.__getValue()).toBe(60);
+    expect(name.states()).toEqual([]);
+    expect(closeScan).not.toHaveBeenCalled();
+    expect(backFromName).not.toHaveBeenCalled();
+  });
+
+  it('a screen that loses focus before the release: its card goes back', () => {
+    const {act, create, State, down, nav, screen, drag} = dragSetup();
+    const scan = card();
+    nav.current = 'scan';
+    let tree;
+    act(() => {
+      tree = create(screen('scan', scan, () => {}));
+    });
+    down(tree);
+    act(() => drag.start(6));
+    act(() => drag.move(160));
+    nav.current = 'name';
+    act(() => drag.end(200, 300));
+    expect(scan.states().map(e => e.state)).toEqual([State.ACTIVE, State.CANCELLED]);
+  });
+
+  it('a drag obeys the lock of a press, and a completed swipe locks the next screen as a press does', () => {
+    // Back on Change password, then a drag on the button as Security comes: nothing moves.
+    const {act, create, State, down, up, tap, nav, screen, drag, PRESS_LOCK_MS} = dragSetup();
+    const password = card();
+    const security = card();
+    const settings = card();
+    const backFromSecurity = jest.fn();
+    const backFromSettings = jest.fn();
+    nav.current = 'password';
+    let tree;
+    act(() => {
+      tree = create(
+        screen('password', password, () => {
+          nav.current = 'security';
+        }),
+      );
+    });
+    tap(tree);
+    act(() => tree.update(screen('security', security, backFromSecurity)));
+    const swipe = () => {
+      down(tree);
+      act(() => drag.start(6));
+      act(() => drag.move(120));
+      act(() => drag.end(200, 300));
+      up(tree);
+    };
+    swipe();
+    expect(security.states()).toEqual([]);
+    expect(security.value.__getValue()).toBe(0);
+    // After the lock, a swipe pops Security; Settings, uncovered, is locked as after a press.
+    act(() => jest.advanceTimersByTime(PRESS_LOCK_MS));
+    swipe();
+    expect(security.states().map(e => e.state)).toEqual([State.ACTIVE, State.END]);
+    nav.current = 'settings';
+    act(() => tree.update(screen('settings', settings, backFromSettings)));
+    tap(tree);
+    swipe();
+    expect(backFromSettings).not.toHaveBeenCalled();
+    expect(settings.states()).toEqual([]);
+    act(() => jest.advanceTimersByTime(PRESS_LOCK_MS));
+    tap(tree);
+    expect(backFromSettings).toHaveBeenCalledTimes(1);
+    expect(backFromSecurity).not.toHaveBeenCalled();
+  });
+
+  it('a card whose swipe comes on after the screen took the button: the drag moves it', () => {
+    // Manage accounts after Add account closed: the stack gives the card its swipe back in a later
+    // render, which does not render the fixed button again.
+    const {act, create, gestures, State, down, nav, screen} = dragSetup();
+    const manage = card({enabled: false});
+    nav.current = 'manage';
+    let tree;
+    act(() => {
+      tree = create(screen('manage', manage, () => {}));
+    });
+    act(() => jest.runAllTimers());
+    manage.ref.current = {props: {...manage.ref.current.props, enabled: true}};
+    down(tree);
+    act(() => gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), fullDrag));
+    expect(manage.states().map(e => e.state)).toEqual([State.ACTIVE, State.END]);
+  });
+
+  it('a card that cannot swipe now: a drag on the button moves nothing and runs no Back', () => {
+    // Swipe off (Add account), a modal that moves down, a card still sliding in.
+    const {act, create, gestures, down, up, nav, screen} = dragSetup();
     nav.current = 'add';
-    for (const screen of [off, modal]) {
+    for (const c of [card({enabled: false}), card({horizontal: false}), card({at: 390})]) {
+      const onBack = jest.fn();
       let tree;
       act(() => {
-        tree = create(
-          <SharedBack>
-            <GestureHandlerRefContext.Provider value={screen.ref}>
-              <BackButton onPress={() => {}} icon="close" label="Close" />
-            </GestureHandlerRefContext.Provider>
-          </SharedBack>,
-        );
+        tree = create(screen('add', c, onBack));
       });
+      // The pan gets its config (on with the button) after a flush.
+      act(() => jest.runAllTimers());
       down(tree);
-      act(() =>
-        gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), [
-          {state: State.BEGAN},
-          {state: State.ACTIVE, translationX: 120},
-          {state: State.END, translationX: 200},
-        ]),
-      );
-      expect(screen.states()).toEqual([]);
-      expect(screen.value.__getValue()).toBe(0);
+      act(() => gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), fullDrag));
+      up(tree);
+      expect(c.states()).toEqual([]);
+      expect(onBack).not.toHaveBeenCalled();
       act(() => tree.unmount());
     }
   });
 
-  it('a drag on the first screen of a flow moves the flow, as an edge swipe', () => {
-    // Backup "Choose a way": the flow's first card has no swipe; its card in the Home stack moves.
-    const {act, create, SharedBack, BackButton, gestures, State, down, nav} = setup();
+  it('a screen in a flow moves only its own card, never the flow', () => {
+    // Backup in the Home stack: the first screen (its card has no swipe), Saving (swipe off), a
+    // screen whose card ref is empty, a card whose gesture value has the wrong shape.
+    const {act, create, gestures, down, up, nav, SharedBack, BackButton} = dragSetup();
     const {GestureHandlerRefContext} = require('@react-navigation/stack');
-    const flow = card();
-    const first = card({enabled: false});
-    nav.current = 'choose';
-    let tree;
-    act(() => {
-      tree = create(
-        <SharedBack>
-          <GestureHandlerRefContext.Provider value={flow.ref}>
-            <SharedBack>
-              <GestureHandlerRefContext.Provider value={first.ref}>
-                <BackButton onPress={() => {}} label="Back" />
-              </GestureHandlerRefContext.Provider>
-            </SharedBack>
-          </GestureHandlerRefContext.Provider>
-        </SharedBack>,
-      );
-    });
-    act(() => jest.runAllTimers());
-    down(tree);
-    act(() =>
-      gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), [
-        {state: State.BEGAN},
-        {state: State.ACTIVE, translationX: 80},
-        {state: State.END, translationX: 80, velocityX: 0},
-      ]),
-    );
-    expect(first.states()).toEqual([]);
-    expect(flow.states().map(e => e.state)).toEqual([State.ACTIVE, State.END]);
+    const odd = {
+      ref: {
+        current: {
+          props: {
+            enabled: true,
+            activeOffsetX: 5,
+            onGestureEvent: {_argMapping: [{nativeEvent: {translationX: {setValue: true, __getValue: () => 0}}}]},
+            onHandlerStateChange: jest.fn(),
+          },
+        },
+      },
+    };
+    nav.current = 'verify';
+    for (const inner of [card({enabled: false}), {ref: {current: null}}, {ref: null}, odd]) {
+      const flow = card();
+      let tree;
+      act(() => {
+        tree = create(
+          <SharedBack>
+            <GestureHandlerRefContext.Provider value={flow.ref}>
+              <SharedBack>
+                <GestureHandlerRefContext.Provider value={inner.ref}>
+                  <BackButton onPress={() => {}} label="Back" />
+                </GestureHandlerRefContext.Provider>
+              </SharedBack>
+            </GestureHandlerRefContext.Provider>
+          </SharedBack>,
+        );
+      });
+      act(() => jest.runAllTimers());
+      down(tree);
+      act(() => gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), fullDrag));
+      up(tree);
+      expect(flow.states()).toEqual([]);
+      expect(flow.value.__getValue()).toBe(0);
+      expect(odd.ref.current.props.onHandlerStateChange).not.toHaveBeenCalled();
+      act(() => tree.unmount());
+    }
   });
 });

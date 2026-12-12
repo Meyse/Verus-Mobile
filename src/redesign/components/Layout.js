@@ -143,9 +143,6 @@ const RELEASE_MS = 32;
 // on the screen (Backup words: the previous page) locks nothing, and a screen that another control
 // opens after that (or a button that empties) ends the lock.
 export const PRESS_LOCK_MS = 450;
-// After a drag on the button: the card springs to its place and, after a completed swipe to a
-// screen with no back button, the glass dematerializes (ICON_OUT_MS + DISC_OUT_MS).
-const DRAG_SETTLE_MS = 600;
 const NO_LOCK = {from: null, to: null, until: 0};
 
 export function SharedBack({visible = true, children}) {
@@ -162,16 +159,12 @@ export function SharedBack({visible = true, children}) {
 }
 
 function NestedBack({outer, visible, children}) {
-  // The card of the outer stack that holds this stack: its swipe moves the whole flow, as an edge
-  // swipe does on the first screen of the flow.
-  const outerCard = useContext(GestureHandlerRefContext);
   const claim = useRef(null);
   const shown = useRef(visible);
   const outerShown = useContext(SharedBackShownContext);
   const api = useMemo(
     () => ({
-      set: (id, entry) => {
-        const next = {...entry, cards: [...(entry.cards || []), outerCard]};
+      set: (id, next) => {
         claim.current = {id, next};
         if (shown.current) outer.set(id, next);
       },
@@ -182,7 +175,7 @@ function NestedBack({outer, visible, children}) {
       },
       press: id => shown.current && outer.press(id),
     }),
-    [outer, outerCard],
+    [outer],
   );
   useEffect(() => {
     shown.current = visible;
@@ -210,8 +203,14 @@ function FixedBack({visible, children}) {
   // The last press that moved: its screen, the screen it moved to (the next to claim the button)
   // and the end of its lock.
   const lock = useRef(NO_LOCK);
-  const api = useMemo(
-    () => ({
+  const api = useMemo(() => {
+    // Screen `id` still has the button and still has focus. The focus comes from the navigation
+    // state, which changes at once: a second tap that comes before React has handled the first one
+    // (the JS thread is busy with the transition) does nothing.
+    const holds = id => id != null && owner.current === id && !!latest.current?.focused();
+    // An earlier press (or swipe) moved to this screen: wait for the end of its transition.
+    const locked = id => Date.now() < lock.current.until && lock.current.to === id;
+    return {
       set: (id, next) => {
         const l = lock.current;
         if (id !== l.from && Date.now() < l.until) {
@@ -236,23 +235,26 @@ function FixedBack({visible, children}) {
           lock.current = NO_LOCK;
         }, RELEASE_MS);
       },
-      // Runs the action of screen `id` if it still has the button and still has focus. The focus
-      // comes from the navigation state, which changes at once: a second tap that comes before
-      // React has handled the first one (the JS thread is busy with the transition) does nothing.
+      // Runs the action of screen `id` if it holds the button and is not locked.
       press: id => {
-        if (id == null || owner.current !== id || !latest.current || !latest.current.focused()) return;
-        const now = Date.now();
+        if (!holds(id) || locked(id)) return;
         const l = lock.current;
-        // An earlier press moved to this screen (a transition): wait for its end.
-        if (now < l.until && l.to === id) return;
-        lock.current = {from: id, to: null, until: now + PRESS_LOCK_MS};
+        lock.current = {from: id, to: null, until: Date.now() + PRESS_LOCK_MS};
         latest.current.press();
         // The press stayed on its screen: no lock.
-        if (owner.current === id && latest.current?.focused()) lock.current = l;
+        if (holds(id)) lock.current = l;
       },
-    }),
-    [],
-  );
+      // A drag on the button, under the same rules as a press: the swipe of the card of screen
+      // `id`, or null (the drag does nothing).
+      drag: id => (holds(id) && !locked(id) ? cardSwipe(latest.current.card) : null),
+      holds,
+      // A completed swipe locks the screen it uncovers, as a press that moved does. If the stack
+      // springs the card back instead, the lock holds nothing (its screen is `from`).
+      swiped: id => {
+        lock.current = {from: id, to: null, until: Date.now() + PRESS_LOCK_MS};
+      },
+    };
+  }, []);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -265,13 +267,21 @@ function FixedBack({visible, children}) {
     touchOwner.current = owner.current;
   }, []);
   const press = useCallback(() => api.press(touchOwner.current), [api]);
-  // A drag on the button moves the screen that had it at the touch start, if it still has it and
-  // still has focus.
-  const dragCards = useCallback(() => {
-    const id = touchOwner.current;
-    if (id == null || owner.current !== id || !latest.current?.focused()) return null;
-    return latest.current.cards;
-  }, []);
+  // A drag belongs to the screen that had the button at the touch start. The touch is the drag's
+  // from its start: its release runs no Back (iOS cancels the press then too).
+  const drag = useMemo(
+    () => ({
+      start: () => {
+        const id = touchOwner.current;
+        touchOwner.current = null;
+        const swipe = api.drag(id);
+        return swipe && {...swipe, id};
+      },
+      holds: api.holds,
+      swiped: api.swiped,
+    }),
+    [api],
+  );
   return (
     <SharedBackContext.Provider value={api}>
       <SharedBackShownContext.Provider value={visible}>{children}</SharedBackShownContext.Provider>
@@ -280,7 +290,7 @@ function FixedBack({visible, children}) {
         top={top}
         onTouchStart={touchStart}
         onPress={press}
-        dragCards={dragCards}
+        drag={drag}
       />
     </SharedBackContext.Provider>
   );
@@ -290,27 +300,35 @@ function FixedBack({visible, children}) {
 // The fixed button is above the cards, so a drag that starts on it would move nothing. As in
 // Settings, the drag moves the screen: the button passes its pan to the card's own handler, which
 // decides as for an edge swipe (the same distance and speed to complete, the same spring back).
-// The first card in `cards` whose swipe is on takes it (a flow inside the Home stack: the flow's
-// first screen has no swipe, so the flow's card in the Home stack moves). No card with a swipe on
-// (gestureEnabled: false): the drag does nothing, as an edge swipe.
+// Only the screen's own card, read when the drag starts: its swipe must be on then (not
+// gestureEnabled: false, not the first screen of a stack), it must move from left to right and it
+// must be at rest (no transition of its own runs). Anything else, the drag does nothing. A flow in
+// the Home stack (Backup) is never moved as a whole: on its first screen the drag does nothing.
 // The card handler's callback and its gesture value are not a public API of
-// @react-navigation/stack: cardSwipe returns null when they are not there, and then the drag does
-// nothing (stackSwipe.unit.test.js checks them on the installed version).
-export function cardSwipe(cards) {
-  const handler = cards?.map(card => card?.current).find(h => h?.props?.enabled);
-  // Only a card that the stack moves from left to right (activeOffsetX 5): not a modal that moves down.
-  if (!(handler?.props?.activeOffsetX > 0)) return null;
-  const value = handler?.props?.onGestureEvent?._argMapping?.[0]?.nativeEvent?.translationX;
-  const onState = handler?.props?.onHandlerStateChange;
-  if (!value?.setValue || typeof onState !== 'function') return null;
+// @react-navigation/stack: cardSwipe returns null when they are not there or not of the expected
+// shape (stackSwipe.unit.test.js checks them on the installed version).
+export function cardSwipe(card) {
+  const props = card?.current?.props;
+  // activeOffsetX 5: a card that the stack moves from left to right, not a modal that moves down.
+  if (props?.enabled !== true || !(props.activeOffsetX > 0)) return null;
+  const value = props.onGestureEvent?._argMapping?.[0]?.nativeEvent?.translationX;
+  const onState = props.onHandlerStateChange;
+  if (typeof value?.setValue !== 'function' || typeof value.__getValue !== 'function') return null;
+  if (typeof onState !== 'function' || !(Math.abs(value.__getValue()) < 1)) return null;
   return {value, onState};
 }
 
-function useButtonSwipe(dragCards, enabled, onDrag) {
+function useButtonSwipe(drag, enabled, onDrag) {
   const swipe = useRef(null);
   return useMemo(() => {
-    const send = (state, e) =>
-      swipe.current?.onState({
+    // Ends the drag on the card: END lets the stack decide as after an edge swipe, CANCELLED springs
+    // the card back. Later events of the touch do nothing.
+    const finish = (state, e) => {
+      const s = swipe.current;
+      swipe.current = null;
+      if (!s) return;
+      onDrag(false);
+      s.onState({
         nativeEvent: {
           state,
           translationX: e.translationX,
@@ -319,7 +337,15 @@ function useButtonSwipe(dragCards, enabled, onDrag) {
           velocityY: e.velocityY,
         },
       });
-    // The activation of the stack's card pan (gestureActivationCriteria, left to right).
+    };
+    // The screen of the drag lost the button or its focus (a scan opened the next screen): its card
+    // goes back.
+    const holds = e => {
+      if (swipe.current && !drag.holds(swipe.current.id)) finish(State.CANCELLED, e);
+      return swipe.current;
+    };
+    // The activation of the stack's card pan (gestureActivationCriteria, left to right): a touch
+    // that ends before 5 points to the right is a tap.
     return Gesture.Pan()
       .withTestId('fixed-back-swipe')
       .enabled(enabled)
@@ -327,34 +353,29 @@ function useButtonSwipe(dragCards, enabled, onDrag) {
       .activeOffsetX(5)
       .failOffsetY([-20, 20])
       .onStart(e => {
-        swipe.current = cardSwipe(dragCards());
-        if (swipe.current) onDrag(true);
-        send(State.ACTIVE, e);
+        swipe.current = drag.start();
+        if (!swipe.current) return;
+        onDrag(true);
+        swipe.current.onState({nativeEvent: {state: State.ACTIVE, translationX: e.translationX, translationY: e.translationY}});
       })
-      .onUpdate(e => swipe.current?.value.setValue(e.translationX))
-      .onEnd((e, success) => send(success ? State.END : State.CANCELLED, e))
-      .onFinalize(() => {
-        if (swipe.current) onDrag(false);
-        swipe.current = null;
-      });
-  }, [dragCards, enabled, onDrag]);
+      .onUpdate(e => holds(e)?.value.setValue(e.translationX))
+      .onEnd((e, success) => {
+        const s = holds(e);
+        if (s && success) drag.swiped(s.id);
+        finish(success ? State.END : State.CANCELLED, e);
+      })
+      .onFinalize(e => finish(State.CANCELLED, e));
+  }, [drag, enabled, onDrag]);
 }
 
-function FixedBackButton({entry, top, onTouchStart, onPress, dragCards}) {
+function FixedBackButton({entry, top, onTouchStart, onPress, drag}) {
   const on = !!entry;
   // While the card moves with the finger, the glass is not interactive: iOS ends its press state, as
-  // Settings does when the drag takes over. It is interactive again after the card has settled
-  // (and after the glass went, if the swipe went back to a screen with no back button): a change of
-  // `interactive` re-applies the glass without its animation.
+  // Settings does when the drag takes over. It is interactive again at the release, before the
+  // stack pops (16 ms later) and so before the glass can go.
   const [dragged, setDragged] = useState(false);
-  const settle = useRef(null);
-  const onDrag = useCallback(start => {
-    clearTimeout(settle.current);
-    if (start) setDragged(true);
-    else settle.current = setTimeout(() => setDragged(false), DRAG_SETTLE_MS);
-  }, []);
-  useEffect(() => () => clearTimeout(settle.current), []);
-  const pan = useButtonSwipe(dragCards, on && !!cardSwipe(entry?.cards), onDrag);
+  // On while the button is: whether the card can swipe is read when a drag starts.
+  const pan = useButtonSwipe(drag, on, setDragged);
   // While it goes, the button keeps the icon and the label it had.
   const last = useRef(entry);
   if (entry) last.current = entry;
@@ -505,7 +526,7 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
     if (!shared) return undefined;
     const id = press;
     const focused = () => !navigation || navigation.isFocused();
-    const claim = () => shared.set(id, {icon, label, testID, focused, cards: [card], press: () => press.current?.()});
+    const claim = () => shared.set(id, {icon, label, testID, focused, card, press: () => press.current?.()});
     if (!navigation || navigation.isFocused()) claim();
     const offs = navigation
       ? [navigation.addListener('focus', claim), navigation.addListener('blur', () => shared.clear(id))]

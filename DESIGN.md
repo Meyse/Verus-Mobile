@@ -924,8 +924,12 @@ Components: `GlassIconButton`, `BackButton` and `SharedBack` in
 - A drag that starts on the button swipes back too, as in Settings: the
   screen follows the finger and completes or springs back as for an edge
   swipe. The glass shows its press effect at the touch and ends it when the
-  drag starts; the release runs no Back. A screen with the swipe off
-  (`gestureEnabled: false`) does not move.
+  drag starts; the release runs no Back. The drag follows the rules of a
+  press: it moves only the screen that had the button at the touch start,
+  only its own card, and nothing during the lock after a Back. A screen with
+  the swipe off (`gestureEnabled: false`), the first screen of a flow
+  (Backup) and a card still in its transition do not move; a screen that
+  loses the button during the drag springs back.
 - The close button on an iOS system sheet (`SheetScreen`, Scan QR) keeps its
   own glass (`BackButton systemSheet`), from the first frame. iOS moves the
   whole sheet as one layer, so no other glass overlaps it during the slide.
