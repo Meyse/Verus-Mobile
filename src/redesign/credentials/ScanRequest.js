@@ -139,7 +139,7 @@ export default function ScanRequest({navigation}) {
       {/* Figma "Scan QR code": a dark band on top with the close mark, the title and the hint. */}
       <View style={[styles.band, {paddingTop: top}]} onLayout={e => setBandHeight(Math.round(e.nativeEvent.layout.height))}>
         <View style={styles.bandRow}>
-          <BackButton onPress={leave} icon="close" label="Close" testID="scan-request-close" ownGlass />
+          <BackButton onPress={leave} icon="close" label="Close" testID="scan-request-close" ownGlass systemSheet={NATIVE_SHEET} />
           <Text style={[type.label, styles.title, TITLE_LEFT && styles.titleLeft]} accessibilityRole="header" numberOfLines={1}>
             Scan QR code
           </Text>

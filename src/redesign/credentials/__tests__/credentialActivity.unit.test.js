@@ -5,7 +5,8 @@ import {act, create} from 'react-test-renderer';
 
 const mockState = {attestation: {}, authentication: {signedIn: true}};
 let mockFinish;
-jest.mock('react-redux', () => ({useSelector: fn => fn(mockState)}));
+const mockStore = {getState: () => mockState, subscribe: () => () => {}};
+jest.mock('react-redux', () => ({useSelector: fn => fn(mockState), useStore: () => mockStore}));
 jest.mock('../../../utils/auth/authBox', () => ({
   requestAttestationData: () => new Promise(resolve => (mockFinish = resolve)),
 }));
@@ -96,4 +97,38 @@ it('names a share Signed when the request gave no response address, Shared when 
   expect(seen.rows.map(r => [r.title, r.body]).sort()).toEqual([['Bar', 'Shared'], ['Gym', 'Signed']]);
   await act(async () => clearRequests());
   await act(async () => tree.unmount());
+});
+
+it('a sheet that opens after the read shows the cards in its first frame, but not in a new session', async () => {
+  const {useStoredCredentials} = require('../useStoredCredentials');
+  const {decodeHostedPacket, hostedBytes} = require('../credentialOffer');
+  const {buildStoreEntry} = require('../credentialStore');
+  const {describeCredential} = require('../credentialFormat');
+  const f = require('./fixtures/humanpass-none.json');
+  const {mmrDescriptor, signatureData} = decodeHostedPacket(hostedBytes(f.dataHex));
+  const store = buildStoreEntry({mmrDescriptor, signatureData, card: describeCredential(mmrDescriptor), recipientId: f.recipient});
+  const firstRender = {};
+  function Opened({name}) {
+    const stored = useStoredCredentials();
+    if (!firstRender[name]) firstRender[name] = {loaded: stored.loaded, count: stored.items.length};
+    return null;
+  }
+  mockState.attestation = {[ATTESTATIONS_PROVISIONED]: 'encrypted-home'};
+  await act(async () => {
+    create(<Opened name="home" />);
+  });
+  await act(async () => mockFinish(store));
+  // Home read the store. The credential view opens later: its first render already has the card.
+  await act(async () => {
+    create(<Opened name="sheet" />);
+  });
+  expect(firstRender.home).toEqual({loaded: false, count: 0});
+  expect(firstRender.sheet).toEqual({loaded: true, count: 1});
+  // After a lock and a new unlock (a new session), nothing of the old read shows.
+  mockState.authentication = {...mockState.authentication, sessionEpoch: 1};
+  await act(async () => {
+    create(<Opened name="nextSession" />);
+  });
+  expect(firstRender.nextSession).toEqual({loaded: false, count: 0});
+  mockState.authentication = {signedIn: true};
 });

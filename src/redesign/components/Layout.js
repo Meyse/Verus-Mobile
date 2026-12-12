@@ -207,11 +207,14 @@ export function useFocusOnArrival(focus) {
   }, [navigation]);
 }
 
-export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', ownGlass = false}) {
+// systemSheet: the button is on an iOS system sheet (a formSheet screen). iOS moves the whole sheet
+// as one layer and the glass renders while it slides, so the glass shows from the first frame. The
+// "at rest" wait (transitionEnd comes when the slide has ended) made the glass arrive late.
+export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', ownGlass = false, systemSheet = false}) {
   const navigation = useContext(NavigationContext);
   const sharedBack = useContext(SharedBackContext);
   const shared = !ownGlass && sharedBack;
-  const rest = useAtRest(navigation);
+  const rest = useAtRest(systemSheet ? null : navigation);
   const press = useRef(onPress);
   press.current = onPress;
   // The shared button shows this step's icon and runs its action while the step has focus.

@@ -23,7 +23,7 @@ export default function SheetScreen({title, onClose, children, footer, testID}) 
         </View>
       )}
       <View style={styles.top}>
-        <BackButton onPress={onClose} icon="close" label="Close" testID={`${testID}-close`} ownGlass />
+        <BackButton onPress={onClose} icon="close" label="Close" testID={`${testID}-close`} ownGlass systemSheet={NATIVE_SHEET} />
         <Text style={[type.label, styles.title]} accessibilityRole="header" numberOfLines={1}>
           {title}
         </Text>
