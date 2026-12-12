@@ -7,7 +7,7 @@ import { ATTESTATION_SERVICE_ID } from "../../../../utils/constants/services";
 import { VerusAttestationRender } from "./AttestationService.render";
 import { ATTESTATIONS_PROVISIONED } from "../../../../utils/constants/attestations";
 import { requestAttestationData } from "../../../../utils/auth/authBox";
-import { modifyAttestationDataForUser, removeAttestationKeysForUser, replaceAttestationDataForUser } from "../../../../actions/actions/attestations/dispatchers/attestations";
+import { modifyAttestationDataForUser, removeAttestationKeysForUser, updateAttestationTypeForUser } from "../../../../actions/actions/attestations/dispatchers/attestations";
 import { setAttestationData } from "../../../../actions/actions/attestations/creators/attestations";
 import { navigateByPath } from "../../../../utils/navigation/navigateByPath";
 
@@ -32,6 +32,7 @@ class AttestationService extends Component {
        
         // Add timestamps to attestations that don't have them
         const attestationsWithTimestamps = {};
+        const stamped = {};
         let hasUpdates = false;
         
         Object.keys(attestationData).forEach(key => {
@@ -51,6 +52,7 @@ class AttestationService extends Component {
                 dateReceived: new Date().toLocaleString(),
                 timestamp: Math.floor(Date.now() / 1000) // Unix timestamp
               };
+              stamped[key] = attestationsWithTimestamps[key];
               hasUpdates = true;
             } else {
               attestationsWithTimestamps[key] = attestation;
@@ -63,10 +65,18 @@ class AttestationService extends Component {
         // If we added timestamps, save the updated data back to storage
         if (hasUpdates) {
           try {
-            await replaceAttestationDataForUser(
-              attestationsWithTimestamps,
+            // Into the stored data as it is now: only the stamped entries that are still there
+            // change, and a credential accepted since the read stays.
+            await updateAttestationTypeForUser(
+              this.props.activeAccount.accountHash,
               ATTESTATIONS_PROVISIONED,
-              this.props.activeAccount.accountHash
+              existing => {
+                const next = { ...existing };
+                for (const key of Object.keys(stamped)) {
+                  if (Object.prototype.hasOwnProperty.call(next, key)) next[key] = stamped[key];
+                }
+                return next;
+              }
             );
            // console.log('Added timestamps to attestations missing them');
           } catch (e) {

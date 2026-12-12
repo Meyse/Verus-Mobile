@@ -51,13 +51,15 @@ export function installMemoryKeychain() {
 //   rename that replaces the target, or, when the rename fails (renameFails), a copy that truncates
 //   the target, writes it and then removes the source; unlink of a missing file has no code.
 // - iOS: moveFile refuses an existing target; unlink of a missing file is ENOENT.
-// Controls on the returned Map: failOpen (paths whose open fails), renameFails, ops (the log of
+// Controls on the returned Map: failOpen (paths whose open fails), hidden (paths that read as
+// missing and that exists() reports as missing, as while a lookup fails), renameFails, ops (the log of
 // [op, path]), step(op, path): runs before each step and may throw to stop the app there
 // (steps: readFile, exists, writeFile, moveFile, rename, copyTruncate, copyHalf, copyDone, unlink),
 // and after(op, path): runs after readFile, writeFile, moveFile and unlink took effect.
 export function installMemoryFiles() {
   const files = new Map();
   files.failOpen = new Set();
+  files.hidden = new Set();
   files.renameFails = false;
   files.ops = [];
   files.step = null;
@@ -70,14 +72,14 @@ export function installMemoryFiles() {
   };
   RNFS.readFile.mockImplementation(async path => {
     await step('readFile', path);
-    if (!files.has(path) || files.failOpen.has(path)) throw missing();
+    if (!files.has(path) || files.failOpen.has(path) || files.hidden.has(path)) throw missing();
     const text = files.get(path);
     if (files.after) await files.after('readFile', path);
     return text;
   });
   RNFS.exists.mockImplementation(async path => {
     await step('exists', path);
-    return files.has(path);
+    return files.has(path) && !files.hidden.has(path);
   });
   RNFS.writeFile.mockImplementation(async (path, data) => {
     await step('writeFile', path);

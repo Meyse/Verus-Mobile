@@ -50,7 +50,7 @@ import { convertFqnToDisplayFormat } from '../../../utils/fullyqualifiedname';
 import { openUrl } from '../../../utils/linking';
 import { requestAttestationData } from '../../../utils/auth/authBox';
 import { ATTESTATIONS_PROVISIONED } from '../../../utils/constants/attestations';
-import { replaceAttestationDataForUser } from '../../../actions/actions/attestations/dispatchers/attestations';
+import { removeAttestationKeysForUser } from '../../../actions/actions/attestations/dispatchers/attestations';
 
 const DATA_PACKETS_RECEIVED = 'data_packets_received';
 
@@ -314,11 +314,8 @@ const VerusIdDetails = () => {
 
     setDeletingAttestation(true);
     try {
-      const currentData = await requestAttestationData(deleteTarget._storageType);
-      const updatedData = { ...(currentData && typeof currentData === 'object' ? currentData : {}) };
-      delete updatedData[deleteTarget._key];
-
-      await replaceAttestationDataForUser(updatedData, deleteTarget._storageType, activeAccount.accountHash);
+      // From the stored data, not a copy read earlier: a credential accepted since then stays.
+      await removeAttestationKeysForUser([deleteTarget._key], deleteTarget._storageType, activeAccount.accountHash);
 
       setDeleteSheetVisible(false);
       setDeleteTarget(null);

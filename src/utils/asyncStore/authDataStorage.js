@@ -506,8 +506,10 @@ const parseStoredObject = (storedValue, recordName) => {
 // keepOpenableWith (redesign): a password; the removal goes ahead only when the primary seed of
 // another stored account opens with it (a damaged or unreadable record, or one with only a service
 // credential, never counts as the account that stays).
+// Its journal recovery can write the attestation file back: it holds that file's lock too.
+// Lock order: the attestation file first, then the password roots.
 export const deleteUser = (accountHash, {refuseLast = false, assertOwner = null, keepOpenableWith = null} = {}) =>
-  queuePasswordProtectedStorageMigration(async () => {
+  withAttestationLock(() => queuePasswordProtectedStorageMigration(async () => {
     if (assertOwner) assertOwner();
     await recoverPasswordMigrationUnlocked();
 
@@ -601,7 +603,7 @@ export const deleteUser = (accountHash, {refuseLast = false, assertOwner = null,
       console.warn(cleanupError);
     }
     return users;
-  });
+  }));
 
 const reencryptRecord = async (record, oldPwd, newPwd, recordName) => {
   const nextRecord = {...record};

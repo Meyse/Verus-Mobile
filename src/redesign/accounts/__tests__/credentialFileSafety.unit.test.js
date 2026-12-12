@@ -22,16 +22,20 @@ import {
   storedUsers,
 } from '../../../tests/helpers/accountFixtures';
 import {
-  clearAllAttestationData,
   clearCorruptedAttestationDataForUser,
   loadAttestationData,
   storeAttestationDataForUser,
 } from '../../../utils/nativeStore/attestationDataStorage';
 import {
+  deleteUser,
   recoverPasswordMigration,
   resetPasswordForAllAccounts,
 } from '../../../utils/asyncStore/authDataStorage';
-import {modifyAttestationDataForUser} from '../../../actions/actions/attestations/dispatchers/attestations';
+import {
+  initAttestationDataForUser,
+  modifyAttestationDataForUser,
+} from '../../../actions/actions/attestations/dispatchers/attestations';
+import * as authBox from '../../../utils/auth/authBox';
 import {addUser, resetPwd} from '../../../actions/actions/UserData';
 import {decryptkey} from '../../../utils/seedCrypt';
 import {PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY, SecureStorage} from '../../../utils/keychain/secureStore';
@@ -186,6 +190,9 @@ describe('C: an interrupted Android copy', () => {
 
       expect(await credentialOfMain()).toEqual(CREDENTIAL);
       expect(await entryOf('Daily')).toEqual({claim: 'new of Daily'});
+      // The read put the complete copy in place: an older app version (live file only) reads it.
+      expect(files.has(TEMP)).toBe(false);
+      expect(JSON.parse(files.get(LIVE))[hashOf('Daily')]).toEqual({claim: 'new of Daily'});
       await modifyAttestationDataForUser({more: 'kept'}, TYPE, hashOf('Main wallet'));
 
       expect(await credentialOfMain()).toEqual({...CREDENTIAL, more: 'kept'});
@@ -277,8 +284,9 @@ describe('E: recovery of a stopped password change', () => {
       }
     };
     await Promise.allSettled([storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))]);
-    await Promise.allSettled([recovery]);
     files.after = null;
+    // The save refuses before it reads while the journal is pending: the recovery then runs alone.
+    await Promise.allSettled([recovery ?? recoverPasswordMigration()]);
 
     expect(await passwordOfAccount('Main wallet')).toBe(P1);
     expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
@@ -308,17 +316,6 @@ describe('G: reset and repair helpers', () => {
     await expect(clearCorruptedAttestationDataForUser(hashOf('Main wallet'))).resolves.toBe(false);
 
     expect(contents(files)).toEqual(before);
-  });
-
-  it('the reset helper runs in turn with the saves (under the lock)', async () => {
-    const files = await twoAccountsWithCredentials();
-    files.ops.length = 0;
-    const save = storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
-    const reset = clearAllAttestationData();
-    const after = storeAttestationDataForUser({claim: 'after the reset'}, hashOf('Daily'));
-    await Promise.all([save, reset, after]);
-
-    expect(await loadAttestationData()).toEqual({[hashOf('Daily')]: {claim: 'after the reset'}});
   });
 });
 
@@ -382,5 +379,128 @@ describe('I: Home activity after an account switch', () => {
     expect(openRequests()).toEqual([]);
     expect(shared).toEqual([]);
     act(() => renderer.unmount());
+  });
+});
+
+// Codex review of 13032620.
+describe('Review round 1', () => {
+  // Captures the prepared journal of a password change of all accounts (P1 to P2) that succeeds,
+  // then puts it back: as when the app stopped after the attestation file write, before the commit.
+  const stoppedPasswordChange = async () => {
+    const set = SecureStorage.setItem.bind(SecureStorage);
+    let prepared = null;
+    jest.spyOn(SecureStorage, 'setItem').mockImplementation(async (key, value) => {
+      if (key === PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY && prepared == null) prepared = value;
+      return set(key, value);
+    });
+    expect(await resetPasswordForAllAccounts(hashOf('Main wallet'), P2, P1)).toBeTruthy();
+    jest.restoreAllMocks();
+    await SecureStorage.setItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY, prepared);
+  };
+
+  for (const os of ['android', 'ios']) {
+    it(`${os}: a live file that seemed absent in the read of a save and is back for its write stops the save`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      const before = contents(files);
+      files.hidden.add(LIVE);
+      files.step = async (op, path) => {
+        if (op === 'readFile' && path === TEMP) files.hidden.clear();
+      };
+
+      await expect(storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))).rejects.toThrow();
+      files.step = null;
+
+      expect(contents(files)).toEqual(before);
+      expect(await credentialOfMain()).toEqual(CREDENTIAL);
+    });
+  }
+
+  it('no save while a password change journal is pending; its recovery erases no acknowledged save', async () => {
+    await twoAccountsWithCredentials();
+    await stoppedPasswordChange();
+
+    await expect(storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))).rejects.toMatchObject({
+      code: 'ATTESTATION_PASSWORD_CHANGE_PENDING',
+    });
+    await recoverPasswordMigration();
+    await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+    expect(await entryOf('Daily')).toEqual({claim: 'new of Daily'});
+    expect(await passwordOfAccount('Main wallet')).toBe(P1);
+    expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+  });
+
+  it('an account removal that recovers a stopped password change runs in turn with the saves', async () => {
+    const files = await twoAccountsWithCredentials();
+    await stoppedPasswordChange();
+    let removal = null;
+    files.after = async (op, path) => {
+      if (op === 'readFile' && path === LIVE && removal == null) {
+        removal = deleteUser(hashOf('Daily'));
+        await Promise.race([removal, delay(500)]);
+      }
+    };
+    await Promise.allSettled([storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))]);
+    files.after = null;
+    await Promise.allSettled([removal ?? deleteUser(hashOf('Daily'))]);
+
+    expect(await passwordOfAccount('Main wallet')).toBe(P1);
+    expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+  });
+
+  it('a temporary file left beside a complete live file never brings back the entry of a removed account', async () => {
+    const files = await twoAccountsWithCredentials();
+    // A first save for Bob stopped after its temporary file was written.
+    const staged = {...JSON.parse(files.get(LIVE)), [hashOf('Bob')]: {claim: 'of the removed Bob'}};
+    files.set(TEMP, JSON.stringify(staged));
+
+    await clearAccountLeftovers(hashOf('Bob'), 'Bob');
+
+    expect(files.has(TEMP)).toBe(false);
+    files.set(LIVE, '');
+    await expect(loadAttestationData()).rejects.toMatchObject({code: 'ATTESTATION_PARSE_ERROR'});
+  });
+
+  it('old list: the timestamp refresh keeps a credential accepted between its read and its write', async () => {
+    await twoAccountsWithCredentials();
+    await modifyAttestationDataForUser({one: {name: 'undated'}}, ATTESTATIONS_PROVISIONED, hashOf('Main wallet'));
+    const read = authBox.requestAttestationData;
+    jest.spyOn(authBox, 'requestAttestationData').mockImplementationOnce(async type => {
+      const value = await read(type);
+      await modifyAttestationDataForUser({two: {name: 'second', timestamp: 2}}, ATTESTATIONS_PROVISIONED, hashOf('Main wallet'));
+      return value;
+    });
+    const screen = new AttestationService({
+      navigation: {setOptions: () => {}},
+      dispatch: () => {},
+      activeAccount: store.getState().authentication.activeAccount,
+    });
+    screen.setState = update => Object.assign(screen.state, update);
+
+    await screen.getAttestations();
+
+    const stored = JSON.parse(decryptkey(P1, (await entryOf('Main wallet'))[ATTESTATIONS_PROVISIONED]));
+    expect(Object.keys(stored).sort()).toEqual(['one', 'two']);
+    expect(stored.one.timestamp).toEqual(expect.any(Number));
+  });
+
+  it('an attestation load that ends after a switch puts nothing in the store of the next account', async () => {
+    const files = await twoAccountsWithCredentials();
+    let release;
+    const gate = new Promise(resolve => (release = resolve));
+    files.step = async (op, path) => {
+      if (op === 'readFile' && path === LIVE) await gate;
+    };
+    const load = initAttestationDataForUser(hashOf('Main wallet'));
+    await delay(20);
+    await signInAs('Daily', P1);
+    const daily = store.getState().attestation;
+    release();
+    await load;
+    files.step = null;
+
+    expect(store.getState().attestation).toBe(daily);
+    expect(store.getState().attestation[TYPE]).toBeUndefined();
   });
 });

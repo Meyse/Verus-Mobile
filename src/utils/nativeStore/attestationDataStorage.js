@@ -1,6 +1,7 @@
 var RNFS = require('react-native-fs');
 import { Platform } from 'react-native'
 import { ATTESTATION_DATA_STORAGE_INTERNAL_KEY } from '../../../env/index'
+import { PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY, SecureStorage } from '../keychain/secureStore'
 
 // The attestation file holds the encrypted credentials of EVERY account on the phone, keyed by
 // account hash. Rules (credential file safety, 2026-12-12):
@@ -14,12 +15,19 @@ import { ATTESTATION_DATA_STORAGE_INTERNAL_KEY } from '../../../env/index'
 //   removed just before the move; until the move ends, the complete new file is the temporary one,
 //   and the reader takes it.
 // - The reader prefers the live file when it is a complete JSON object, else a complete temporary
-//   file (an interrupted move or copy), else it stops. A file is judged by a full parse only.
+//   file (an interrupted move or copy), else it stops. A file is judged by a full parse only. A read
+//   that takes the temporary file puts it in place (an older app version reads the live file only).
+// - A save writes only when both files are as its read found them (a file that seemed absent and
+//   is back stops it), never while a password change journal is pending (its recovery would put the
+//   earlier copy back over the save), and it leaves no temporary file behind.
 
 // A file that is there but is not a JSON object (and no complete temporary copy either).
 export const ATTESTATION_PARSE_ERROR = 'ATTESTATION_PARSE_ERROR';
-// A file that is there (or may be there) but could not be read.
+// A file that is there (or may be there) but could not be read, or that changed between the read
+// and the write of a save.
 export const ATTESTATION_READ_ERROR = 'ATTESTATION_READ_ERROR';
+// A password change journal is pending (startup recovery finishes it): no save.
+export const ATTESTATION_PASSWORD_CHANGE_PENDING = 'ATTESTATION_PASSWORD_CHANGE_PENDING';
 // The temporary file did not hold what was written: nothing was replaced.
 export const ATTESTATION_WRITE_ERROR = 'ATTESTATION_WRITE_ERROR';
 
@@ -80,24 +88,42 @@ const parseObject = text => {
 // Text null: not there. Data null: not a complete JSON object.
 const readBothUnlocked = async () => {
   const liveText = await readFileText(attestationFilePath('txt'));
-  const liveData = liveText == null ? null : parseObject(liveText);
-  if (liveData != null) return {liveText, liveData, tempText: undefined, tempData: null};
   const tempText = await readFileText(attestationFilePath('tmp'));
-  const tempData = tempText == null ? null : parseObject(tempText);
-  return {liveText, liveData, tempText, tempData};
+  return {
+    liveText,
+    liveData: liveText == null ? null : parseObject(liveText),
+    tempText,
+    tempData: tempText == null ? null : parseObject(tempText),
+  };
 };
 
-// All accounts' data. No file at all: {}. A damaged file with no complete temporary copy throws
-// ATTESTATION_PARSE_ERROR; a file that could not be read throws ATTESTATION_READ_ERROR.
-// The caller holds the lock.
-export const loadAttestationDataUnlocked = async () => {
-  const {liveText, liveData, tempText, tempData} = await readBothUnlocked();
+const sameFiles = (a, b) => a.liveText === b.liveText && a.tempText === b.tempText;
+
+// All accounts' data of a read. No file at all: {}. A damaged file with no complete temporary copy
+// throws ATTESTATION_PARSE_ERROR.
+const dataOf = ({liveText, liveData, tempText, tempData}) => {
   if (liveData != null) return liveData;
   if (tempData != null) return tempData;
   if (liveText == null && tempText == null) return {};
   // No file content and no parser text in the log: the file holds account data.
   console.error('Failed to parse attestation data JSON.');
   throw codedError(ATTESTATION_PARSE_ERROR, 'Failed to parse attestation data');
+};
+
+// All accounts' data (see dataOf); a file that could not be read throws ATTESTATION_READ_ERROR.
+// The only complete copy under the temporary name is put in place (best effort). The caller holds
+// the lock.
+export const loadAttestationDataUnlocked = async () => {
+  const files = await readBothUnlocked();
+  const data = dataOf(files);
+  if (files.liveData == null && files.tempData != null) {
+    try {
+      await replaceLiveWithTemporary();
+    } catch (e) {
+      console.warn('The complete temporary credentials file could not be put in place');
+    }
+  }
+  return data;
 };
 
 export const loadAttestationData = () => withAttestationLock(loadAttestationDataUnlocked);
@@ -115,8 +141,9 @@ const replaceLiveWithTemporary = async () => {
 
 // Writes all accounts' data (a complete snapshot). The caller holds the lock. On any failure the
 // files stay as they are: a temporary file is never removed here, since it can be the only
-// complete copy.
-export const storeAttestationData = async data => {
+// complete copy. expected: the files as the caller read them; when they are not so now, nothing
+// is written.
+export const storeAttestationData = async (data, expected = null) => {
   if (data == null || typeof data !== 'object' || Array.isArray(data)) {
     throw new Error(`Attestation data store function expected object, received ${typeof data}`)
   }
@@ -125,8 +152,11 @@ export const storeAttestationData = async data => {
     const jsonString = JSON.stringify(data);
     // A complete temporary file and no complete live file (a move or a copy that stopped): it is
     // the only complete copy. Put it in place before the temporary name is written over.
-    const {liveData, tempData} = await readBothUnlocked();
-    if (liveData == null && tempData != null) await replaceLiveWithTemporary();
+    const files = await readBothUnlocked();
+    if (expected != null && !sameFiles(files, expected)) {
+      throw codedError(ATTESTATION_READ_ERROR, 'The credentials file changed while it was read');
+    }
+    if (files.liveData == null && files.tempData != null) await replaceLiveWithTemporary();
     await RNFS.writeFile(tempPath, jsonString, 'utf8');
     // react-native-fs has no sync: at least check that the file holds the whole text before it
     // replaces the live file.
@@ -140,24 +170,28 @@ export const storeAttestationData = async data => {
   }
 };
 
-// Removes both files (no production caller). Temporary file first: it must not come back as the
-// file after the live file is gone.
-export const clearAllAttestationData = () =>
-  withAttestationLock(async () => {
-    for (const extension of ['tmp', 'txt']) {
-      const path = attestationFilePath(extension);
-      if (await RNFS.exists(path)) await RNFS.unlink(path);
-    }
-  });
+const assertNoPasswordChangePending = async () => {
+  if ((await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)) != null) {
+    throw codedError(
+      ATTESTATION_PASSWORD_CHANGE_PENDING,
+      'A password change is not finished. Restart the app and try again.',
+    );
+  }
+};
 
 // Reads, changes and writes all accounts' data under the lock. change(all) returns the new data,
-// or undefined for "no change" (nothing is written). A file that cannot be read stops it.
+// or undefined for "no change". A file that cannot be read, or a pending password change, stops it.
+// "No change" still rewrites the data when a temporary file is left beside a complete live file
+// (a save that stopped): it could hold an entry that is no longer in the live file.
 const updateAllUnderLock = change =>
   withAttestationLock(async () => {
-    const all = { ...(await loadAttestationDataUnlocked()) }
+    await assertNoPasswordChangePending()
+    const files = await readBothUnlocked()
+    const all = { ...dataOf(files) }
     const next = await change(all)
-    if (next === undefined) return all
-    return storeAttestationData(next)
+    if (next !== undefined) return storeAttestationData(next, files)
+    if (files.liveData != null && files.tempText != null) return storeAttestationData(all, files)
+    return all
   })
 
 export const storeAttestationDataForUser = (data, accountHash) =>
