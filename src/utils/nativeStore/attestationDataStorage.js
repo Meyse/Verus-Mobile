@@ -8,6 +8,13 @@ import { PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY, SecureStorage } from '../keych
 // - A read that fails for any reason other than "the file is not there" is an error, and nothing is
 //   written. Android react-native-fs reports every failed open (also "too many open files") as
 //   ENOENT, so an ENOENT is checked with exists() before it counts as "no file".
+// - A file that was read but is damaged (empty, cut, not a JSON object), when no complete copy is
+//   there (neither the live nor the temporary file parses): the store counts as empty, and the next
+//   save first moves each damaged file aside (<name>.damaged-<time>, the 3 newest of each name are
+//   kept), then writes a new file. A complete copy always wins; a file that could not be read is
+//   never "damaged" (it stops the write, as above).
+// - On Android the temporary file is synced to storage (fsync, patches/react-native-fs+2.18.0.patch)
+//   before the rename makes it live.
 // - Every read, write, delete, reset and repair runs under the one lock (withAttestationLock).
 // - A write puts the complete new file under the temporary name first and checks it, then replaces
 //   the live file. On Android, moveFile is a rename that replaces the live file in one step: the live
@@ -21,8 +28,6 @@ import { PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY, SecureStorage } from '../keych
 //   is back stops it), never while a password change journal is pending (its recovery would put the
 //   earlier copy back over the save), and it leaves no temporary file behind.
 
-// A file that is there but is not a JSON object (and no complete temporary copy either).
-export const ATTESTATION_PARSE_ERROR = 'ATTESTATION_PARSE_ERROR';
 // A file that is there (or may be there) but could not be read, or that changed between the read
 // and the write of a save.
 export const ATTESTATION_READ_ERROR = 'ATTESTATION_READ_ERROR';
@@ -47,6 +52,8 @@ export const withAttestationLock = operation => {
 };
 
 // The text of a file, or null when the file is not there. Any other failure throws.
+// Residual (owner decision 2026-12-12, no marker file): when exists() also reports a file as absent
+// while it is there, the file counts as absent here, and a save can write over it.
 const readFileText = async path => {
   let text;
   try {
@@ -108,18 +115,62 @@ const readBothUnlocked = async () => {
 
 const sameFiles = (a, b) => a.liveText === b.liveText && a.tempText === b.tempText;
 
-// All accounts' data of a read. No file at all: {}. A damaged file with no complete temporary copy
-// throws ATTESTATION_PARSE_ERROR.
-const dataOf = ({liveText, liveData, tempText, tempData}) => {
+// True when a file was read but neither file is a complete JSON object: no complete copy is there.
+// Both texts are file contents (readBothUnlocked throws for a file that could not be read, and
+// keeps an unreadable temporary file only beside a complete live file).
+const damagedWithoutCopy = ({liveText, liveData, tempText, tempData}) =>
+  liveData == null &&
+  tempData == null &&
+  tempText !== UNREADABLE &&
+  (liveText != null || tempText != null);
+
+// All accounts' data of a read: the complete live file, else the complete temporary file, else {}
+// (no file, or only damaged files: see damagedWithoutCopy).
+const dataOf = ({liveData, tempData}) => {
   if (liveData != null) return liveData;
   if (tempData != null) return tempData;
-  if (liveText == null && tempText == null) return {};
-  // No file content and no parser text in the log: the file holds account data.
-  console.error('Failed to parse attestation data JSON.');
-  throw codedError(ATTESTATION_PARSE_ERROR, 'Failed to parse attestation data');
+  return {};
+};
+
+const DAMAGED_KEPT = 3;
+const DAMAGED_MARK = '.damaged-';
+
+// Moves each damaged file of a read aside to <name>.damaged-<time> beside it (never deletes it), then
+// removes the oldest of those copies past the 3 newest of each name. A move that fails throws, and
+// the save stops; a failed removal of an old copy is only logged. The caller holds the lock.
+const moveDamagedAside = async files => {
+  const time = new Date(Date.now()).toISOString().replace(/[:.]/g, '-');
+  const moved = [];
+  for (const [text, extension] of [[files.liveText, 'txt'], [files.tempText, 'tmp']]) {
+    if (text == null) continue;
+    const from = attestationFilePath(extension);
+    let to = `${from}${DAMAGED_MARK}${time}`;
+    for (let n = 1; await RNFS.exists(to); n++) to = `${from}${DAMAGED_MARK}${time}-${n}`;
+    await RNFS.moveFile(from, to);
+    moved.push(extension);
+  }
+  // No file content in the log.
+  console.warn(`Credentials file damaged with no complete copy: ${moved.join(' and ')} moved aside, a new file is written`);
+  try {
+    const entries = await RNFS.readDir(RNFS.DocumentDirectoryPath);
+    for (const extension of ['txt', 'tmp']) {
+      const prefix = `${ATTESTATION_DATA_STORAGE_INTERNAL_KEY}.${extension}${DAMAGED_MARK}`;
+      const copies = entries
+        .filter(entry => typeof entry?.name === 'string' && entry.name.startsWith(prefix))
+        .map(entry => entry.name)
+        .sort()
+        .reverse();
+      for (const name of copies.slice(DAMAGED_KEPT)) {
+        await RNFS.unlink(`${RNFS.DocumentDirectoryPath}/${name}`);
+      }
+    }
+  } catch (e) {
+    console.warn('Old damaged credentials files could not be removed');
+  }
 };
 
 // All accounts' data (see dataOf); a file that could not be read throws ATTESTATION_READ_ERROR.
+// Damaged files with no complete copy read as {} and stay as they are until the next save.
 // The only complete copy under the temporary name is put in place (best effort). The caller holds
 // the lock.
 export const loadAttestationDataUnlocked = async () => {
@@ -169,9 +220,12 @@ export const storeAttestationData = async (data, expected = null) => {
       throw codedError(ATTESTATION_READ_ERROR, 'The credentials file changed while it was read');
     }
     if (files.liveData == null && files.tempData != null) await replaceLiveWithTemporary();
-    await RNFS.writeFile(tempPath, jsonString, 'utf8');
-    // react-native-fs has no sync: at least check that the file holds the whole text before it
-    // replaces the live file.
+    // Only damaged files and no complete copy: they go aside first (the store counted as empty).
+    if (damagedWithoutCopy(files)) await moveDamagedAside(files);
+    // sync: Android puts the bytes on storage before the promise resolves (react-native-fs patch);
+    // iOS ignores it (createFileAtPath writes the file atomically). Then check that the file holds
+    // the whole text before it replaces the live file.
+    await RNFS.writeFile(tempPath, jsonString, {encoding: 'utf8', sync: true});
     if ((await readFileText(tempPath)) !== jsonString) {
       throw codedError(ATTESTATION_WRITE_ERROR, 'The credentials file could not be written');
     }

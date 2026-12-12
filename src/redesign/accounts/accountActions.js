@@ -35,10 +35,7 @@ import {setWidgets} from '../../actions/actionCreators';
 import {setDeeplinkData} from '../../actions/actions/deeplink/creators/deeplink';
 import {deleteUserFromCoin} from '../../utils/asyncStore/coinStorage';
 import {deleteAddressBookForUser} from '../../utils/asyncStore/addressBookStorage';
-import {
-  ATTESTATION_PARSE_ERROR,
-  deleteAttestationDataForUser,
-} from '../../utils/nativeStore/attestationDataStorage';
+import {deleteAttestationDataForUser} from '../../utils/nativeStore/attestationDataStorage';
 import {clearRequests} from '../credentials/credentialRequests';
 import {clearBackupRecord} from '../state/backupState';
 import {removeWelcome} from '../state/welcomeState';
@@ -83,13 +80,9 @@ export async function clearAccountLeftovers(accountHash, userName = null) {
   if (typeof userName === 'string' && userName.length > 0) await deleteUserFromCoin(userName, null);
   await deleteAddressBookForUser(accountHash);
   // One read and the delete under the file lock: a read between the steps of another write never
-  // counts as "no entry". A file that is damaged (no complete copy) cannot be read by any account,
-  // and no write changes it; a file that could not be read throws.
-  try {
-    await deleteAttestationDataForUser(accountHash);
-  } catch (e) {
-    if (e?.code !== ATTESTATION_PARSE_ERROR) throw e;
-  }
+  // counts as "no entry". A damaged file with no complete copy reads as empty (no entry), and
+  // nothing is written; a file that could not be read throws.
+  await deleteAttestationDataForUser(accountHash);
 }
 
 const withDeps = deps => ({...defaultDeps(), ...(deps || {})});

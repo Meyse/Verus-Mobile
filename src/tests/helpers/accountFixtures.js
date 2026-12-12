@@ -56,12 +56,15 @@ export function installMemoryKeychain() {
 // [op, path]), step(op, path): runs before each step and may throw to stop the app there
 // (steps: readFile, exists, writeFile, moveFile, rename, copyTruncate, copyHalf, copyDone, unlink),
 // and after(op, path): runs after readFile, writeFile, moveFile and unlink took effect.
+// writes: the log of [path, options] of each writeFile (options.sync: the synced write of the
+// react-native-fs patch). readDir lists the files of a directory.
 export function installMemoryFiles() {
   const files = new Map();
   files.failOpen = new Set();
   files.hidden = new Set();
   files.renameFails = false;
   files.ops = [];
+  files.writes = [];
   files.step = null;
   files.after = null;
   const os = () => require('react-native').Platform.OS;
@@ -81,8 +84,9 @@ export function installMemoryFiles() {
     await step('exists', path);
     return files.has(path) && !files.hidden.has(path);
   });
-  RNFS.writeFile.mockImplementation(async (path, data) => {
+  RNFS.writeFile.mockImplementation(async (path, data, options) => {
     await step('writeFile', path);
+    files.writes.push([path, options]);
     if (files.failOpen.has(path)) throw missing();
     files.set(path, data);
     if (files.after) await files.after('writeFile', path);
@@ -115,6 +119,13 @@ export function installMemoryFiles() {
     files.delete(from);
     if (files.after) await files.after('moveFile', from);
     return true;
+  });
+  RNFS.readDir.mockImplementation(async dir => {
+    await step('readDir', dir);
+    const prefix = `${dir}/`;
+    return [...files.keys()]
+      .filter(path => path.startsWith(prefix) && !path.slice(prefix.length).includes('/'))
+      .map(path => ({name: path.slice(prefix.length), path, isFile: () => true}));
   });
   RNFS.unlink.mockImplementation(async path => {
     await step('unlink', path);

@@ -121,17 +121,12 @@ describe('B: durable write order', () => {
     expect(renamed).toBeGreaterThan(checked);
     expect(await entryOf('Daily')).toEqual({claim: 'new of Daily'});
     expect(files.has(TEMP)).toBe(false);
-  });
-
-  it('android: after a power loss that kept the rename but not the data (empty live file, no copy), no save writes', async () => {
-    setOS('android');
-    const files = await twoAccountsWithCredentials();
-    files.set(LIVE, '');
-    expect(files.has(TEMP)).toBe(false);
-
-    await expect(loadAttestationData()).rejects.toMatchObject({code: 'ATTESTATION_PARSE_ERROR'});
-    await expect(storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))).rejects.toThrow();
-    expect(contents(files)).toEqual({[LIVE]: ''});
+    // Round 2, decision 1: the temporary file is written with the synced write of the patch.
+    expect(files.writes.length).toBeGreaterThan(0);
+    for (const [path, options] of files.writes) {
+      expect(path).toBe(TEMP);
+      expect(options).toEqual({encoding: 'utf8', sync: true});
+    }
   });
 
   // The app stops at each step of a save in turn (nothing runs after the stop), then starts again.
@@ -313,7 +308,8 @@ describe('G: reset and repair helpers', () => {
     files.set(LIVE, files.get(LIVE).slice(0, 20));
     const before = contents(files);
 
-    await expect(clearCorruptedAttestationDataForUser(hashOf('Main wallet'))).resolves.toBe(false);
+    // Round 2: a damaged file with no complete copy reads as empty: no entry to remove, no write.
+    await expect(clearCorruptedAttestationDataForUser(hashOf('Main wallet'))).resolves.toBe(true);
 
     expect(contents(files)).toEqual(before);
   });
@@ -460,8 +456,9 @@ describe('Review round 1', () => {
     await clearAccountLeftovers(hashOf('Bob'), 'Bob');
 
     expect(files.has(TEMP)).toBe(false);
+    // No copy with the entry of Bob is left: a damaged live file now reads as empty.
     files.set(LIVE, '');
-    await expect(loadAttestationData()).rejects.toMatchObject({code: 'ATTESTATION_PARSE_ERROR'});
+    expect(await loadAttestationData()).toEqual({});
   });
 
   it('old list: the timestamp refresh keeps a credential accepted between its read and its write', async () => {
@@ -605,4 +602,185 @@ describe('Review round 2', () => {
     const stored = JSON.parse(decryptkey(P1, (await entryOf('Main wallet'))[ATTESTATIONS_PROVISIONED]));
     expect(stored.one).toEqual(expect.objectContaining({note: 'amended', timestamp: expect.any(Number)}));
   });
+});
+
+// Round 2, decision 2 (owner, 2026-12-12): a damaged file with no complete copy counts as empty;
+// the next save moves the damaged files aside (never deletes them) and writes a new file.
+describe('Round 2: damaged file with no complete copy', () => {
+  const damagedCopies = (files, extension) =>
+    [...files.keys()].filter(path => path.startsWith(`${extension === 'txt' ? LIVE : TEMP}.damaged-`)).sort();
+  const CUT = '{"abc":{"fixture_attestations":"U2Fsd';
+
+  for (const os of ['android', 'ios']) {
+    it(`${os} (a): live file missing and a cut temporary file (an interrupted first write): empty, the next save writes a new file`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      files.delete(LIVE);
+      files.set(TEMP, CUT);
+
+      expect(await loadAttestationData()).toEqual({});
+      expect(contents(files)[TEMP]).toBe(CUT);
+      await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+      expect(JSON.parse(files.get(LIVE))).toEqual({[hashOf('Daily')]: {claim: 'new of Daily'}});
+      expect(files.has(TEMP)).toBe(false);
+      const aside = damagedCopies(files, 'tmp');
+      expect(aside).toHaveLength(1);
+      expect(files.get(aside[0])).toBe(CUT);
+      expect(damagedCopies(files, 'txt')).toEqual([]);
+    });
+
+    for (const live of ['', 'cut']) {
+      it(`${os} (b): ${live === '' ? 'an empty' : 'a cut'} live file and no temporary file: empty, the next save writes a new file`, async () => {
+        setOS(os);
+        const files = await twoAccountsWithCredentials();
+        const damaged = live === '' ? '' : files.get(LIVE).slice(0, 30);
+        files.set(LIVE, damaged);
+
+        expect(await loadAttestationData()).toEqual({});
+        await modifyAttestationDataForUser({fresh: 'yes'}, TYPE, hashOf('Main wallet'));
+
+        expect(await credentialOfMain()).toEqual({fresh: 'yes'});
+        expect(await entryOf('Daily')).toBeUndefined();
+        const aside = damagedCopies(files, 'txt');
+        expect(aside).toHaveLength(1);
+        expect(files.get(aside[0])).toBe(damaged);
+      });
+    }
+
+    it(`${os} (b): a damaged live file and a damaged temporary file: both moved aside, the next save writes a new file`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      const damagedLive = files.get(LIVE).slice(0, 25);
+      files.set(LIVE, damagedLive);
+      files.set(TEMP, '[]');
+
+      await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+      expect(JSON.parse(files.get(LIVE))).toEqual({[hashOf('Daily')]: {claim: 'new of Daily'}});
+      expect(files.has(TEMP)).toBe(false);
+      expect(damagedCopies(files, 'txt').map(path => files.get(path))).toEqual([damagedLive]);
+      expect(damagedCopies(files, 'tmp').map(path => files.get(path))).toEqual(['[]']);
+    });
+  }
+
+  it('a password change with only a damaged file goes on and leaves the damaged file as it is', async () => {
+    const files = await twoAccountsWithCredentials();
+    files.set(LIVE, '');
+
+    expect(await resetPwd(hashOf('Main wallet'), P2, P1)).toBeTruthy();
+
+    expect(await passwordOfAccount('Main wallet')).toBe(P2);
+    expect(contents(files)).toEqual({[LIVE]: ''});
+  });
+
+  for (const os of ['android', 'ios']) {
+    it(`${os}: a complete copy still wins: nothing counts as empty and nothing is moved aside`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      const complete = files.get(LIVE);
+
+      // A cut live file beside a complete temporary file (an interrupted copy).
+      files.set(LIVE, complete.slice(0, 10));
+      files.set(TEMP, complete);
+      await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+      expect(await credentialOfMain()).toEqual(CREDENTIAL);
+      expect(await entryOf('Daily')).toEqual({claim: 'new of Daily'});
+
+      // A complete live file beside a cut temporary file (a save that stopped).
+      files.set(TEMP, CUT);
+      await storeAttestationDataForUser({claim: 'later of Daily'}, hashOf('Daily'));
+      expect(await credentialOfMain()).toEqual(CREDENTIAL);
+      expect(await entryOf('Daily')).toEqual({claim: 'later of Daily'});
+
+      expect(damagedCopies(files, 'txt')).toEqual([]);
+      expect(damagedCopies(files, 'tmp')).toEqual([]);
+    });
+
+    it(`${os}: a file that cannot be read still stops every save: unreadable is not damaged`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      const complete = files.get(LIVE);
+      const cases = [
+        // The live file cannot be opened, no temporary file.
+        {[LIVE]: complete, failOpen: [LIVE]},
+        // A damaged live file and a temporary file that cannot be opened.
+        {[LIVE]: '', [TEMP]: complete, failOpen: [TEMP]},
+        // No live file and a temporary file that cannot be opened.
+        {[TEMP]: complete, failOpen: [TEMP]},
+        // A damaged temporary file and a live file that cannot be opened.
+        {[LIVE]: complete, [TEMP]: CUT, failOpen: [LIVE]},
+      ];
+      for (const {failOpen, ...state} of cases) {
+        restore(files, Object.entries(state));
+        failOpen.forEach(path => files.failOpen.add(path));
+
+        await expect(loadAttestationData()).rejects.toMatchObject({code: 'ATTESTATION_READ_ERROR'});
+        await expect(storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))).rejects.toThrow();
+        await expect(modifyAttestationDataForUser({more: 'x'}, TYPE, hashOf('Main wallet'))).rejects.toThrow();
+
+        expect(contents(files)).toEqual(state);
+        files.failOpen.clear();
+      }
+    });
+  }
+
+  it('the damaged files are moved, never deleted: their bytes stay beside the new file', async () => {
+    setOS('android');
+    const files = await twoAccountsWithCredentials();
+    const damaged = files.get(LIVE).slice(0, 40);
+    files.set(LIVE, damaged);
+    files.ops.length = 0;
+
+    await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+    expect(files.ops.filter(([op]) => op === 'unlink')).toEqual([]);
+    const [aside] = damagedCopies(files, 'txt');
+    expect(aside).toMatch(/\.txt\.damaged-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/);
+    expect(files.get(aside)).toBe(damaged);
+    // The move happened before the new file was written.
+    const ops = files.ops.map(([op, path]) => `${op} ${path}`);
+    expect(ops.indexOf(`moveFile ${LIVE}`)).toBeLessThan(ops.indexOf(`writeFile ${TEMP}`));
+  });
+
+  it('a move aside that fails stops the save: the damaged file stays where it was', async () => {
+    setOS('ios');
+    const files = await twoAccountsWithCredentials();
+    files.set(LIVE, '');
+    files.step = async (op, path) => {
+      if (op === 'moveFile' && path === LIVE) throw new Error('move failed');
+    };
+
+    await expect(storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))).rejects.toThrow();
+    files.step = null;
+
+    expect(contents(files)).toEqual({[LIVE]: ''});
+  });
+
+  for (const os of ['android', 'ios']) {
+    it(`${os}: at most the 3 newest damaged copies of each name are kept`, async () => {
+      setOS(os);
+      const files = await twoAccountsWithCredentials();
+      let now = Date.parse('2026-12-12T22:00:00.000Z');
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      for (let i = 1; i <= 5; i++) {
+        now += 60000;
+        files.set(LIVE, `damaged live ${i}`);
+        files.set(TEMP, `damaged temp ${i}`);
+        await storeAttestationDataForUser({claim: `save ${i}`}, hashOf('Daily'));
+      }
+
+      expect(damagedCopies(files, 'txt').map(path => files.get(path))).toEqual([
+        'damaged live 3',
+        'damaged live 4',
+        'damaged live 5',
+      ]);
+      expect(damagedCopies(files, 'tmp').map(path => files.get(path))).toEqual([
+        'damaged temp 3',
+        'damaged temp 4',
+        'damaged temp 5',
+      ]);
+      expect(JSON.parse(files.get(LIVE))).toEqual({[hashOf('Daily')]: {claim: 'save 5'}});
+    });
+  }
 });

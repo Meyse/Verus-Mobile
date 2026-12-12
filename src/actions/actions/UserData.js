@@ -19,10 +19,7 @@ import {
   updateUsers,
   assertProfileNameFree,
 } from '../../utils/asyncStore/asyncStore';
-import {
-  ATTESTATION_PARSE_ERROR,
-  deleteAttestationDataForUser,
-} from '../../utils/nativeStore/attestationDataStorage';
+import {deleteAttestationDataForUser} from '../../utils/nativeStore/attestationDataStorage';
 import {deriveKeyPair} from '../../utils/keys';
 import {decryptkey, encryptkey} from '../../utils/seedCrypt';
 import {hashAccountId} from '../../utils/crypto/hash';
@@ -112,14 +109,10 @@ export const addUser = async (
   const sessionScope = captureSessionScope(store.getState());
   // The account hash comes from the name: attestations stored under it belong to a removed account
   // with this name, never to the new one. A name that is taken changes nothing (checked first).
-  // When they cannot be removed, the account is not made. A damaged file (no complete copy) cannot
-  // be read by any account.
+  // When they cannot be removed, the account is not made. A damaged file with no complete copy
+  // reads as empty (no entry), and nothing is written.
   await assertProfileNameFree(userName);
-  try {
-    await deleteAttestationDataForUser(hashAccountId(userName));
-  } catch (error) {
-    if (error?.code !== ATTESTATION_PARSE_ERROR) throw error;
-  }
+  await deleteAttestationDataForUser(hashAccountId(userName));
   const res = await storeUser(
     {
       seeds,
