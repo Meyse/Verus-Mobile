@@ -152,13 +152,16 @@ export function SharedBack({visible, children}) {
 // Outside onboarding (Home settings) and on the camera screen the button has its own glass. It
 // shows once the card stops, so two glass buttons never overlap during a transition. While the
 // card moves, a plain circle stands in.
-function useAtRest(navigation) {
+// sheet: an iOS system sheet. The glass shows from the first frame of the open; the close still swaps
+// it for the plain circle at once, as before. With the glass kept during the close, the Scan QR sheet
+// (live camera behind the glass) started to close almost 1 s late on an iPhone (2026-12-12).
+function useAtRest(navigation, sheet = false) {
   // A new card is not at rest yet: its transition starts right after the mount.
-  const [rest, setRest] = useState(!navigation);
+  const [rest, setRest] = useState(!navigation || sheet);
   useEffect(() => {
     if (!navigation) return undefined;
     // Fallback when the card opens without a transition.
-    let timer = navigation.isFocused() ? setTimeout(() => setRest(true), 550) : undefined;
+    let timer = !sheet && navigation.isFocused() ? setTimeout(() => setRest(true), 550) : undefined;
     const settle = () => {
       clearTimeout(timer);
       setRest(true);
@@ -168,7 +171,7 @@ function useAtRest(navigation) {
       setRest(false);
     };
     const offs = [
-      navigation.addListener('transitionStart', move),
+      navigation.addListener('transitionStart', e => (!sheet || e.data?.closing) && move()),
       navigation.addListener('transitionEnd', e => (e.data?.closing ? move() : settle())),
       navigation.addListener('gestureStart', move),
       navigation.addListener('gestureCancel', settle),
@@ -183,7 +186,7 @@ function useAtRest(navigation) {
       clearTimeout(timer);
       offs.forEach(off => off());
     };
-  }, [navigation]);
+  }, [navigation, sheet]);
   return rest;
 }
 
@@ -209,12 +212,13 @@ export function useFocusOnArrival(focus) {
 
 // systemSheet: the button is on an iOS system sheet (a formSheet screen). iOS moves the whole sheet
 // as one layer and the glass renders while it slides, so the glass shows from the first frame. The
-// "at rest" wait (transitionEnd comes when the slide has ended) made the glass arrive late.
+// "at rest" wait (transitionEnd comes when the slide has ended) made the glass arrive late. At the
+// close the plain circle stands in at once (useAtRest).
 export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', ownGlass = false, systemSheet = false}) {
   const navigation = useContext(NavigationContext);
   const sharedBack = useContext(SharedBackContext);
   const shared = !ownGlass && sharedBack;
-  const rest = useAtRest(systemSheet ? null : navigation);
+  const rest = useAtRest(navigation, systemSheet);
   const press = useRef(onPress);
   press.current = onPress;
   // The shared button shows this step's icon and runs its action while the step has focus.

@@ -871,7 +871,8 @@ Components: `GlassIconButton`, `BackButton` and `SharedBack` in
   card moves.
 - The close button on an iOS system sheet (`SheetScreen`, Scan QR) shows
   its glass from the first frame (`systemSheet`). iOS moves the whole sheet
-  as one layer, so no other glass overlaps it during the slide.
+  as one layer, so no other glass overlaps it during the slide. At the close
+  the plain circle stands in at once, as before.
 - New round glass button: use `GlassIconButton` or `BackButton`. Do not
   set `interactive={false}` on a glass that the user can press, and do not
   draw the icon in a layer above the glass.
