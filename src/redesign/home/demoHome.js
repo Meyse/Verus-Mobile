@@ -3,11 +3,14 @@
 // "New credentials" card went on 2026-12-11: the Figma empty state "Requests & Credentials" has
 // its place. To remove: set DEMO_HOME to false (Home then shows its own content again).
 // No real people, organisations, addresses or amounts. The marks are neutral placeholders.
+// Off since 2026-12-12 (Max): the sample rows showed on every account with no real content and
+// looked like another account's data. Home without them has its designed content: the welcome card
+// and the "Wallet created" row (Figma 11 Home), then the "Requests & Credentials" empty state.
 import React from 'react';
 import {StyleSheet, View} from 'react-native';
 import {SvgXml} from 'react-native-svg';
 
-export const DEMO_HOME = true;
+export const DEMO_HOME = false;
 
 const xml = {
   // Placeholder licence mark: an ID card, no emblem.
