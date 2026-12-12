@@ -102,66 +102,196 @@ export function GlassIconButton({onPress, onPressIn, icon, label, testID, disabl
   );
 }
 
-// Onboarding and Backup draw ONE glass back button, above the cards (SharedBack in the navigator).
-// It never moves or fades between steps. The BackButton of the step in focus gives it the icon and
-// the action, and keeps its place in the step's top bar empty. Each press closes the keyboard
-// while the finger is down: closing it costs the UI thread a few frames, and during the move that
-// shows as a stop.
-// A glass view on a card cannot do this: a faded card stops its glass, and a removed glass fades
-// out slowly over the next screen (iOS 26.5).
+// iOS: ONE glass back button for a whole stack, above the cards (DESIGN.md, Platform: iOS). It
+// never moves: the screens slide under it, as in the iOS 26 navigation bar. The BackButton of the
+// screen in focus gives it the icon, the label and the action, and keeps its place in the screen's
+// top bar empty. Used around the Home stack (HomeShell), Onboarding and Backup.
+// - From a screen with no back button: the glass materializes in place (UIKit), the icon fades in.
+// - To a screen with no back button: the icon fades out, then the glass dematerializes in place.
+// - Between two screens with a back button: nothing moves; a new icon (back to close) cross-fades.
+// - Swipe back: the button shows the icon of the screen under the finger until the stack pops
+//   (16 ms after the release); a cancelled swipe changes nothing.
+// A glass view on a card cannot do this: a faded card stops its glass, a removed glass fades out
+// slowly over the next screen, and a glass that moves with the card is a second button during
+// the move (iOS 26.5). Each press closes the keyboard while the finger is down: closing it costs
+// the UI thread a few frames, and during the move that shows as a stop.
+// A SharedBack inside another one (Backup and Add account in the Home stack) draws no button: its
+// screens give theirs to the outer one, while `visible`.
 const SharedBackContext = createContext(null);
 
-export function SharedBack({visible, children}) {
-  const top = useTopBarTop();
-  const [entry, setEntry] = useState(null);
-  const owner = useRef(null);
+// iOS 26 Settings, measured at 60 fps (2026-12-12): from a screen with no back button the disc is
+// full after 200 to 370 ms and the chevron is in after 300 to 450 ms; back to such a screen the
+// chevron is gone after 70 to 120 ms and the disc after about 370 ms.
+const DISC_IN_MS = 250;
+const ICON_IN_DELAY_MS = 80;
+const ICON_IN_MS = 260;
+const ICON_OUT_MS = 90;
+const DISC_OUT_MS = 280;
+// The next screen claims the button in the same pass of effects as the blur of the last one, or
+// soon after: the button waits this long before it goes.
+const RELEASE_MS = 32;
+// A press starts a transition. Presses until it has nearly ended do nothing: a fast second tap
+// does not go back two screens.
+export const PRESS_LOCK_MS = 450;
+
+export function SharedBack({visible = true, children}) {
+  const outer = useContext(SharedBackContext);
+  if (IS_ANDROID) return children;
+  if (outer) {
+    return (
+      <NestedBack outer={outer} visible={visible}>
+        {children}
+      </NestedBack>
+    );
+  }
+  return <FixedBack visible={visible}>{children}</FixedBack>;
+}
+
+function NestedBack({outer, visible, children}) {
+  const claim = useRef(null);
+  const shown = useRef(visible);
   const api = useMemo(
     () => ({
       set: (id, next) => {
+        claim.current = {id, next};
+        if (shown.current) outer.set(id, next);
+      },
+      clear: id => {
+        if (claim.current?.id !== id) return;
+        claim.current = null;
+        outer.clear(id);
+      },
+    }),
+    [outer],
+  );
+  useEffect(() => {
+    shown.current = visible;
+    const c = claim.current;
+    if (!c) return;
+    if (visible) outer.set(c.id, c.next);
+    else outer.clear(c.id);
+  }, [visible, outer]);
+  return <SharedBackContext.Provider value={api}>{children}</SharedBackContext.Provider>;
+}
+
+function FixedBack({visible, children}) {
+  const top = useTopBarTop();
+  const [entry, setEntry] = useState(null);
+  const owner = useRef(null);
+  const latest = useRef(null);
+  const release = useRef(null);
+  const lockUntil = useRef(0);
+  const api = useMemo(
+    () => ({
+      set: (id, next) => {
+        clearTimeout(release.current);
         owner.current = id;
+        latest.current = next;
         setEntry(next);
       },
       clear: id => {
         if (owner.current !== id) return;
         owner.current = null;
-        setEntry(null);
+        latest.current = null;
+        clearTimeout(release.current);
+        release.current = setTimeout(() => owner.current === null && setEntry(null), RELEASE_MS);
       },
     }),
     [],
   );
-  if (IS_ANDROID) return children;
+  useEffect(() => () => clearTimeout(release.current), []);
+  const press = useCallback(() => {
+    const now = Date.now();
+    if (now < lockUntil.current || !latest.current) return;
+    lockUntil.current = now + PRESS_LOCK_MS;
+    latest.current.press();
+  }, []);
   return (
     <SharedBackContext.Provider value={api}>
       {children}
-      {visible ? (
-        <View pointerEvents="box-none" style={[styles.sharedGlass, {top}]}>
-          <GlassIconButton
-            onPress={() => entry?.press()}
-            onPressIn={Keyboard.dismiss}
-            icon={entry?.icon}
-            label={entry?.label}
-            testID={entry?.testID}
-            disabled={!entry}
-          />
-        </View>
-      ) : null}
+      <FixedBackButton entry={visible ? entry : null} top={top} onPress={press} />
     </SharedBackContext.Provider>
   );
 }
 
-// Outside onboarding (Home settings) and on the camera screen the button has its own glass. It
-// shows once the card stops, so two glass buttons never overlap during a transition. While the
-// card moves, a plain circle stands in.
-// sheet: an iOS system sheet. The glass shows from the first frame of the open; the close still swaps
-// it for the plain circle at once, as before. With the glass kept during the close, the Scan QR sheet
-// (live camera behind the glass) started to close almost 1 s late on an iPhone (2026-12-12).
-function useAtRest(navigation, sheet = false) {
-  // A new card is not at rest yet: its transition starts right after the mount.
-  const [rest, setRest] = useState(!navigation || sheet);
+function FixedBackButton({entry, top, onPress}) {
+  const on = !!entry;
+  // While it goes, the button keeps the icon and the label it had.
+  const last = useRef(entry);
+  if (entry) last.current = entry;
+  const shown = last.current;
+  const [glass, setGlass] = useState(on);
+  const [icon, setIcon] = useState(shown?.icon);
+  const iconOpacity = useRef(new Animated.Value(on ? 1 : 0)).current;
+  // Below iOS 26 the disc is a plain circle: it can fade.
+  const disc = useRef(new Animated.Value(on ? 1 : 0)).current;
+  const glassRef = useRef(glass);
+  glassRef.current = glass;
+  const nextIcon = shown?.icon;
   useEffect(() => {
-    if (!navigation) return undefined;
-    // Fallback when the card opens without a transition.
-    let timer = !sheet && navigation.isFocused() ? setTimeout(() => setRest(true), 550) : undefined;
+    let timer;
+    const fade = (value, toValue, duration, delay = 0) =>
+      Animated.timing(value, {toValue, duration, delay, useNativeDriver: true});
+    if (on && !glassRef.current) {
+      setIcon(nextIcon);
+      setGlass(true);
+      fade(disc, 1, DISC_IN_MS).start();
+      fade(iconOpacity, 1, ICON_IN_MS, ICON_IN_DELAY_MS).start();
+    } else if (on) {
+      if (nextIcon === icon) {
+        fade(iconOpacity, 1, ICON_IN_MS).start();
+      } else {
+        fade(iconOpacity, 0, ICON_OUT_MS).start(({finished}) => {
+          if (!finished) return;
+          setIcon(nextIcon);
+          fade(iconOpacity, 1, ICON_IN_MS).start();
+        });
+      }
+    } else if (glassRef.current) {
+      fade(iconOpacity, 0, ICON_OUT_MS).start();
+      timer = setTimeout(() => {
+        setGlass(false);
+        fade(disc, 0, DISC_OUT_MS).start();
+      }, ICON_OUT_MS);
+    }
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, nextIcon]);
+  return (
+    <Animated.View
+      pointerEvents={on ? 'box-none' : 'none'}
+      accessibilityElementsHidden={!on}
+      style={[styles.sharedGlass, {top}, !GLASS_SUPPORTED && {opacity: disc}]}>
+      <Pressable
+        onPress={onPress}
+        onPressIn={Keyboard.dismiss}
+        disabled={!on}
+        accessibilityRole="button"
+        accessibilityLabel={shown?.label}
+        hitSlop={4}
+        testID={on ? shown?.testID : undefined}
+        style={({pressed}) => [styles.backHit, pressed && !GLASS_SUPPORTED && {opacity: 0.7}]}>
+        <GlassSurface style={styles.back} on={glass} duration={glass ? DISC_IN_MS : DISC_OUT_MS}>
+          {icon ? (
+            <Animated.View style={{opacity: iconOpacity}}>
+              <Icon name={icon} />
+            </Animated.View>
+          ) : null}
+        </GlassSurface>
+      </Pressable>
+    </Animated.View>
+  );
+}
+
+// The close button of an iOS system sheet: iOS moves the whole sheet as one layer and the glass
+// renders while it slides, so the glass shows from the first frame of the open. At the close the
+// plain circle stands in at once: with the glass kept during the close, the Scan QR sheet (live
+// camera behind the glass) started to close almost 1 s late on an iPhone (2026-12-12).
+function useSheetGlass(navigation, sheet) {
+  const [rest, setRest] = useState(true);
+  useEffect(() => {
+    if (!navigation || !sheet) return undefined;
+    let timer;
     const settle = () => {
       clearTimeout(timer);
       setRest(true);
@@ -171,15 +301,15 @@ function useAtRest(navigation, sheet = false) {
       setRest(false);
     };
     const offs = [
-      navigation.addListener('transitionStart', e => (!sheet || e.data?.closing) && move()),
+      navigation.addListener('transitionStart', e => e.data?.closing && move()),
       navigation.addListener('transitionEnd', e => (e.data?.closing ? move() : settle())),
       navigation.addListener('gestureStart', move),
       navigation.addListener('gestureCancel', settle),
       navigation.addListener('blur', move),
-      // A screen uncovered by Back gets no transition event of its own.
+      // A sheet uncovered by another one gets no transition event of its own.
       navigation.addListener('focus', () => {
         clearTimeout(timer);
-        timer = setTimeout(() => setRest(true), 550);
+        timer = setTimeout(settle, 550);
       }),
     ];
     return () => {
@@ -187,7 +317,7 @@ function useAtRest(navigation, sheet = false) {
       offs.forEach(off => off());
     };
   }, [navigation, sheet]);
-  return rest;
+  return rest || !sheet;
 }
 
 // Opens the keyboard once the screen has arrived. Focus during the move loads the keyboard while
@@ -210,18 +340,18 @@ export function useFocusOnArrival(focus) {
   }, [navigation]);
 }
 
-// systemSheet: the button is on an iOS system sheet (a formSheet screen). iOS moves the whole sheet
-// as one layer and the glass renders while it slides, so the glass shows from the first frame. The
-// "at rest" wait (transitionEnd comes when the slide has ended) made the glass arrive late. At the
-// close the plain circle stands in at once (useAtRest).
-export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', ownGlass = false, systemSheet = false}) {
+// The back (or close) button of a screen. iOS: in a stack with a SharedBack, the screen gives the
+// shared button its icon and action and keeps an empty place for it. systemSheet: the close button
+// of an iOS system sheet (a formSheet screen); it keeps its own glass (useSheetGlass). Android: a
+// Material 3 icon button with the ripple, on the screen.
+export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', systemSheet = false}) {
   const navigation = useContext(NavigationContext);
   const sharedBack = useContext(SharedBackContext);
-  const shared = !ownGlass && sharedBack;
-  const rest = useAtRest(navigation, systemSheet);
+  const shared = !systemSheet && sharedBack;
+  const glass = useSheetGlass(navigation, systemSheet);
   const press = useRef(onPress);
   press.current = onPress;
-  // The shared button shows this step's icon and runs its action while the step has focus.
+  // The shared button shows this screen's icon and runs its action while the screen has focus.
   useEffect(() => {
     if (!shared) return undefined;
     const id = press;
@@ -236,7 +366,7 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
     };
   }, [shared, navigation, icon, label, testID]);
   if (shared) return <View style={styles.backHit} />;
-  if (!IS_ANDROID && rest) {
+  if (!IS_ANDROID && glass) {
     return <GlassIconButton onPress={onPress} onPressIn={Keyboard.dismiss} icon={icon} label={label} testID={testID} />;
   }
   return (
@@ -285,7 +415,7 @@ export function PillButton({icon, label, onPress, testID}) {
 }
 
 // Back button + thin progress bar (+ an optional pill at the right).
-export function TopBar({onBack, progress, right, backIcon, backLabel}) {
+export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID}) {
   const top = useTopBarTop();
   const {width} = useWindowDimensions();
   // Paper: bar from x 80; iOS ends 80 from the right edge (W242 on 402), Android 16 (W316 on 412).
@@ -294,7 +424,11 @@ export function TopBar({onBack, progress, right, backIcon, backLabel}) {
   const barWidth = Math.max(40, width - 80 - rightGap);
   return (
     <View style={[styles.topBar, {top}]} pointerEvents="box-none">
-      {onBack ? <BackButton onPress={onBack} icon={backIcon} label={backLabel} /> : <View style={{width: BACK_SIZE}} />}
+      {onBack ? (
+        <BackButton onPress={onBack} icon={backIcon} label={backLabel} testID={backTestID} />
+      ) : (
+        <View style={{width: BACK_SIZE}} />
+      )}
       {progress ? (
         <FadeView style={{position: 'absolute', left: 80 - SIDE, width: barWidth}}>
           <ProgressBar done={progress[0]} total={progress[1]} />
@@ -687,7 +821,7 @@ const styles = StyleSheet.create({
   },
   // Android: the icon alone, centred in the 48 dp touch area.
   backAndroid: {width: 48, height: 48},
-  // Shown on iOS while cards move, in place of the glass.
+  // iOS: the close button of a system sheet while the sheet closes.
   backPlain: {backgroundColor: colors.fillIconButton},
   sharedGlass: {position: 'absolute', left: SIDE, width: 44, height: 44},
   track: {height: 4, borderRadius: 2, backgroundColor: colors.progressTrack, overflow: 'hidden'},
