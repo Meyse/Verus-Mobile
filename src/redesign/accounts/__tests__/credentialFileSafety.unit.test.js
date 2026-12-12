@@ -431,7 +431,9 @@ describe('Review round 1', () => {
     expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
   });
 
-  it('an account removal that recovers a stopped password change runs in turn with the saves', async () => {
+  // The save refuses while the journal is pending, so the removal mostly runs after it; the removal
+  // holds the attestation lock for its recovery (authDataStorage deleteUser).
+  it('an account removal that recovers a stopped password change leaves credentials the restored password opens', async () => {
     const files = await twoAccountsWithCredentials();
     await stoppedPasswordChange();
     let removal = null;
@@ -502,5 +504,105 @@ describe('Review round 1', () => {
 
     expect(store.getState().attestation).toBe(daily);
     expect(store.getState().attestation[TYPE]).toBeUndefined();
+  });
+});
+
+// Codex review of d158d1c7.
+describe('Review round 2', () => {
+  it('a live file missing for one lookup never lets a read put a different temporary file over it', async () => {
+    const files = await twoAccountsWithCredentials();
+    const live = files.get(LIVE);
+    files.set(TEMP, JSON.stringify({other: 'staged'}));
+    files.hidden.add(LIVE);
+    files.step = async (op, path) => {
+      if (op === 'readFile' && path === TEMP) files.hidden.clear();
+    };
+    await loadAttestationData().catch(() => {});
+    files.step = null;
+
+    expect(files.get(LIVE)).toBe(live);
+    expect(await credentialOfMain()).toEqual(CREDENTIAL);
+  });
+
+  it('an unreadable temporary file beside a complete live file hides nothing, and a stopped password change still recovers', async () => {
+    const files = await twoAccountsWithCredentials();
+    files.set(TEMP, 'staged');
+    files.failOpen.add(TEMP);
+
+    expect(await credentialOfMain()).toEqual(CREDENTIAL);
+    files.failOpen.clear();
+    files.delete(TEMP);
+    const set = SecureStorage.setItem.bind(SecureStorage);
+    let prepared = null;
+    jest.spyOn(SecureStorage, 'setItem').mockImplementation(async (key, value) => {
+      if (key === PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY && prepared == null) prepared = value;
+      return set(key, value);
+    });
+    expect(await resetPasswordForAllAccounts(hashOf('Main wallet'), P2, P1)).toBeTruthy();
+    jest.restoreAllMocks();
+    await SecureStorage.setItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY, prepared);
+    // This time the first read of the temporary file fails (a write that cannot check its own
+    // temporary file refuses, so the fault is a passing one).
+    files.set(TEMP, 'staged');
+    let failed = false;
+    files.step = async (op, path) => {
+      if (op === 'readFile' && path === TEMP && !failed) {
+        failed = true;
+        throw Object.assign(new Error('I/O error'), {code: 'EIO'});
+      }
+    };
+
+    await recoverPasswordMigration();
+    files.step = null;
+
+    expect(await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)).toBeNull();
+    expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+  });
+
+  it('a failed dispatch at account load never removes the stored entry', async () => {
+    await twoAccountsWithCredentials();
+    jest.spyOn(store, 'dispatch').mockImplementationOnce(() => {
+      throw new Error('dispatch failed');
+    });
+
+    await expect(initAttestationDataForUser(hashOf('Main wallet'))).rejects.toThrow('dispatch failed');
+
+    expect(await credentialOfMain()).toEqual(CREDENTIAL);
+  });
+
+  it('an attestation load of an account load that a lock ended puts nothing in the store', async () => {
+    await twoAccountsWithCredentials();
+    const {captureSessionScope} = require('../../../actions/actions/updates/sessionRequests');
+    const {signOut} = require('../../../actions/actionCreators');
+    const loadScope = captureSessionScope(store.getState(), hashOf('Main wallet'));
+    // The lock: a new epoch, the account still in the store until the sign-out completes.
+    store.dispatch(signOut());
+    const locked = store.getState().attestation;
+
+    await initAttestationDataForUser(hashOf('Main wallet'), loadScope);
+
+    expect(store.getState().attestation).toBe(locked);
+  });
+
+  it('old list: the timestamp refresh keeps a change made to the same credential since its read', async () => {
+    await twoAccountsWithCredentials();
+    await modifyAttestationDataForUser({one: {name: 'undated'}}, ATTESTATIONS_PROVISIONED, hashOf('Main wallet'));
+    const read = authBox.requestAttestationData;
+    jest.spyOn(authBox, 'requestAttestationData').mockImplementationOnce(async type => {
+      const value = await read(type);
+      await modifyAttestationDataForUser({one: {name: 'undated', note: 'amended'}}, ATTESTATIONS_PROVISIONED, hashOf('Main wallet'));
+      return value;
+    });
+    const screen = new AttestationService({
+      navigation: {setOptions: () => {}},
+      dispatch: () => {},
+      activeAccount: store.getState().authentication.activeAccount,
+    });
+    screen.setState = update => Object.assign(screen.state, update);
+
+    await screen.getAttestations();
+
+    const stored = JSON.parse(decryptkey(P1, (await entryOf('Main wallet'))[ATTESTATIONS_PROVISIONED]));
+    expect(stored.one).toEqual(expect.objectContaining({note: 'amended', timestamp: expect.any(Number)}));
   });
 });

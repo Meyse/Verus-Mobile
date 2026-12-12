@@ -169,25 +169,14 @@ export const removeAttestationKeysForUser = (keys = [], dataType, accountHash) =
     return next
   })
 
-export const initAttestationDataForUser = async (accountHash) => {
-  // Only while the session of this load is the open one: a read that ends after a switch or a lock
-  // never puts this account's entry in the store of the next account.
-  const scope = scopeOf(accountHash)
-  try {
-    const attestationData = await loadAttestationDataForUser(accountHash)
-    dispatchIfCurrent(scope, scopeSessionAction(setAttestationData(attestationData), scope))
-    return attestationData
-  } catch (error) {
-    console.error('Failed to initialize attestation data, attempting to clear corrupted data:', error.message);
-    const cleared = await clearCorruptedAttestationDataForUser(accountHash);
-    if (cleared) {
-      const defaultData = { attestations_provisioned: null };
-      dispatchIfCurrent(scope, scopeSessionAction(setAttestationData(defaultData), scope))
-      return defaultData;
-    } else {
-      throw error;
-    }
-  }
+// scope: the session of the account load (initializeAccountData); the entry reaches the store only
+// while it is the open one, so a read that ends after a switch or a lock never shows this account's
+// entry to the next one. loadAttestationDataForUser does not throw (a file that cannot be read gives
+// the default and stays as it is); any other error is passed on and never removes stored data.
+export const initAttestationDataForUser = async (accountHash, scope = scopeOf(accountHash)) => {
+  const attestationData = await loadAttestationDataForUser(accountHash)
+  dispatchIfCurrent(scope, scopeSessionAction(setAttestationData(attestationData), scope))
+  return attestationData
 }
 
 export const clearCorruptedAttestationData = async (accountHash) => {

@@ -86,14 +86,23 @@ const parseObject = text => {
 
 // The live file and the temporary file as they are now: {liveText, liveData, tempText, tempData}.
 // Text null: not there. Data null: not a complete JSON object.
+// A temporary file that could not be read beside a complete live file: the live file counts, and
+// a save writes the temporary name again (a failure there stops the save).
+const UNREADABLE = 'unreadable temporary file';
 const readBothUnlocked = async () => {
   const liveText = await readFileText(attestationFilePath('txt'));
-  const tempText = await readFileText(attestationFilePath('tmp'));
+  let tempText;
+  try {
+    tempText = await readFileText(attestationFilePath('tmp'));
+  } catch (error) {
+    if (liveText == null || parseObject(liveText) == null) throw error;
+    tempText = UNREADABLE;
+  }
   return {
     liveText,
     liveData: liveText == null ? null : parseObject(liveText),
     tempText,
-    tempData: tempText == null ? null : parseObject(tempText),
+    tempData: tempText == null || tempText === UNREADABLE ? null : parseObject(tempText),
   };
 };
 
@@ -118,6 +127,9 @@ export const loadAttestationDataUnlocked = async () => {
   const data = dataOf(files);
   if (files.liveData == null && files.tempData != null) {
     try {
+      // Only when a second read finds both files as the first did (a live file that was missing
+      // for one lookup only is never replaced).
+      if (!sameFiles(await readBothUnlocked(), files)) return data;
       await replaceLiveWithTemporary();
     } catch (e) {
       console.warn('The complete temporary credentials file could not be put in place');

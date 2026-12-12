@@ -73,7 +73,17 @@ class AttestationService extends Component {
               existing => {
                 const next = { ...existing };
                 for (const key of Object.keys(stamped)) {
-                  if (Object.prototype.hasOwnProperty.call(next, key)) next[key] = stamped[key];
+                  const current = next[key];
+                  // Only an entry that is still there and still has no time: the stored entry
+                  // (it may have changed since the read) gets the time.
+                  if (current && typeof current === 'object' && !(current.date || current.timestamp ||
+                      current.created_at || current.createdAt || current.dateReceived)) {
+                    next[key] = {
+                      ...current,
+                      dateReceived: stamped[key].dateReceived,
+                      timestamp: stamped[key].timestamp,
+                    };
+                  }
                 }
                 return next;
               }
