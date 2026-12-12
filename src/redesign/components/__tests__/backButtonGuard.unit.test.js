@@ -1,12 +1,18 @@
 // Guard for the rule in DESIGN.md "Platform: iOS": a pushed screen of the redesign draws no back
 // button of its own on iOS. It uses BackButton or TopBar, which hand the icon and the action to the
 // one fixed glass button above the stack (SharedBack in Layout.js). Only the close button of an iOS
-// system sheet keeps its own glass (BackButton systemSheet). This is a check of the source: it finds
-// a new screen that makes its own glass button, not every way to draw a circle with an arrow.
+// system sheet keeps its own glass (BackButton systemSheet).
+// It reads the source text of every .js, .jsx, .ts and .tsx file under src/redesign and fails on a
+// file outside the allowed list that imports or uses GlassSurface, GlassIconButton, LiquidGlassView
+// or @callstack/liquid-glass, with any quote style, by import or require.
+// What it cannot catch: a glass view that comes through another module (a new wrapper component
+// that is itself on the allowed list, or a file outside src/redesign), a name built at run time,
+// and a back button drawn without glass (a plain circle with an arrow). Review catches those.
 const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..', '..');
+const SOURCE = /\.(js|jsx|ts|tsx)$/;
 // The close button of these iOS system sheets keeps its own glass.
 const SYSTEM_SHEETS = ['credentials/SheetScreen.js', 'credentials/ScanRequest.js'];
 // Glass that is not a back button: the Home scan button (a tab root, no back button there).
@@ -16,7 +22,7 @@ function sources(dir) {
   return fs.readdirSync(dir, {withFileTypes: true}).flatMap(entry => {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sources(full);
-    return /\.js$/.test(entry.name) ? [full] : [];
+    return SOURCE.test(entry.name) ? [full] : [];
   });
 }
 
@@ -24,6 +30,17 @@ const files = sources(ROOT).map(full => ({
   file: path.relative(ROOT, full).split(path.sep).join('/'),
   text: fs.readFileSync(full, 'utf8'),
 }));
+
+// A module path in any quotes that ends in GlassSurface (any extension) or is the glass library.
+const GLASS_MODULE = /(?:\bfrom\s*|\brequire\s*\(\s*|\bimport\s*\(\s*)(['"`])(?:[^'"`]*\/)?(?:GlassSurface(?:\.[a-z.]+)?|@callstack\/liquid-glass)\1/;
+// A direct use of a glass component by name.
+const GLASS_NAME = /\b(?:GlassIconButton|GlassSurface|LiquidGlassView)\b/;
+
+function ownGlass(list) {
+  return list
+    .filter(({file, text}) => !OWN_GLASS.includes(file) && (GLASS_MODULE.test(text) || GLASS_NAME.test(text)))
+    .map(({file}) => file);
+}
 
 describe('iOS back button rule', () => {
   it('only the system sheets give BackButton its own glass', () => {
@@ -35,10 +52,23 @@ describe('iOS back button rule', () => {
   });
 
   it('no screen draws a glass button of its own', () => {
-    const glass = files
-      .filter(({text}) => /\bGlassIconButton\b|from '[./]*\/?(components\/)?GlassSurface'/.test(text))
-      .map(({file}) => file);
-    expect(glass.filter(file => !OWN_GLASS.includes(file))).toEqual([]);
+    expect(ownGlass(files)).toEqual([]);
+  });
+
+  it('the check finds a screen that draws its own glass back button', () => {
+    // The review example: a Pressable with GlassSurface, imported with double quotes, in a .jsx file.
+    const pressable = `import {Pressable} from "react-native";\nimport Glass from "../components/GlassSurface";\n` +
+      'export default () => <Pressable onPress={back}><Glass /></Pressable>;';
+    const examples = [
+      {file: 'home/Pushed.jsx', text: pressable},
+      {file: 'home/Pushed2.tsx', text: "const {LiquidGlassView: G} = require('@callstack/liquid-glass');"},
+      {file: 'home/Pushed3.js', text: 'const G = require(`../components/GlassSurface.ios`);'},
+      {file: 'home/Pushed4.ts', text: 'export const B = () => <GlassIconButton icon="back" />;'},
+    ];
+    expect(ownGlass(examples)).toEqual(examples.map(({file}) => file));
+    expect(examples.every(({file}) => SOURCE.test(file))).toBe(true);
+    // The allowed files and a screen that uses BackButton pass.
+    expect(ownGlass([{file: 'home/HomeScreen.js', text: pressable}, {file: 'home/Ok.js', text: '<BackButton onPress={back} />'}])).toEqual([]);
   });
 
   it('the removed ownGlass prop is gone', () => {

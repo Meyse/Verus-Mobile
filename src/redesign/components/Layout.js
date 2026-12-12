@@ -117,7 +117,13 @@ export function GlassIconButton({onPress, onPressIn, icon, label, testID, disabl
 // the UI thread a few frames, and during the move that shows as a stop.
 // A SharedBack inside another one (Backup and Add account in the Home stack) draws no button: its
 // screens give theirs to the outer one, while `visible`.
+// The button runs only the action of the screen that had it when the finger went down: a scan
+// that opens the next screen while Close is held does not make the release go back.
+// VoiceOver and UI tests find the empty place in the screen's top bar, not the fixed button: the
+// place is the accessible button, in the screen's own order (before the content, as before), and
+// a tap on it lands on the fixed button above it.
 const SharedBackContext = createContext(null);
+const SharedBackShownContext = createContext(false);
 
 // iOS 26 Settings, measured at 60 fps (2026-12-12): from a screen with no back button the disc is
 // full after 200 to 370 ms and the chevron is in after 300 to 450 ms; back to such a screen the
@@ -130,8 +136,9 @@ const DISC_OUT_MS = 280;
 // The next screen claims the button in the same pass of effects as the blur of the last one, or
 // soon after: the button waits this long before it goes.
 const RELEASE_MS = 32;
-// A press starts a transition. Presses until it has nearly ended do nothing: a fast second tap
-// does not go back two screens.
+// A press that starts a transition (the screen loses the button) locks it until the transition has
+// nearly ended: a fast second tap does not go back two screens. A press that stays on the screen
+// (Backup words: the previous page) locks nothing.
 export const PRESS_LOCK_MS = 450;
 
 export function SharedBack({visible = true, children}) {
@@ -150,6 +157,7 @@ export function SharedBack({visible = true, children}) {
 function NestedBack({outer, visible, children}) {
   const claim = useRef(null);
   const shown = useRef(visible);
+  const outerShown = useContext(SharedBackShownContext);
   const api = useMemo(
     () => ({
       set: (id, next) => {
@@ -161,6 +169,7 @@ function NestedBack({outer, visible, children}) {
         claim.current = null;
         outer.clear(id);
       },
+      press: id => shown.current && outer.press(id),
     }),
     [outer],
   );
@@ -171,7 +180,11 @@ function NestedBack({outer, visible, children}) {
     if (visible) outer.set(c.id, c.next);
     else outer.clear(c.id);
   }, [visible, outer]);
-  return <SharedBackContext.Provider value={api}>{children}</SharedBackContext.Provider>;
+  return (
+    <SharedBackContext.Provider value={api}>
+      <SharedBackShownContext.Provider value={outerShown && visible}>{children}</SharedBackShownContext.Provider>
+    </SharedBackContext.Provider>
+  );
 }
 
 function FixedBack({visible, children}) {
@@ -180,7 +193,11 @@ function FixedBack({visible, children}) {
   const owner = useRef(null);
   const latest = useRef(null);
   const release = useRef(null);
-  const lockUntil = useRef(0);
+  const mounted = useRef(true);
+  // The screen that had the button when the finger went down.
+  const touchOwner = useRef(null);
+  // The last press: its screen and the end of its lock.
+  const lock = useRef({id: null, until: 0});
   const api = useMemo(
     () => ({
       set: (id, next) => {
@@ -194,27 +211,43 @@ function FixedBack({visible, children}) {
         owner.current = null;
         latest.current = null;
         clearTimeout(release.current);
+        // The screens unmount after the stack: no timer then.
+        if (!mounted.current) return;
         release.current = setTimeout(() => owner.current === null && setEntry(null), RELEASE_MS);
+      },
+      // Runs the action of screen `id` if it still has the button.
+      press: id => {
+        if (id == null || owner.current !== id || !latest.current) return;
+        const now = Date.now();
+        // An earlier press took the button to another screen (a transition): wait for its end.
+        if (now < lock.current.until && lock.current.id !== id) return;
+        lock.current = {id, until: now + PRESS_LOCK_MS};
+        latest.current.press();
       },
     }),
     [],
   );
-  useEffect(() => () => clearTimeout(release.current), []);
-  const press = useCallback(() => {
-    const now = Date.now();
-    if (now < lockUntil.current || !latest.current) return;
-    lockUntil.current = now + PRESS_LOCK_MS;
-    latest.current.press();
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(release.current);
+    };
   }, []);
+  const pressIn = useCallback(() => {
+    touchOwner.current = owner.current;
+    Keyboard.dismiss();
+  }, []);
+  const press = useCallback(() => api.press(touchOwner.current), [api]);
   return (
     <SharedBackContext.Provider value={api}>
-      {children}
-      <FixedBackButton entry={visible ? entry : null} top={top} onPress={press} />
+      <SharedBackShownContext.Provider value={visible}>{children}</SharedBackShownContext.Provider>
+      <FixedBackButton entry={visible ? entry : null} top={top} onPressIn={pressIn} onPress={press} />
     </SharedBackContext.Provider>
   );
 }
 
-function FixedBackButton({entry, top, onPress}) {
+function FixedBackButton({entry, top, onPressIn, onPress}) {
   const on = !!entry;
   // While it goes, the button keeps the icon and the label it had.
   const last = useRef(entry);
@@ -235,7 +268,7 @@ function FixedBackButton({entry, top, onPress}) {
     if (on && !glassRef.current) {
       setIcon(nextIcon);
       setGlass(true);
-      fade(disc, 1, DISC_IN_MS).start();
+      if (!GLASS_SUPPORTED) fade(disc, 1, DISC_IN_MS).start();
       fade(iconOpacity, 1, ICON_IN_MS, ICON_IN_DELAY_MS).start();
     } else if (on) {
       if (nextIcon === icon) {
@@ -251,25 +284,26 @@ function FixedBackButton({entry, top, onPress}) {
       fade(iconOpacity, 0, ICON_OUT_MS).start();
       timer = setTimeout(() => {
         setGlass(false);
-        fade(disc, 0, DISC_OUT_MS).start();
+        if (!GLASS_SUPPORTED) fade(disc, 0, DISC_OUT_MS).start();
       }, ICON_OUT_MS);
     }
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, nextIcon]);
+  // Hidden from VoiceOver: the screen's empty place is the accessible button (BackButton).
   return (
     <Animated.View
       pointerEvents={on ? 'box-none' : 'none'}
-      accessibilityElementsHidden={!on}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={[styles.sharedGlass, {top}, !GLASS_SUPPORTED && {opacity: disc}]}>
       <Pressable
         onPress={onPress}
-        onPressIn={Keyboard.dismiss}
+        onPressIn={onPressIn}
         disabled={!on}
         accessibilityRole="button"
         accessibilityLabel={shown?.label}
         hitSlop={4}
-        testID={on ? shown?.testID : undefined}
         style={({pressed}) => [styles.backHit, pressed && !GLASS_SUPPORTED && {opacity: 0.7}]}>
         <GlassSurface style={styles.back} on={glass} duration={glass ? DISC_IN_MS : DISC_OUT_MS}>
           {icon ? (
@@ -347,6 +381,7 @@ export function useFocusOnArrival(focus) {
 export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', systemSheet = false}) {
   const navigation = useContext(NavigationContext);
   const sharedBack = useContext(SharedBackContext);
+  const sharedShown = useContext(SharedBackShownContext);
   const shared = !systemSheet && sharedBack;
   const glass = useSheetGlass(navigation, systemSheet);
   const press = useRef(onPress);
@@ -365,7 +400,19 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
       shared.clear(id);
     };
   }, [shared, navigation, icon, label, testID]);
-  if (shared) return <View style={styles.backHit} />;
+  if (shared) {
+    return (
+      <View
+        style={styles.backHit}
+        accessible={sharedShown}
+        accessibilityElementsHidden={!sharedShown}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={sharedShown ? testID : undefined}
+        onAccessibilityTap={() => shared.press(press)}
+      />
+    );
+  }
   if (!IS_ANDROID && glass) {
     return <GlassIconButton onPress={onPress} onPressIn={Keyboard.dismiss} icon={icon} label={label} testID={testID} />;
   }

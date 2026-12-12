@@ -884,9 +884,16 @@ Components: `GlassIconButton`, `BackButton` and `SharedBack` in
   measured in Settings on iOS 26.5 at 60 fps.
 - Never fade, scale or move the glass by an opacity or a transform: the glass
   stops (iOS 26.5). Only the icon inside the glass fades.
-- A press closes the keyboard while the finger is down. A second press
-  before the transition has nearly ended (450 ms) does nothing, so a fast
-  double tap goes back one screen.
+- A press closes the keyboard while the finger is down. It runs the action
+  of the screen that had the button when the finger went down; if another
+  screen took the button before the release (a scan opens the next screen),
+  the release does nothing. After a press that opens another screen, a
+  second press before the transition has nearly ended (450 ms) does nothing,
+  so a fast double tap goes back one screen. A press that stays on the screen
+  (Backup words: the previous page) locks nothing.
+- VoiceOver and UI tests find Back at the screen's empty place (label and
+  test ID), in the screen's own order; the fixed button above it is hidden
+  from VoiceOver. A tap on the place lands on the fixed button.
 - Swipe back: while the finger drags, the button keeps the icon of the screen
   that the finger moves. When the swipe completes, the button changes as for
   Back (16 ms after the release). A cancelled swipe changes nothing. (Settings
