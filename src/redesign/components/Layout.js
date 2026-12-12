@@ -117,8 +117,9 @@ export function GlassIconButton({onPress, onPressIn, icon, label, testID, disabl
 // the UI thread a few frames, and during the move that shows as a stop.
 // A SharedBack inside another one (Backup and Add account in the Home stack) draws no button: its
 // screens give theirs to the outer one, while `visible`.
-// The button runs only the action of the screen that had it when the finger went down: a scan
-// that opens the next screen while Close is held does not make the release go back.
+// The button runs only the action of the screen that had it when the touch started: a scan that
+// opens the next screen while Close is held does not make the release go back, also when the finger
+// slides off the button and back (React Native calls onPressIn again at the return).
 // VoiceOver and UI tests find the empty place in the screen's top bar, not the fixed button: the
 // place is the accessible button, in the screen's own order (before the content, as before), and
 // a tap on it lands on the fixed button above it.
@@ -136,10 +137,12 @@ const DISC_OUT_MS = 280;
 // The next screen claims the button in the same pass of effects as the blur of the last one, or
 // soon after: the button waits this long before it goes.
 const RELEASE_MS = 32;
-// A press that starts a transition (the screen loses the button) locks it until the transition has
-// nearly ended: a fast second tap does not go back two screens. A press that stays on the screen
-// (Backup words: the previous page) locks nothing.
+// A press that starts a transition (its screen loses focus) locks the screen it moved to until the
+// transition has nearly ended: a fast second tap does not go back two screens. A press that stays
+// on the screen (Backup words: the previous page) locks nothing, and a screen that another control
+// opens after that (or a button that empties) ends the lock.
 export const PRESS_LOCK_MS = 450;
+const NO_LOCK = {from: null, to: null, until: 0};
 
 export function SharedBack({visible = true, children}) {
   const outer = useContext(SharedBackContext);
@@ -194,13 +197,19 @@ function FixedBack({visible, children}) {
   const latest = useRef(null);
   const release = useRef(null);
   const mounted = useRef(true);
-  // The screen that had the button when the finger went down.
+  // The screen that had the button when the touch started.
   const touchOwner = useRef(null);
-  // The last press: its screen and the end of its lock.
-  const lock = useRef({id: null, until: 0});
+  // The last press that moved: its screen, the screen it moved to (the next to claim the button)
+  // and the end of its lock.
+  const lock = useRef(NO_LOCK);
   const api = useMemo(
     () => ({
       set: (id, next) => {
+        const l = lock.current;
+        if (id !== l.from && Date.now() < l.until) {
+          if (l.to === null) lock.current = {...l, to: id};
+          else if (l.to !== id) lock.current = NO_LOCK;
+        }
         clearTimeout(release.current);
         owner.current = id;
         latest.current = next;
@@ -213,7 +222,11 @@ function FixedBack({visible, children}) {
         clearTimeout(release.current);
         // The screens unmount after the stack: no timer then.
         if (!mounted.current) return;
-        release.current = setTimeout(() => owner.current === null && setEntry(null), RELEASE_MS);
+        release.current = setTimeout(() => {
+          if (owner.current !== null) return;
+          setEntry(null);
+          lock.current = NO_LOCK;
+        }, RELEASE_MS);
       },
       // Runs the action of screen `id` if it still has the button and still has focus. The focus
       // comes from the navigation state, which changes at once: a second tap that comes before
@@ -221,10 +234,13 @@ function FixedBack({visible, children}) {
       press: id => {
         if (id == null || owner.current !== id || !latest.current || !latest.current.focused()) return;
         const now = Date.now();
-        // An earlier press took the button to another screen (a transition): wait for its end.
-        if (now < lock.current.until && lock.current.id !== id) return;
-        lock.current = {id, until: now + PRESS_LOCK_MS};
+        const l = lock.current;
+        // An earlier press moved to this screen (a transition): wait for its end.
+        if (now < l.until && l.to === id) return;
+        lock.current = {from: id, to: null, until: now + PRESS_LOCK_MS};
         latest.current.press();
+        // The press stayed on its screen: no lock.
+        if (owner.current === id && latest.current?.focused()) lock.current = l;
       },
     }),
     [],
@@ -236,20 +252,20 @@ function FixedBack({visible, children}) {
       clearTimeout(release.current);
     };
   }, []);
-  const pressIn = useCallback(() => {
+  // Once per touch, when it starts: onPressIn comes again when the finger returns onto the button.
+  const touchStart = useCallback(() => {
     touchOwner.current = owner.current;
-    Keyboard.dismiss();
   }, []);
   const press = useCallback(() => api.press(touchOwner.current), [api]);
   return (
     <SharedBackContext.Provider value={api}>
       <SharedBackShownContext.Provider value={visible}>{children}</SharedBackShownContext.Provider>
-      <FixedBackButton entry={visible ? entry : null} top={top} onPressIn={pressIn} onPress={press} />
+      <FixedBackButton entry={visible ? entry : null} top={top} onTouchStart={touchStart} onPress={press} />
     </SharedBackContext.Provider>
   );
 }
 
-function FixedBackButton({entry, top, onPressIn, onPress}) {
+function FixedBackButton({entry, top, onTouchStart, onPress}) {
   const on = !!entry;
   // While it goes, the button keeps the icon and the label it had.
   const last = useRef(entry);
@@ -301,7 +317,8 @@ function FixedBackButton({entry, top, onPressIn, onPress}) {
       style={[styles.sharedGlass, {top}, !GLASS_SUPPORTED && {opacity: disc}]}>
       <Pressable
         onPress={onPress}
-        onPressIn={onPressIn}
+        onPressIn={Keyboard.dismiss}
+        onTouchStart={onTouchStart}
         disabled={!on}
         accessibilityRole="button"
         accessibilityLabel={shown?.label}
@@ -403,6 +420,7 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
       shared.clear(id);
     };
   }, [shared, navigation, icon, label, testID]);
+  // The test ID moves with the card: a UI test that taps it by its place taps after the move ends.
   if (shared) {
     return (
       <View
