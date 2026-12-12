@@ -39,6 +39,13 @@ export const ATTESTATION_WRITE_ERROR = 'ATTESTATION_WRITE_ERROR';
 
 const codedError = (code, message) => Object.assign(new Error(message), {code});
 
+// The text for the user when a credentials file step failed with one of these codes, else null.
+// The messages above are written for the user.
+export const attestationFileErrorText = error =>
+  [ATTESTATION_READ_ERROR, ATTESTATION_WRITE_ERROR, ATTESTATION_PASSWORD_CHANGE_PENDING].includes(error?.code)
+    ? error.message
+    : null;
+
 const attestationFilePath = extension =>
   RNFS.DocumentDirectoryPath + `/${ATTESTATION_DATA_STORAGE_INTERNAL_KEY}.${extension}`;
 
