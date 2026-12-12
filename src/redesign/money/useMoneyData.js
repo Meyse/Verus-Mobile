@@ -14,10 +14,13 @@ import {
   API_GET_FIATPRICE,
   API_GET_INFO,
   API_GET_TRANSACTIONS,
+  IS_PBAAS,
+  IS_PBAAS_ROOT,
 } from '../../utils/constants/intervalConstants';
 import {USD} from '../../utils/constants/currencies';
 import {extractLedgerData} from '../../utils/ledger/extractLedgerData';
 import {coinsList} from '../../utils/CoinData/CoinsList';
+import {CoinDirectory} from '../../utils/CoinData/CoinDirectory';
 import {rateFor, summarizeBalances} from '../logic/balances';
 import {assetPresentation} from '../logic/assetPresentation';
 import {coinTransactions, historyState, isBridgedFromEthereum, moneyTotal, pendingOf, placesOf} from './moneyLogic';
@@ -29,6 +32,17 @@ const VETH_IDS = new Set(
     .filter(c => c.proto === 'vrsc' && c.display_ticker === 'vETH')
     .map(c => c.currency_id ?? c.id),
 );
+
+// The chain whose block explorer shows the coin's transactions: the system of a PBaaS currency
+// that is not a chain itself (old Overview), else null (the coin's own).
+function explorerSystemId(coin) {
+  try {
+    if (coin.system_id && coin.tags?.includes(IS_PBAAS) && !coin.tags.includes(IS_PBAAS_ROOT)) {
+      return CoinDirectory.findSystemCoinObj(coin.id).id;
+    }
+  } catch (e) {}
+  return null;
+}
 
 const refresh = (store, dispatch, coinIds, updateIds) => {
   const list = updateIds.flatMap(updateId => coinIds.map(chainTicker => ({chainTicker, updateId})));
@@ -138,6 +152,8 @@ export function useCoinDetail(coinId) {
     const known = subWallets.length > 0 && places.every(p => p.known);
     const bridged = isBridgedFromEthereum(coin, VETH_IDS);
     const history = historyState(txLists, txErrors);
+    // The place of each transaction list (same filter as txLists).
+    const txPlaces = places.filter((_, i) => subWallets[i].api_channels?.[API_GET_TRANSACTIONS] != null);
     return {
       coin,
       ...look,
@@ -153,7 +169,8 @@ export function useCoinDetail(coinId) {
       bridged,
       // 'rows' | 'empty' | 'loading' | 'error'
       history,
-      transactions: history === 'rows' ? coinTransactions(txLists) : [],
+      transactions: history === 'rows' ? coinTransactions(txLists, undefined, txPlaces) : [],
+      explorerSystemId: explorerSystemId(coin),
     };
   }, [coin, subWallets, balances, mainAddress, rate, symbol, showBalance, txLists, txErrors]);
 }

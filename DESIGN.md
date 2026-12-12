@@ -55,6 +55,8 @@ same subject.
 | 2026-12-11 | In-app sheets are system sheets (Max: everything is native). Every partial sheet (`Sheet`, `SheetFrame` in `src/redesign/components/Sheet.js`) is the system sheet of its platform and fits its content. iOS 26 and later: the system sheet with dark Liquid Glass (a clear background, the dark system style, no tint of our own). iOS 15.1 to 18: the same sheet with the Valu colour `#292929`. Android: the Material 3 system bottom sheet. No half or full height detents (they cut content). The blur, the tint and the gradient border of our own are gone. See [Sheet and alert](#sheet-and-alert). |
 | 2026-12-11 | iOS glass buttons are interactive (Max): each round glass icon button (back, close, the Home scan button) uses the system press effect of Liquid Glass. See [Platform: iOS](#platform-ios). |
 | 2026-12-12 | The credential view is a sheet, not a page from the right: the user looks at one card and goes back. A page from the right is for a step deeper. It opens from Home, from the Activity list and from the Credentials tab, in the same system sheet as Receive Credential and Share Request (iOS Liquid Glass with the grabber; Android Material 3 with the handle). It closes with the X, a swipe down, and Back on Android. The content scrolls inside the sheet. |
+| 2026-12-12 | Copy button: one form in every place. Next to a value it is the round 44 px icon button with the copy icon; when the copy is the main action it is a full button with a label and the same icon. Both show a check mark and "Copied" for 1.4 s. See [Copy button](#copy-button). |
+| 2026-12-12 | Transaction details: a row of the coin's transaction list opens a sheet in the "Ledger" layout (title "Transaction", date, status badge; the amount line with the coin; one row per fact with the label above the value; "View in explorer" as a link row with the external-link icon). No Figma frame exists for it; the options are on the Design canvas "Transaction details sheet explorations". |
 
 ### Artboards
 
@@ -525,6 +527,26 @@ Sizes are in px (pt/dp). Tokens refer to the tables above.
   edges, top 67.
 - Do not: give it a border.
 
+### Copy button
+
+Decision of 2026-12-12 (Max: the copy button is the same in every place).
+
+- Next to a value (an address, a transaction ID, a message): the round icon
+  button above, 44 × 44, fill `--color-fill-icon-button`, with the copy icon
+  (two overlapping rounded squares, 20 px, stroke 1.5). Component:
+  `CopyButton` in `src/redesign/components/CopyButton.js`. It sits at the
+  right end of the row of its value.
+- When the copy is the main action of a sheet or screen (Receive: "Copy
+  address"; Backup: "Copy"): a full button with a label and the same icon.
+- Feedback, the same in both forms: after a press the icon is a check mark
+  (and the label of a full button is "Copied") for 1.4 s, and screen readers
+  hear "Copied". Hook: `useCopy` in `src/redesign/components/useCopy.js`.
+- A copy of a secret (the recovery phrase) also clears the clipboard after
+  60 s; that screen keeps its own code for this and shows "Copied" for 2 s.
+- Do not: copy on a press of the value text alone, with no visible button.
+- Do not: put a copy button next to a name that is not an address (the own
+  place "Transparent").
+
 ### System alert buttons (05, 07)
 
 - Anatomy: two equal buttons side by side.
@@ -985,6 +1007,10 @@ Component: `BackButton` in `src/redesign/components/Layout.js`. Decision of
 2026-12-11 (Max).
 
 - A plain white icon in a 48 dp touch area. No circle, no fill, no glass.
+- The arrow has no fill, so scrolling content must not pass under it: on a
+  page that scrolls, the scroll area starts below the top bar (coin screen,
+  Money details; decision of 2026-12-12). On iOS the glass back button
+  floats over the content.
 - Back is the Material 3 arrow; close is the X.
 - Press: a round ripple, radius 20. No opacity change.
 - Do not: draw the iOS glass circle or the chevron on Android.
