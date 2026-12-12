@@ -16,7 +16,7 @@ diff --git a/node_modules/react-native-vision-camera/ios/Core/CameraSession.swif
          // If needed, configure the AVCaptureSession (inputs, outputs)
          if difference.isSessionConfigurationDirty {
            self.captureSession.beginConfiguration()
-+          self.isConfiguring = true
++          self.openConfigurations += 1
  
            // 1. Update input device
            if difference.inputChanged {
@@ -24,7 +24,7 @@ diff --git a/node_modules/react-native-vision-camera/ios/Core/CameraSession.swif
            // We commit the session config updates AFTER the device config,
            // that way we can also batch those changes into one update instead of doing two updates.
            self.captureSession.commitConfiguration()
-+          self.isConfiguring = false
++          self.openConfigurations -= 1
          }
  
          // 10. Start or stop the session if needed
@@ -35,20 +35,20 @@ diff --git a/node_modules/react-native-vision-camera/ios/Core/CameraSession.swif
 +
 +  // Valu patch: state of the shut down, read and written only on the camera queue.
 +  private var isShutDown = false
-+  private var isConfiguring = false
++  private var openConfigurations = 0
  
    /**
 +   Valu patch: stops the session on the camera queue for good (its view was unmounted), then calls
-+   `done` on the camera queue. A configuration that failed between begin and commit is committed
-+   first: stopRunning() inside an open configuration raises an exception.
++   `done` on the camera queue. Configurations that failed between begin and commit are committed
++   first (each one): stopRunning() inside an open configuration raises an exception.
 +   */
 +  func shutdown(_ done: @escaping () -> Void) {
 +    CameraQueues.cameraQueue.async {
 +      ValuCloseMarks.mark("camera stop start")
 +      self.isShutDown = true
-+      if self.isConfiguring {
++      while self.openConfigurations > 0 {
 +        self.captureSession.commitConfiguration()
-+        self.isConfiguring = false
++        self.openConfigurations -= 1
 +      }
 +      self.captureSession.stopRunning()
 +      ValuCloseMarks.mark("camera stop end")
@@ -74,7 +74,7 @@ diff --git a/node_modules/react-native-vision-camera/ios/Core/CameraSession.swif
 diff --git a/node_modules/react-native-vision-camera/ios/React/CameraView.swift b/node_modules/react-native-vision-camera/ios/React/CameraView.swift
 --- a/node_modules/react-native-vision-camera/ios/React/CameraView.swift
 +++ b/node_modules/react-native-vision-camera/ios/React/CameraView.swift
-@@ -136,6 +136,36 @@
+@@ -136,6 +136,38 @@
        }
      } else {
        fpsSampleCollector.stop()
@@ -98,11 +98,13 @@ diff --git a/node_modules/react-native-vision-camera/ios/React/CameraView.swift 
 +    }
 +    isShutDown = true
 +    currentConfigureCall = nil
-+    let preview = previewView
++    // Held until the stop has ended, then let go on the main thread (the closures share this box, so
++    // the last reference to the view and its preview always drops on main).
++    var held: (CameraView, PreviewView?)? = (self, previewView)
 +    ValuCloseMarks.mark("camera unmount: stop queued")
 +    cameraSession.shutdown {
 +      DispatchQueue.main.async {
-+        withExtendedLifetime((self, preview)) {}
++        held = nil
 +        ValuCloseMarks.mark("camera released after stop")
 +      }
 +    }
@@ -111,10 +113,12 @@ diff --git a/node_modules/react-native-vision-camera/ios/React/CameraView.swift 
      }
    }
  
-@@ -393,3 +423,33 @@
+@@ -391,5 +423,35 @@
+     onAverageFpsChangedEvent?([
+       "averageFps": averageFps,
      ])
-   }
- }
++  }
++}
 +
 +// Valu patch: timing marks for the Scan QR close. Lines go to Documents/close3-native.log only while
 +// Documents/close3-marks.log exists (the app makes it when the JS switch CLOSE_MARKS in
@@ -143,5 +147,5 @@ diff --git a/node_modules/react-native-vision-camera/ios/React/CameraView.swift 
 +      _ = try? handle.seekToEnd()
 +      try? handle.write(contentsOf: line)
 +    }
-+  }
-+}
+   }
+ }
