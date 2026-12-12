@@ -214,13 +214,19 @@ export function useFocusOnArrival(focus) {
 // as one layer and the glass renders while it slides, so the glass shows from the first frame. The
 // "at rest" wait (transitionEnd comes when the slide has ended) made the glass arrive late. At the
 // close the plain circle stands in at once (useAtRest).
-export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', ownGlass = false, systemSheet = false}) {
+export function BackButton({onPress, onPressIn, icon = 'back', label = 'Back', testID = 'redesign-back', ownGlass = false, systemSheet = false}) {
   const navigation = useContext(NavigationContext);
   const sharedBack = useContext(SharedBackContext);
   const shared = !ownGlass && sharedBack;
   const rest = useAtRest(navigation, systemSheet);
   const press = useRef(onPress);
   press.current = onPress;
+  const pressIn = onPressIn
+    ? e => {
+        Keyboard.dismiss();
+        onPressIn(e);
+      }
+    : Keyboard.dismiss;
   // The shared button shows this step's icon and runs its action while the step has focus.
   useEffect(() => {
     if (!shared) return undefined;
@@ -237,12 +243,12 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
   }, [shared, navigation, icon, label, testID]);
   if (shared) return <View style={styles.backHit} />;
   if (!IS_ANDROID && rest) {
-    return <GlassIconButton onPress={onPress} onPressIn={Keyboard.dismiss} icon={icon} label={label} testID={testID} />;
+    return <GlassIconButton onPress={onPress} onPressIn={pressIn} icon={icon} label={label} testID={testID} />;
   }
   return (
     <Pressable
       onPress={onPress}
-      onPressIn={Keyboard.dismiss}
+      onPressIn={pressIn}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={4}

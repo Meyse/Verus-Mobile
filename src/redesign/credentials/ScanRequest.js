@@ -14,6 +14,7 @@ import ValuButton from '../components/ValuButton';
 import {colors, type} from '../theme/tokens';
 import {setDeeplinkUrl} from '../../actions/actionCreators';
 import {classifyScan} from './credentialRequests';
+import {closeMark, closeMarkFrames} from '../closeMarks';
 
 const WINDOW = 218;
 const TITLE_LEFT = Platform.OS === 'android';
@@ -43,6 +44,10 @@ export default function ScanRequest({navigation}) {
   // unmount) changes it, so a paste that resolves later does nothing.
   const visit = useRef(0);
   useEffect(() => {
+    closeMark('scan mount');
+    return () => closeMark('scan unmount');
+  }, []);
+  useEffect(() => {
     visit.current += 1;
     return () => {
       visit.current += 1;
@@ -51,6 +56,7 @@ export default function ScanRequest({navigation}) {
   useEffect(
     () =>
       navigation.addListener?.('beforeRemove', () => {
+        closeMark('beforeRemove');
         visit.current += 1;
       }),
     [navigation],
@@ -77,6 +83,7 @@ export default function ScanRequest({navigation}) {
       return;
     }
     handled.current = true;
+    closeMark('goBack (request)');
     navigation.goBack();
     dispatch(setDeeplinkUrl(found.value));
   };
@@ -106,8 +113,14 @@ export default function ScanRequest({navigation}) {
     take(text, 'The copied text has no Verus request.');
   };
   const leave = () => {
+    closeMark('X press');
     visit.current += 1;
     navigation.goBack();
+    closeMark('goBack returned');
+  };
+  const leaveIn = () => {
+    closeMark('X press-in');
+    closeMarkFrames('after X press-in');
   };
 
   const left = (width - WINDOW) / 2;
@@ -119,7 +132,14 @@ export default function ScanRequest({navigation}) {
   return (
     <View style={styles.root} testID="scan-request">
       {device && focused && hasPermission ? (
-        <Camera style={StyleSheet.absoluteFill} device={device} isActive={focused} codeScanner={scanner} />
+        <Camera
+          style={StyleSheet.absoluteFill}
+          device={device}
+          isActive={focused}
+          codeScanner={scanner}
+          onStarted={() => closeMark('camera started')}
+          onStopped={() => closeMark('camera stopped')}
+        />
       ) : null}
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Path
@@ -139,7 +159,7 @@ export default function ScanRequest({navigation}) {
       {/* Figma "Scan QR code": a dark band on top with the close mark, the title and the hint. */}
       <View style={[styles.band, {paddingTop: top}]} onLayout={e => setBandHeight(Math.round(e.nativeEvent.layout.height))}>
         <View style={styles.bandRow}>
-          <BackButton onPress={leave} icon="close" label="Close" testID="scan-request-close" ownGlass systemSheet={NATIVE_SHEET} />
+          <BackButton onPress={leave} onPressIn={leaveIn} icon="close" label="Close" testID="scan-request-close" ownGlass systemSheet={NATIVE_SHEET} />
           <Text style={[type.label, styles.title, TITLE_LEFT && styles.titleLeft]} accessibilityRole="header" numberOfLines={1}>
             Scan QR code
           </Text>
