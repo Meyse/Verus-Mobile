@@ -321,6 +321,7 @@ function useButtonSwipe(dragCards, enabled, onDrag) {
       });
     // The activation of the stack's card pan (gestureActivationCriteria, left to right).
     return Gesture.Pan()
+      .withTestId('fixed-back-swipe')
       .enabled(enabled)
       .runOnJS(true)
       .activeOffsetX(5)

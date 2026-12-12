@@ -921,6 +921,11 @@ Components: `GlassIconButton`, `BackButton` and `SharedBack` in
   Back (16 ms after the release). A cancelled swipe changes nothing. (Settings
   fades the chevron with the drag when the screen below has no back button;
   the fixed button changes only at the release.)
+- A drag that starts on the button swipes back too, as in Settings: the
+  screen follows the finger and completes or springs back as for an edge
+  swipe. The glass shows its press effect at the touch and ends it when the
+  drag starts; the release runs no Back. A screen with the swipe off
+  (`gestureEnabled: false`) does not move.
 - The close button on an iOS system sheet (`SheetScreen`, Scan QR) keeps its
   own glass (`BackButton systemSheet`), from the first frame. iOS moves the
   whole sheet as one layer, so no other glass overlaps it during the slide.

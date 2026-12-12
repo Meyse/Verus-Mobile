@@ -277,7 +277,8 @@
     "testEnvironment": "./debug/reactNativeJestEnvironment.js",
     "setupFiles": [
       "./global.js",
-      "./debug/setupJest.js"
+      "./debug/setupJest.js",
+      "./node_modules/react-native-gesture-handler/jestSetup.js"
     ],
     "testPathIgnorePatterns": [
       "/node_modules/",

@@ -9,7 +9,10 @@ function load() {
     const {View} = require('react-native');
     return {__esModule: true, GLASS_SUPPORTED: true, default: ({children, on}) => <View testID={on ? 'glass-on' : 'glass-off'}>{children}</View>};
   });
-  jest.doMock('@react-navigation/stack', () => ({CardAnimationContext: require('react').createContext(undefined)}));
+  jest.doMock('@react-navigation/stack', () => ({
+    CardAnimationContext: require('react').createContext(undefined),
+    GestureHandlerRefContext: require('react').createContext(null),
+  }));
   jest.doMock('react-native-safe-area-context', () => ({useSafeAreaInsets: () => ({top: 62, bottom: 34, left: 0, right: 0})}));
   jest.doMock('react-native-reanimated', () => ({__esModule: true, default: {View: require('react-native').View}, useAnimatedKeyboard: () => ({height: {value: 0}}), useAnimatedStyle: () => ({})}));
   jest.doMock('../Icon', () => ({__esModule: true, default: () => null}));
@@ -17,7 +20,9 @@ function load() {
   const RN = require('react-native');
   const {act, create} = require('react-test-renderer');
   const Layout = require('../Layout');
-  return {React, RN, act, create, ...Layout};
+  const gestures = require('react-native-gesture-handler/jest-utils');
+  const {State} = require('react-native-gesture-handler');
+  return {React, RN, act, create, gestures, State, ...Layout};
 }
 
 const glassOn = tree => tree.root.findAll(n => typeof n.type === 'string' && n.props.testID === 'glass-on');
@@ -353,5 +358,127 @@ describe('SharedBack', () => {
     const setTimer = jest.spyOn(global, 'setTimeout');
     act(() => tree.unmount());
     expect(setTimer).not.toHaveBeenCalled();
+  });
+  // A drag that starts on the fixed button goes to the swipe of the screen's card (the stack's own
+  // PanGestureHandler, found through GestureHandlerRefContext), as a drag from the button in Settings.
+  function card({enabled = true, horizontal = true} = {}) {
+    const {Animated} = require('react-native');
+    const value = new Animated.Value(0);
+    const onHandlerStateChange = jest.fn();
+    const props = {
+      enabled,
+      activeOffsetX: horizontal ? 5 : undefined,
+      activeOffsetY: horizontal ? undefined : 5,
+      // As the stack makes it on iOS: with the native driver, an AnimatedEvent object.
+      onGestureEvent: Animated.event([{nativeEvent: horizontal ? {translationX: value} : {translationY: value}}], {
+        useNativeDriver: true,
+      }),
+      onHandlerStateChange,
+    };
+    return {ref: {current: {props}}, value, states: () => onHandlerStateChange.mock.calls.map(([e]) => e.nativeEvent)};
+  }
+  const glassInteractive = tree => tree.root.findAll(n => n.props.testID === 'glass-on')[0].parent.props.interactive;
+
+  it('a drag on the button moves the screen with the swipe of its card and runs no Back', () => {
+    const {act, create, SharedBack, BackButton, gestures, State, down, nav} = setup();
+    const {GestureHandlerRefContext} = require('@react-navigation/stack');
+    const onBack = jest.fn();
+    const security = card();
+    nav.current = 'security';
+    let tree;
+    act(() => {
+      tree = create(
+        <SharedBack>
+          <GestureHandlerRefContext.Provider value={security.ref}>
+            <BackButton onPress={onBack} label="Back" />
+          </GestureHandlerRefContext.Provider>
+        </SharedBack>,
+      );
+    });
+    act(() => jest.runAllTimers());
+    down(tree);
+    act(() =>
+      gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), [
+        {state: State.BEGAN, translationX: 0},
+        {state: State.ACTIVE, translationX: 6},
+        {state: State.ACTIVE, translationX: 120},
+        {state: State.END, translationX: 200, velocityX: 300},
+      ]),
+    );
+    // The card followed the finger.
+    expect(security.value.__getValue()).toBe(120);
+    // The glass is not interactive while the card moves and settles: iOS ends its press state.
+    expect(glassInteractive(tree)).toBe(false);
+    const states = security.states();
+    expect(states.map(e => e.state)).toEqual([State.ACTIVE, State.END]);
+    expect(states[1]).toMatchObject({translationX: 200, velocityX: 300});
+    expect(onBack).not.toHaveBeenCalled();
+    act(() => jest.runAllTimers());
+    expect(glassInteractive(tree)).toBe(true);
+  });
+
+  it('a screen with the swipe off: a drag on the button moves nothing', () => {
+    const {act, create, SharedBack, BackButton, gestures, State, down, nav} = setup();
+    const {GestureHandlerRefContext} = require('@react-navigation/stack');
+    const off = card({enabled: false});
+    const modal = card({horizontal: false});
+    nav.current = 'add';
+    for (const screen of [off, modal]) {
+      let tree;
+      act(() => {
+        tree = create(
+          <SharedBack>
+            <GestureHandlerRefContext.Provider value={screen.ref}>
+              <BackButton onPress={() => {}} icon="close" label="Close" />
+            </GestureHandlerRefContext.Provider>
+          </SharedBack>,
+        );
+      });
+      down(tree);
+      act(() =>
+        gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), [
+          {state: State.BEGAN},
+          {state: State.ACTIVE, translationX: 120},
+          {state: State.END, translationX: 200},
+        ]),
+      );
+      expect(screen.states()).toEqual([]);
+      expect(screen.value.__getValue()).toBe(0);
+      act(() => tree.unmount());
+    }
+  });
+
+  it('a drag on the first screen of a flow moves the flow, as an edge swipe', () => {
+    // Backup "Choose a way": the flow's first card has no swipe; its card in the Home stack moves.
+    const {act, create, SharedBack, BackButton, gestures, State, down, nav} = setup();
+    const {GestureHandlerRefContext} = require('@react-navigation/stack');
+    const flow = card();
+    const first = card({enabled: false});
+    nav.current = 'choose';
+    let tree;
+    act(() => {
+      tree = create(
+        <SharedBack>
+          <GestureHandlerRefContext.Provider value={flow.ref}>
+            <SharedBack>
+              <GestureHandlerRefContext.Provider value={first.ref}>
+                <BackButton onPress={() => {}} label="Back" />
+              </GestureHandlerRefContext.Provider>
+            </SharedBack>
+          </GestureHandlerRefContext.Provider>
+        </SharedBack>,
+      );
+    });
+    act(() => jest.runAllTimers());
+    down(tree);
+    act(() =>
+      gestures.fireGestureHandler(gestures.getByGestureTestId('fixed-back-swipe'), [
+        {state: State.BEGAN},
+        {state: State.ACTIVE, translationX: 80},
+        {state: State.END, translationX: 80, velocityX: 0},
+      ]),
+    );
+    expect(first.states()).toEqual([]);
+    expect(flow.states().map(e => e.state)).toEqual([State.ACTIVE, State.END]);
   });
 });
