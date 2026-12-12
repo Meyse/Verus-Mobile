@@ -55,6 +55,7 @@ same subject.
 | 2026-12-11 | In-app sheets are system sheets (Max: everything is native). Every partial sheet (`Sheet`, `SheetFrame` in `src/redesign/components/Sheet.js`) is the system sheet of its platform and fits its content. iOS 26 and later: the system sheet with dark Liquid Glass (a clear background, the dark system style, no tint of our own). iOS 15.1 to 18: the same sheet with the Valu colour `#292929`. Android: the Material 3 system bottom sheet. No half or full height detents (they cut content). The blur, the tint and the gradient border of our own are gone. See [Sheet and alert](#sheet-and-alert). |
 | 2026-12-11 | iOS glass buttons are interactive (Max): each round glass icon button (back, close, the Home scan button) uses the system press effect of Liquid Glass. See [Platform: iOS](#platform-ios). |
 | 2026-12-12 | The credential view is a sheet, not a page from the right: the user looks at one card and goes back. A page from the right is for a step deeper. It opens from Home, from the Activity list and from the Credentials tab, in the same system sheet as Receive Credential and Share Request (iOS Liquid Glass with the grabber; Android Material 3 with the handle). It closes with the X, a swipe down, and Back on Android. The content scrolls inside the sheet. |
+| 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
 
 ### Artboards
 
@@ -862,17 +863,39 @@ Components: `GlassIconButton`, `BackButton` and `SharedBack` in
 - No press effect of our own on the glass: no opacity change, no scale.
 - Below iOS 26 there is no glass. The button is a plain circle
   (`--color-fill-icon-button`) and dims to 70 % on a press.
-- Onboarding and Backup have one shared back button above the step cards
-  (`SharedBack`). A step gives it the icon and the action through
-  `BackButton`. Do not put a glass view on a card that fades: the glass
-  stops (iOS 26.5).
-- A screen outside those two flows uses `BackButton` (or `TopBar`). Its
-  glass shows when the card is at rest; a plain circle stands in while the
-  card moves.
-- The close button on an iOS system sheet (`SheetScreen`, Scan QR) shows
-  its glass from the first frame (`systemSheet`). iOS moves the whole sheet
-  as one layer, so no other glass overlaps it during the slide. At the close
-  the plain circle stands in at once, as before.
+- Back button on a pushed screen (decision of 2026-12-12): ONE glass back
+  button for a whole stack, above the cards (`SharedBack`). It never moves
+  with a screen; the screens slide under it, as in the iOS 26 navigation bar
+  of Settings. The Home stack, Onboarding and Backup each have one. Backup
+  and Add account are flows inside the Home stack: their screens give their
+  button to the one of the Home stack, so there is never a second button.
+- A screen gives the fixed button its icon, label and action through
+  `BackButton` or `TopBar`, and keeps an empty 44 × 44 place for it in its
+  top bar. A screen never draws a back button of its own. A test fails when
+  a screen does (`components/__tests__/backButtonGuard.unit.test.js`).
+- Between two screens with a back button the button stays as it is in every
+  frame: same place, same glass, same icon. A screen with another icon (close
+  X on a full page, for example Add account and Scan QR in Onboarding) gives
+  that icon; the old icon fades out in 90 ms and the new one fades in.
+- From a screen with no back button (a tab): the glass materializes in place
+  (UIKit, 250 ms), glass from its first frame; the chevron fades in after
+  80 ms (260 ms). Back to such a screen: the chevron fades out (90 ms), then
+  the glass dematerializes in place (280 ms). These times are inside the ones
+  measured in Settings on iOS 26.5 at 60 fps.
+- Never fade, scale or move the glass by an opacity or a transform: the glass
+  stops (iOS 26.5). Only the icon inside the glass fades.
+- A press closes the keyboard while the finger is down. A second press
+  before the transition has nearly ended (450 ms) does nothing, so a fast
+  double tap goes back one screen.
+- Swipe back: while the finger drags, the button keeps the icon of the screen
+  that the finger moves. When the swipe completes, the button changes as for
+  Back (16 ms after the release). A cancelled swipe changes nothing. (Settings
+  fades the chevron with the drag when the screen below has no back button;
+  the fixed button changes only at the release.)
+- The close button on an iOS system sheet (`SheetScreen`, Scan QR) keeps its
+  own glass (`BackButton systemSheet`), from the first frame. iOS moves the
+  whole sheet as one layer, so no other glass overlaps it during the slide.
+  At the close the plain circle stands in at once.
 - New round glass button: use `GlassIconButton` or `BackButton`. Do not
   set `interactive={false}` on a glass that the user can press, and do not
   draw the icon in a layer above the glass.
