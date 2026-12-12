@@ -869,6 +869,9 @@ Components: `GlassIconButton`, `BackButton` and `SharedBack` in
 - A screen outside those two flows uses `BackButton` (or `TopBar`). Its
   glass shows when the card is at rest; a plain circle stands in while the
   card moves.
+- The close button on an iOS system sheet (`SheetScreen`, Scan QR) shows
+  its glass from the first frame (`systemSheet`). iOS moves the whole sheet
+  as one layer, so no other glass overlaps it during the slide.
 - New round glass button: use `GlassIconButton` or `BackButton`. Do not
   set `interactive={false}` on a glass that the user can press, and do not
   draw the icon in a layer above the glass.

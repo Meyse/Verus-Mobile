@@ -3,6 +3,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useSelector, useStore} from 'react-redux';
 import {ATTESTATIONS_PROVISIONED} from '../../utils/constants/attestations';
+import {isExpired} from './credentialFormat';
 import {listCredentials} from './credentialStore';
 
 // The last read, kept in memory for this session only, so a screen or sheet that opens later (the
@@ -13,6 +14,18 @@ let lastRead = null; // {encrypted, accountHash, sessionEpoch, items}
 let dropOnSignOut = null;
 
 function keepRead(store, scope, encrypted, items) {
+  // A read that ends after a lock, an account switch or a store change keeps nothing: the decrypted
+  // items stay in memory only for the session and the store text they were read in.
+  const state = store.getState();
+  const auth = state.authentication;
+  if (
+    !auth.signedIn ||
+    auth.activeAccount?.accountHash !== scope.accountHash ||
+    (auth.sessionEpoch || 0) !== scope.sessionEpoch ||
+    state.attestation?.[ATTESTATIONS_PROVISIONED] !== encrypted
+  ) {
+    return;
+  }
   lastRead = {...scope, encrypted, items};
   if (dropOnSignOut) return;
   dropOnSignOut = store.subscribe(() => {
@@ -20,13 +33,23 @@ function keepRead(store, scope, encrypted, items) {
   });
 }
 
-const readFor = (scope, encrypted) =>
-  lastRead &&
-  lastRead.encrypted === encrypted &&
-  lastRead.accountHash === scope.accountHash &&
-  lastRead.sessionEpoch === scope.sessionEpoch
-    ? lastRead.items
-    : null;
+// The kept items of this store text, account and session, with `expired` checked again now (a card
+// can expire between the read and the open of the sheet).
+function readFor(scope, encrypted) {
+  if (
+    !lastRead ||
+    lastRead.encrypted !== encrypted ||
+    lastRead.accountHash !== scope.accountHash ||
+    lastRead.sessionEpoch !== scope.sessionEpoch
+  ) {
+    return null;
+  }
+  const now = new Date();
+  return lastRead.items.map(item => {
+    const expired = isExpired(item.card, now);
+    return expired === item.expired ? item : {...item, expired};
+  });
+}
 
 export function useStoredCredentials() {
   const encrypted = useSelector(state => state.attestation?.[ATTESTATIONS_PROVISIONED]);
