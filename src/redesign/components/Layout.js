@@ -263,8 +263,10 @@ function FixedBack({visible, children}) {
     };
   }, []);
   // Once per touch, when it starts: onPressIn comes again when the finger returns onto the button.
-  const touchStart = useCallback(() => {
-    touchOwner.current = owner.current;
+  // A second finger that lands while another is down takes nothing from the first one's screen:
+  // that touch runs no action.
+  const touchStart = useCallback(e => {
+    touchOwner.current = e?.nativeEvent?.touches?.length > 1 ? null : owner.current;
   }, []);
   const press = useCallback(() => api.press(touchOwner.current), [api]);
   // A drag belongs to the screen that had the button at the touch start. The touch is the drag's
@@ -352,6 +354,8 @@ function useButtonSwipe(drag, enabled, onDrag) {
       .runOnJS(true)
       .activeOffsetX(5)
       .failOffsetY([-20, 20])
+      // One finger: a second one fails the pan before it starts.
+      .maxPointers(1)
       .onStart(e => {
         swipe.current = drag.start();
         if (!swipe.current) return;

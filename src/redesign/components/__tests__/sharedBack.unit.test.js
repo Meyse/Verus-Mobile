@@ -505,6 +505,32 @@ describe('SharedBack', () => {
     expect(scan.states().map(e => e.state)).toEqual([State.ACTIVE, State.CANCELLED]);
   });
 
+  it('a second finger on the button takes nothing from the screen the first one started on', () => {
+    // A finger rests on the scanner's X, a scan opens Name Profile, a second finger lands and drags.
+    const {act, create, down, up, view, nav, screen, drag} = dragSetup();
+    const scan = card();
+    const name = card();
+    const backFromName = jest.fn();
+    nav.current = 'scan';
+    let tree;
+    act(() => {
+      tree = create(screen('scan', scan, () => {}));
+    });
+    down(tree);
+    nav.current = 'name';
+    act(() => tree.update(screen('name', name, backFromName)));
+    act(() => jest.runAllTimers());
+    const two = {nativeEvent: {touches: [{pageX: 120, pageY: 120}, {pageX: 122, pageY: 120}]}};
+    act(() => view(tree).props.onTouchStart(two));
+    act(() => drag.start(6));
+    act(() => drag.move(250));
+    act(() => drag.end(300, 1000));
+    up(tree);
+    expect(name.states()).toEqual([]);
+    expect(scan.states()).toEqual([]);
+    expect(backFromName).not.toHaveBeenCalled();
+  });
+
   it('a drag obeys the lock of a press, and a completed swipe locks the next screen as a press does', () => {
     // Back on Change password, then a drag on the button as Security comes: nothing moves.
     const {act, create, State, down, up, tap, nav, screen, drag, PRESS_LOCK_MS} = dragSetup();
