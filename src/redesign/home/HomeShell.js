@@ -15,7 +15,7 @@ import {createNativeBottomTabNavigator} from '@react-navigation/bottom-tabs/unst
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors} from '../theme/tokens';
-import {NATIVE_SHEET} from '../components/nativeSheet';
+import {FULL_SHEET_FILL, NATIVE_SHEET} from '../components/nativeSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import {SheetHost} from '../components/systemSheet';
 import BackupNavigator from '../backup/BackupNavigator';
@@ -108,7 +108,7 @@ const ANDROID_SHEET_OPTIONS = {
   presentation: 'formSheet',
   sheetAllowedDetents: [0.93],
   sheetCornerRadius: 28,
-  contentStyle: {backgroundColor: colors.surfaceCard},
+  contentStyle: {backgroundColor: FULL_SHEET_FILL},
 };
 const SHEET_OPTIONS = IS_IOS ? IOS_SHEET_OPTIONS : ANDROID_SHEET_OPTIONS;
 
