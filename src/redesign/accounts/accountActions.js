@@ -38,8 +38,8 @@ import {deleteAddressBookForUser} from '../../utils/asyncStore/addressBookStorag
 import {
   ATTESTATION_PARSE_ERROR,
   deleteAttestationDataForUser,
-  loadAttestationData,
 } from '../../utils/nativeStore/attestationDataStorage';
+import {clearRequests} from '../credentials/credentialRequests';
 import {clearBackupRecord} from '../state/backupState';
 import {removeWelcome} from '../state/welcomeState';
 import {accountAfterRemoval, canRemoveAccount} from './accountList';
@@ -82,15 +82,13 @@ export const defaultDeps = () => ({
 export async function clearAccountLeftovers(accountHash, userName = null) {
   if (typeof userName === 'string' && userName.length > 0) await deleteUserFromCoin(userName, null);
   await deleteAddressBookForUser(accountHash);
-  let attestations = null;
+  // One read and the delete under the file lock: a read between the steps of another write never
+  // counts as "no entry". A file that is damaged (no complete copy) cannot be read by any account,
+  // and no write changes it; a file that could not be read throws.
   try {
-    attestations = await loadAttestationData();
+    await deleteAttestationDataForUser(accountHash);
   } catch (e) {
     if (e?.code !== ATTESTATION_PARSE_ERROR) throw e;
-    attestations = null;
-  }
-  if (attestations != null && attestations[accountHash] != null) {
-    await deleteAttestationDataForUser(accountHash);
   }
 }
 
@@ -207,6 +205,9 @@ export const clearClosedAccountState = deps => {
   d.store.dispatch(scopeSessionAction(setWidgets({}), scope));
   d.store.dispatch(scopeSessionAction({type: ACCOUNT_CLOSED}, scope));
   d.store.dispatch(scopeSessionAction({type: SIGN_OUT_COMPLETE}, scope));
+  // The open requests and the Shared rows of Home activity (memory only) belong to the closed
+  // account: Home stays mounted through a switch, so they are cleared here, not on unmount only.
+  clearRequests();
 };
 
 // A switch, a removal or Add account: the pending deeplink (URL, parsed request, passthrough) of

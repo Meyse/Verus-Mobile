@@ -7,7 +7,7 @@ import { ATTESTATION_SERVICE_ID } from "../../../../utils/constants/services";
 import { VerusAttestationRender } from "./AttestationService.render";
 import { ATTESTATIONS_PROVISIONED } from "../../../../utils/constants/attestations";
 import { requestAttestationData } from "../../../../utils/auth/authBox";
-import { modifyAttestationDataForUser, replaceAttestationDataForUser } from "../../../../actions/actions/attestations/dispatchers/attestations";
+import { modifyAttestationDataForUser, removeAttestationKeysForUser, replaceAttestationDataForUser } from "../../../../actions/actions/attestations/dispatchers/attestations";
 import { setAttestationData } from "../../../../actions/actions/attestations/creators/attestations";
 import { navigateByPath } from "../../../../utils/navigation/navigateByPath";
 
@@ -130,19 +130,17 @@ class AttestationService extends Component {
       }
       
       if (foundKey) {
-        delete currentAttestations[foundKey];
-        
-         
-        // Update the encrypted storage
-        await replaceAttestationDataForUser(
-          currentAttestations,
+        // Remove the key from the stored data, not the list as this screen read it: a credential
+        // accepted while the list was open stays.
+        const stored = await removeAttestationKeysForUser(
+          [foundKey],
           ATTESTATIONS_PROVISIONED,
           this.props.activeAccount.accountHash
         );
         
         // Update local state
         this.setState({
-          attestations: currentAttestations,
+          attestations: stored,
           deleteModalVisible: false,
           attestationToDelete: null
         });
@@ -184,5 +182,8 @@ const mapStateToProps = state => {
     activeAccount: state.authentication.activeAccount
   };
 };
+
+// The class itself for tests.
+export { AttestationService };
 
 export default connect(mapStateToProps)(AttestationService);

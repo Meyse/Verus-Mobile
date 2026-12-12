@@ -17,7 +17,12 @@ import {
   setUserTestnetOverrides,
   setUserHideSeedWarnings,
   updateUsers,
+  assertProfileNameFree,
 } from '../../utils/asyncStore/asyncStore';
+import {
+  ATTESTATION_PARSE_ERROR,
+  deleteAttestationDataForUser,
+} from '../../utils/nativeStore/attestationDataStorage';
 import {deriveKeyPair} from '../../utils/keys';
 import {decryptkey, encryptkey} from '../../utils/seedCrypt';
 import {hashAccountId} from '../../utils/crypto/hash';
@@ -82,6 +87,16 @@ const assertRequestSessionCurrent = (sessionScope, requestContext) => {
   }
 };
 
+// After the account record is gone: its attestations go too. A failure is logged; the account
+// stays removed, and addUser removes them before an account with this name is made again.
+const removeAttestationsOfDeletedAccount = async accountHash => {
+  try {
+    await deleteAttestationDataForUser(accountHash);
+  } catch (error) {
+    console.warn('The attestations of the removed account could not be removed');
+  }
+};
+
 export const addUser = async (
   userName,
   seeds,
@@ -95,6 +110,16 @@ export const addUser = async (
   extra = {},
 ) => {
   const sessionScope = captureSessionScope(store.getState());
+  // The account hash comes from the name: attestations stored under it belong to a removed account
+  // with this name, never to the new one. A name that is taken changes nothing (checked first).
+  // When they cannot be removed, the account is not made. A damaged file (no complete copy) cannot
+  // be read by any account.
+  await assertProfileNameFree(userName);
+  try {
+    await deleteAttestationDataForUser(hashAccountId(userName));
+  } catch (error) {
+    if (error?.code !== ATTESTATION_PARSE_ERROR) throw error;
+  }
   const res = await storeUser(
     {
       seeds,
@@ -316,6 +341,7 @@ export const deleteProfile = async (account, dispatch, options = {}) => {
           keepOpenableWith: options.keepOpenableWith,
         });
         accountDeleted = true;
+        await removeAttestationsOfDeletedAccount(account.accountHash);
       } catch (error) {
         // The account stays, with its coins. The finally block rethrows; it never retries the
         // removal without the last-account rule.
@@ -353,6 +379,7 @@ export const deleteProfile = async (account, dispatch, options = {}) => {
       // Done above.
     } else if (!teardownError) {
       const remainingAccounts = await deleteUser(account.accountHash);
+      await removeAttestationsOfDeletedAccount(account.accountHash);
 
       try {
         dispatchForAccount(setAccounts(remainingAccounts));

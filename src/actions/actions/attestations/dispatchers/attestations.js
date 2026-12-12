@@ -151,6 +151,19 @@ export const replaceAttestationDataForUser = async (data = {}, dataType, account
   }
 }
 
+// Removes keys from one data type of the open account, from the stored data as it is under the
+// file lock (never from a list a screen read earlier: a credential accepted since then stays).
+// Stored data that does not decrypt or parse: nothing is written (ATTESTATIONS_UNREADABLE).
+export const removeAttestationKeysForUser = async (keys = [], dataType, accountHash) => {
+  if (!accountHash) throw new Error('Account hash is required')
+  if (!dataType) throw new Error('Data type is required')
+  return writeAttestationType(accountHash, dataType, existingTypeData => {
+    const next = { ...existingTypeData }
+    for (const key of keys) delete next[key]
+    return next
+  }, { merge: true })
+}
+
 export const initAttestationDataForUser = async (accountHash) => {
   try {
     const attestationData = await loadAttestationDataForUser(accountHash)
