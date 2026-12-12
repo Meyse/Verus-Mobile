@@ -215,9 +215,11 @@ function FixedBack({visible, children}) {
         if (!mounted.current) return;
         release.current = setTimeout(() => owner.current === null && setEntry(null), RELEASE_MS);
       },
-      // Runs the action of screen `id` if it still has the button.
+      // Runs the action of screen `id` if it still has the button and still has focus. The focus
+      // comes from the navigation state, which changes at once: a second tap that comes before
+      // React has handled the first one (the JS thread is busy with the transition) does nothing.
       press: id => {
-        if (id == null || owner.current !== id || !latest.current) return;
+        if (id == null || owner.current !== id || !latest.current || !latest.current.focused()) return;
         const now = Date.now();
         // An earlier press took the button to another screen (a transition): wait for its end.
         if (now < lock.current.until && lock.current.id !== id) return;
@@ -390,7 +392,8 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
   useEffect(() => {
     if (!shared) return undefined;
     const id = press;
-    const claim = () => shared.set(id, {icon, label, testID, press: () => press.current?.()});
+    const focused = () => !navigation || navigation.isFocused();
+    const claim = () => shared.set(id, {icon, label, testID, focused, press: () => press.current?.()});
     if (!navigation || navigation.isFocused()) claim();
     const offs = navigation
       ? [navigation.addListener('focus', claim), navigation.addListener('blur', () => shared.clear(id))]

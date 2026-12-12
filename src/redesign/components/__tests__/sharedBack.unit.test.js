@@ -127,6 +127,35 @@ describe('SharedBack', () => {
     expect(onBackB).toHaveBeenCalledTimes(1);
   });
 
+  it('a second press before the screen has handled the first one does nothing', () => {
+    // The JS thread is busy with the transition: both taps arrive before the screen loses focus in
+    // React. The navigation state already says that the screen is gone.
+    const {act, create, SharedBack, BackButton, fixed} = setup();
+    const {NavigationContext} = require('@react-navigation/native');
+    let focused = true;
+    const navigation = {isFocused: () => focused, addListener: () => () => {}};
+    const goBack = jest.fn(() => {
+      focused = false;
+    });
+    let tree;
+    act(() => {
+      tree = create(
+        <NavigationContext.Provider value={navigation}>
+          <SharedBack>
+            <BackButton onPress={goBack} label="Back" />
+          </SharedBack>
+        </NavigationContext.Provider>,
+      );
+    });
+    // No act() between the taps: React does not run in between.
+    const pressable = fixed(tree)[0];
+    pressable.props.onPressIn();
+    pressable.props.onPress();
+    pressable.props.onPressIn();
+    pressable.props.onPress();
+    expect(goBack).toHaveBeenCalledTimes(1);
+  });
+
   it('two fast presses that stay on the screen both run (Backup words: previous page)', () => {
     const {act, create, SharedBack, BackButton, tap} = setup();
     const previousPage = jest.fn();
