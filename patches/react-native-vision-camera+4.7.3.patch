@@ -1,0 +1,65 @@
+diff --git a/node_modules/react-native-vision-camera/ios/React/CameraView.swift b/node_modules/react-native-vision-camera/ios/React/CameraView.swift
+--- a/node_modules/react-native-vision-camera/ios/React/CameraView.swift
++++ b/node_modules/react-native-vision-camera/ios/React/CameraView.swift
+@@ -125,6 +125,36 @@
+     fatalError("init(coder:) is not implemented.")
+   }
+ 
++  // Valu patch: the view goes away (React unmounts <Camera>) while the session still runs. Without
++  // this, the last release of the running AVCaptureSession and its preview layer happens here, on
++  // the main thread, inside the Fabric mount transaction, and the session stops synchronously there:
++  // the UI freezes until the camera has stopped (about 1 s on an iPhone) and a screen dismissal in
++  // the same transaction starts only after it. Now the session stops on the camera queue, and the
++  // session and the preview are released on the main thread only after the stop.
++  deinit {
++    let session = cameraSession
++    let preview = previewView
++    ValuCloseMarks.mark("camera deinit start")
++    CameraQueues.cameraQueue.async {
++      ValuCloseMarks.mark("camera stop start")
++      if session.captureSession.isRunning {
++        session.captureSession.stopRunning()
++      }
++      if session.audioCaptureSession.isRunning {
++        session.audioCaptureSession.stopRunning()
++      }
++      ValuCloseMarks.mark("camera stop end")
++      DispatchQueue.main.async {
++        withExtendedLifetime((session, preview)) {}
++        ValuCloseMarks.mark("camera release end")
++      }
++    }
++    DispatchQueue.main.async {
++      ValuCloseMarks.mark("main queue free after camera deinit")
++    }
++    ValuCloseMarks.mark("camera deinit end")
++  }
++
+   override public func willMove(toSuperview newSuperview: UIView?) {
+     super.willMove(toSuperview: newSuperview)
+ 
+@@ -393,3 +423,24 @@
+     ])
+   }
+ }
++
++// Valu patch: timing marks for the Scan QR close. A line goes to Documents/close3-marks.log only
++// when the app made that file (the JS switch CLOSE_MARKS in src/redesign/closeMarks.js); without the
++// file nothing is written. Times are ms since 1970, the same clock as Date.now() in JS.
++enum ValuCloseMarks {
++  private static let queue = DispatchQueue(label: "valu.closeMarks", qos: .utility)
++
++  static func mark(_ name: String) {
++    let time = Int64(Date().timeIntervalSince1970 * 1000)
++    let thread = Thread.isMainThread ? "main" : "bg"
++    queue.async {
++      guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first,
++            let handle = try? FileHandle(forWritingTo: dir.appendingPathComponent("close3-marks.log")) else {
++        return
++      }
++      handle.seekToEndOfFile()
++      handle.write(Data("\(time) native-\(thread) \(name)\n".utf8))
++      handle.closeFile()
++    }
++  }
++}
