@@ -72,7 +72,7 @@ function TextFieldWarmup() {
 }
 
 // Steps without the back button: the shared glass circle hides there.
-const NO_BACK = [ROUTES.welcome, ROUTES.creating, ROUTES.scanQr];
+const NO_BACK = [ROUTES.welcome, ROUTES.creating];
 
 function Screens({background, onRoute, add, path}) {
   // The glow starts with the card. "focus" comes before the card starts to move (the new screen
