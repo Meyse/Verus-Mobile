@@ -974,7 +974,9 @@ below).
   sheets of the native stack (`ANDROID_SHEET_OPTIONS` in
   `src/redesign/home/HomeShell.js`, screen `credentials/SheetScreen.js`).
   They stop at 93 % of the height, so the screen behind stays in view.
-  Fill `#1F1F1F`.
+  Fill `#292929`, as the partial sheets (Max, 2026-12-12): the scrim
+  darkens the page behind to about `#1A1A1A`, and `#1F1F1F` did not stand
+  apart from it. iOS keeps `#1F1F1F`.
 - New sheet: use one of these two components. Do not build a third.
 
 ### Back button and close mark (Material 3 icon button)
