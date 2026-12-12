@@ -8,8 +8,6 @@
 // Addresses, keys and requests are sensitive: nothing here logs them.
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {
-  AccessibilityInfo,
-  Clipboard,
   Pressable,
   ScrollView,
   Share,
@@ -57,8 +55,8 @@ import {
   verusIdName,
 } from './receiveLogic';
 import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
+import {useCopy} from '../components/useCopy';
 
-const COPIED_MS = 1400;
 // Sheet content width: card 343 (or the screen less 32) less 2 x 24 padding.
 const contentWidth = screenW => Math.min(343, screenW - 32) - 48;
 // The Valu mark in the middle of the QR (Figma), drawn black on the white tile.
@@ -129,25 +127,6 @@ function ListTitle({children}) {
       </Text>
     </SheetDragArea>
   );
-}
-
-// "Copy address": the label and icon turn to "Copied" for a moment (Verus Mobile CopyAction).
-function useCopy(value) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef(null);
-  useEffect(() => {
-    setCopied(false);
-    return () => clearTimeout(timer.current);
-  }, [value]);
-  const copy = () => {
-    if (!value) return;
-    Clipboard.setString(value);
-    clearTimeout(timer.current);
-    setCopied(true);
-    AccessibilityInfo.announceForAccessibility?.('Copied');
-    timer.current = setTimeout(() => setCopied(false), COPIED_MS);
-  };
-  return {copied, copy};
 }
 
 // visible, onClose; coinId: the coin (coin detail), or null (Money tab: the asset step first).

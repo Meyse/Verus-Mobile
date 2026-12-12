@@ -2,7 +2,7 @@
 // back, Total Balance, the bar chart with its range row, and the wallet's coins. A coin opens the
 // coin detail.
 import React, {useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {formatCrypto} from '../logic/balances';
@@ -51,6 +51,10 @@ function AssetRow({asset, symbol, showBalance, divider, onPress}) {
   );
 }
 
+// iOS: the glass back button floats over the scrolling content. Android: the back arrow has no
+// fill, so the content ends under the top bar (as on the coin screen).
+const BAR_COVERS = Platform.OS === 'ios';
+
 export default function MoneyDetailsScreen({navigation}) {
   const insets = useSafeAreaInsets();
   const top = useTopBarTop();
@@ -67,8 +71,12 @@ export default function MoneyDetailsScreen({navigation}) {
   return (
     <View style={styles.root} testID="money-details">
       <ScrollView
-        style={{marginTop: insets.top}}
-        contentContainerStyle={{paddingTop: top - insets.top + BACK_SIZE + (height >= TALL ? 32 : 0), paddingBottom: insets.bottom + 32, paddingHorizontal: 20}}
+        style={{marginTop: BAR_COVERS ? insets.top : top + BACK_SIZE}}
+        contentContainerStyle={{
+          paddingTop: (BAR_COVERS ? top - insets.top + BACK_SIZE : 0) + (height >= TALL ? 32 : 0),
+          paddingBottom: insets.bottom + 32,
+          paddingHorizontal: 20,
+        }}
         showsVerticalScrollIndicator={false}
         scrollEnabled={!scrub}>
         <BalanceBlock label="Total Balance" amount={amount} scrubLabel={scrub?.label} testID="money-details-total" />
