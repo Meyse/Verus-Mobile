@@ -864,3 +864,27 @@ describe('Round 2 review', () => {
     expect(DIR.length).toBeGreaterThan(0);
   });
 });
+
+// Codex re-review of c5a3b0a0.
+describe('Round 2 re-review', () => {
+  for (const temp of [null, 'cut']) {
+    it(`a password change never skips credentials of a live file that seemed absent for one lookup (temporary file: ${temp ?? 'none'})`, async () => {
+      const files = await twoAccountsWithCredentials();
+      const live = files.get(LIVE);
+      if (temp) files.set(TEMP, '{"cut');
+      // The live file reads as absent once (exists() agrees), then is back.
+      files.hidden.add(LIVE);
+      files.step = async (op, path) => {
+        if (op === 'readFile' && path === TEMP) files.hidden.clear();
+      };
+
+      await expect(resetPwd(hashOf('Main wallet'), P2, P1)).rejects.toThrow();
+      files.step = null;
+      files.hidden.clear();
+
+      expect(files.get(LIVE)).toBe(live);
+      expect(await passwordOfAccount('Main wallet')).toBe(P1);
+      expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+    });
+  }
+});

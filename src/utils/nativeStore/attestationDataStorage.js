@@ -198,13 +198,14 @@ const moveDamagedAside = async files => {
 export const loadAttestationDataUnlocked = async () => {
   const files = await readBothUnlocked();
   const data = dataOf(files);
+  // No complete live file: a second read must find both files as the first did. Else (a live file
+  // that seemed absent for one lookup is back) that read is no snapshot to act on: a password
+  // change would write it over the live file, or skip credentials it did not see. A second read
+  // that fails stops too.
+  if (files.liveData == null && !sameFiles(await readBothUnlocked(), files)) {
+    throw codedError(ATTESTATION_READ_ERROR, 'The credentials file changed while it was read');
+  }
   if (files.liveData == null && files.tempData != null) {
-    // Only when a second read finds both files as the first did. Else (a live file that seemed
-    // absent is back) that read is no snapshot to act on: a password change would write it over
-    // the live file. A second read that fails stops too.
-    if (!sameFiles(await readBothUnlocked(), files)) {
-      throw codedError(ATTESTATION_READ_ERROR, 'The credentials file changed while it was read');
-    }
     try {
       await replaceLiveWithTemporary();
     } catch (e) {
