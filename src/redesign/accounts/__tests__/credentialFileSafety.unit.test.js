@@ -108,6 +108,7 @@ describe('B: durable write order', () => {
     setOS('android');
     const files = await twoAccountsWithCredentials();
     files.ops.length = 0;
+    files.moves.length = 0;
 
     await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
 
@@ -127,14 +128,21 @@ describe('B: durable write order', () => {
       expect(path).toBe(TEMP);
       expect(options).toEqual({encoding: 'utf8', sync: true});
     }
+    // Round 3: the rename is the synced move of the patch (rename only, then the directory sync).
+    expect(files.moves).toEqual([[TEMP, LIVE, {sync: true}]]);
+    expect(ops.indexOf('syncDir', renamed)).toBe(-1);
+    expect(ops[renamed + 1]).toBe(`syncDir ${RNFS.DocumentDirectoryPath}`);
   });
 
   // The app stops at each step of a save in turn (nothing runs after the stop), then starts again.
-  for (const variant of ['android', 'android rename fails (copy)', 'ios']) {
+  // 'round 2 app': the save of the previous app version (its move copies when the rename fails);
+  // this version reads what a stop of it left, then saves.
+  for (const variant of ['android', 'android round 2 app, rename fails (copy)', 'ios']) {
     it(`${variant}: a stop at any step of a save keeps every account, and the next save too`, async () => {
       setOS(variant.startsWith('android') ? 'android' : 'ios');
       const files = await twoAccountsWithCredentials();
       files.renameFails = variant.includes('copy');
+      files.ignoreSync = variant.includes('copy');
       const saved = new Map(files);
       const oldAll = await loadAttestationData();
       files.ops.length = 0;
@@ -156,6 +164,7 @@ describe('B: durable write order', () => {
         await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily')).catch(() => {});
         files.step = null;
         files.renameFails = false;
+        files.ignoreSync = false;
 
         const all = await loadAttestationData();
         expect([JSON.stringify(oldAll), JSON.stringify(newAll)]).toContain(JSON.stringify(all));
@@ -163,23 +172,28 @@ describe('B: durable write order', () => {
         expect(await credentialOfMain()).toEqual(CREDENTIAL);
         expect(await entryOf('Daily')).toEqual({claim: 'later of Daily'});
         files.renameFails = variant.includes('copy');
+        files.ignoreSync = variant.includes('copy');
       }
     });
   }
 });
 
-describe('C: an interrupted Android copy', () => {
+// Since round 3 the credential writer never copies (a failed rename rejects): an interrupted copy
+// is what the round 2 app version can leave behind on the phone.
+describe('C: an interrupted Android copy (round 2 app version)', () => {
   for (const cut of ['copyHalf', 'copyDone']) {
     it(`reads the complete temporary file, and the next save keeps it (stop at ${cut})`, async () => {
       setOS('android');
       const files = await twoAccountsWithCredentials();
       files.renameFails = true;
+      files.ignoreSync = true;
       files.step = async op => {
         if (op === cut) throw new Error('app stopped');
       };
       await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily')).catch(() => {});
       files.step = null;
       files.renameFails = false;
+      files.ignoreSync = false;
       // The live file is empty or cut; the temporary file is complete.
       expect(files.get(LIVE).length).toBeLessThan(files.get(TEMP).length);
 
@@ -887,4 +901,103 @@ describe('Round 2 re-review', () => {
       expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
     });
   }
+});
+
+// Round 3: on Android a rename that is not followed by a sync of its directory can be rolled back
+// by a power loss (files.powerLoss). The credential writer moves with {sync: true}.
+describe('Round 3: the rename of a save survives a power loss', () => {
+  it('android: an acknowledged save survives a power loss right after it', async () => {
+    setOS('android');
+    const files = await twoAccountsWithCredentials();
+
+    await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+    files.powerLoss();
+
+    expect(await entryOf('Daily')).toEqual({claim: 'new of Daily'});
+    expect(await credentialOfMain()).toEqual(CREDENTIAL);
+  });
+
+  it('android: a power loss right after a password change, then a restart: the new password opens the credentials', async () => {
+    setOS('android');
+    const files = await twoAccountsWithCredentials();
+
+    expect(await resetPasswordForAllAccounts(hashOf('Main wallet'), P2, P1)).toBeTruthy();
+    files.powerLoss();
+    // Restart: the startup recovery, then the account loads its credentials.
+    await recoverPasswordMigration();
+
+    expect(await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)).toBeNull();
+    expect(await passwordOfAccount('Main wallet')).toBe(P2);
+    expect(await credentialOfMain(P2)).toEqual(CREDENTIAL);
+    expect(await entryOf('Daily')).toEqual({claim: 'of Daily'});
+  });
+
+  it('android: a failed synced move (no copy) stops the save; the live file stays as it was', async () => {
+    setOS('android');
+    const files = await twoAccountsWithCredentials();
+    const live = files.get(LIVE);
+    files.renameFails = true;
+    files.ops.length = 0;
+
+    await expect(storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'))).rejects.toThrow();
+
+    expect(files.ops.map(([op]) => op).filter(op => op.startsWith('copy'))).toEqual([]);
+    expect(files.get(LIVE)).toBe(live);
+    expect(await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)).toBeNull();
+    files.renameFails = false;
+    expect(await entryOf('Daily')).toEqual({claim: 'of Daily'});
+    await storeAttestationDataForUser({claim: 'later of Daily'}, hashOf('Daily'));
+    expect(await entryOf('Daily')).toEqual({claim: 'later of Daily'});
+    expect(await credentialOfMain()).toEqual(CREDENTIAL);
+  });
+
+  it('android: a password change whose synced move fails changes nothing; a power loss and restart keep the old password', async () => {
+    setOS('android');
+    const files = await twoAccountsWithCredentials();
+    const live = files.get(LIVE);
+    files.renameFails = true;
+
+    expect(await resetPasswordForAllAccounts(hashOf('Main wallet'), P2, P1)).toBeFalsy();
+
+    // The rollback could not write the file either (the rename still fails): the live file is the
+    // old one, and the prepared journal stays for the startup recovery.
+    expect(files.get(LIVE)).toBe(live);
+    expect(JSON.parse(await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)).phase).toBe('prepared');
+    files.renameFails = false;
+    files.powerLoss();
+    await recoverPasswordMigration();
+
+    expect(await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)).toBeNull();
+    expect(await passwordOfAccount('Main wallet')).toBe(P1);
+    expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+    expect(await entryOf('Daily')).toEqual({claim: 'of Daily'});
+  });
+
+  it('android: one failed synced move in a password change rolls back at once; a power loss keeps the old password', async () => {
+    setOS('android');
+    const files = await twoAccountsWithCredentials();
+    let failures = 0;
+    files.step = async op => {
+      if (op === 'rename' && failures++ === 0) throw new Error('rename failed: EIO (I/O error)');
+    };
+
+    expect(await resetPasswordForAllAccounts(hashOf('Main wallet'), P2, P1)).toBeFalsy();
+    files.step = null;
+    expect(await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)).toBeNull();
+    files.powerLoss();
+    await recoverPasswordMigration();
+
+    expect(await passwordOfAccount('Main wallet')).toBe(P1);
+    expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+  });
+
+  it('ios: the move takes no options (the patch is Android only)', async () => {
+    setOS('ios');
+    const files = await twoAccountsWithCredentials();
+    files.moves.length = 0;
+
+    await storeAttestationDataForUser({claim: 'new of Daily'}, hashOf('Daily'));
+
+    expect(files.moves).toEqual([[TEMP, LIVE, undefined]]);
+  });
 });

@@ -64,7 +64,20 @@ export function installMemoryFiles() {
   files.failOpen = new Set();
   files.hidden = new Set();
   files.renameFails = false;
+  // The Android move of the round 2 app version (no synced move: rename, else copy).
+  files.ignoreSync = false;
   files.ops = [];
+  files.moves = [];
+  // Android renames since the last directory sync: a power loss can roll them back.
+  files.unsynced = [];
+  files.powerLoss = () => {
+    for (const {from, to, data, hadTo, oldTo} of files.unsynced.reverse()) {
+      files.set(from, data);
+      if (hadTo) files.set(to, oldTo);
+      else files.delete(to);
+    }
+    files.unsynced = [];
+  };
   files.writes = [];
   files.undecodable = new Set();
   files.step = null;
@@ -100,8 +113,9 @@ export function installMemoryFiles() {
     if (files.undecodable.delete(from)) files.undecodable.add(to);
     else files.undecodable.delete(to);
   };
-  RNFS.moveFile.mockImplementation(async (from, to) => {
+  RNFS.moveFile.mockImplementation(async (from, to, options) => {
     await step('moveFile', from);
+    files.moves.push([from, to, options]);
     if (!files.has(from)) throw missing();
     if (os() !== 'android') {
       if (files.has(to)) throw Object.assign(new Error('The file exists'), {code: 'EUNSPECIFIED'});
@@ -111,11 +125,23 @@ export function installMemoryFiles() {
       if (files.after) await files.after('moveFile', from);
       return true;
     }
+    // react-native-fs patch: {sync: true} is one rename (a failed rename rejects, no copy), then
+    // an fsync of the directory: every rename in it so far survives a power loss.
+    const synced = options?.sync === true && !files.ignoreSync;
+    if (synced && files.renameFails) {
+      await step('rename', to);
+      throw new Error('rename failed: EACCES (Permission denied)');
+    }
     if (!files.renameFails) {
       await step('rename', to);
+      files.unsynced.push({from, to, data: files.get(from), hadTo: files.has(to), oldTo: files.get(to)});
       files.set(to, files.get(from));
       files.delete(from);
       moveUndecodable(from, to);
+      if (synced) {
+        await step('syncDir', to.slice(0, to.lastIndexOf('/')));
+        files.unsynced = [];
+      }
       if (files.after) await files.after('moveFile', from);
       return true;
     }

@@ -14,11 +14,12 @@ import { PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY, SecureStorage } from '../keych
 //   kept), then writes a new file. A complete copy always wins; a file that could not be read is
 //   never "damaged" (it stops the write, as above).
 // - On Android the temporary file is synced to storage (fsync, patches/react-native-fs+2.18.0.patch)
-//   before the rename makes it live.
+//   before the rename makes it live, and the rename is synced too (fsync of the directory; a failed
+//   rename rejects, no copy): a save resolves only when the new file survives a power loss.
 // - Every read, write, delete, reset and repair runs under the one lock (withAttestationLock).
 // - A write puts the complete new file under the temporary name first and checks it, then replaces
 //   the live file. On Android, moveFile is a rename that replaces the live file in one step: the live
-//   file is never removed first. On iOS, moveFile refuses an existing target, so the live file is
+//   file is never removed first, and it never copies. On iOS, moveFile refuses an existing target, so the live file is
 //   removed just before the move; until the move ends, the complete new file is the temporary one,
 //   and the reader takes it.
 // - The reader prefers the live file when it is a complete JSON object, else a complete temporary
@@ -217,12 +218,19 @@ export const loadAttestationDataUnlocked = async () => {
 
 export const loadAttestationData = () => withAttestationLock(loadAttestationDataUnlocked);
 
-// Replaces the live file with the temporary file. Android: one rename (it replaces the target).
+// Replaces the live file with the temporary file. Android: one rename (it replaces the target),
+// with sync (react-native-fs patch): a failed rename rejects (never the copy of moveFile), and the
+// directory is synced (fsync) before the promise resolves, so a power loss cannot roll the rename
+// back after the save was acknowledged (a password change writes its committed marker next).
 // iOS: the move refuses an existing target, so the live file goes first.
 const replaceLiveWithTemporary = async () => {
   const tempPath = attestationFilePath('tmp');
   const livePath = attestationFilePath('txt');
-  if (Platform.OS !== 'android' && (await RNFS.exists(livePath))) {
+  if (Platform.OS === 'android') {
+    await RNFS.moveFile(tempPath, livePath, {sync: true});
+    return;
+  }
+  if (await RNFS.exists(livePath)) {
     await RNFS.unlink(livePath);
   }
   await RNFS.moveFile(tempPath, livePath);
