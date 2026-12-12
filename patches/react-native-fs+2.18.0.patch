@@ -57,22 +57,20 @@ diff --git a/node_modules/react-native-fs/android/src/main/java/com/rnfs/RNFSMan
        outputStream.close();
  
        promise.resolve(null);
-@@ -362,6 +383,29 @@ public class RNFSManager extends ReactContextBaseJavaModule {
+@@ -362,6 +383,27 @@ public class RNFSManager extends ReactContextBaseJavaModule {
      try {
        final File inFile = new File(filepath);
  
 +      // Valu Wallet: moveFile(from, to, {sync: true}) is one rename (a failed rename rejects, never
 +      // a copy), then an fsync of the directory of the target before the promise resolves, so a
-+      // power loss cannot roll the rename back. android.system.Os: API 21+.
++      // power loss cannot roll the rename back. A failed sync (EINVAL too) rejects: the rename is
++      // then done but not proven durable. android.system.Os: API 21+.
 +      if (options != null && options.hasKey("sync") && options.getBoolean("sync")) {
 +        File outFile = new File(destPath).getAbsoluteFile();
 +        Os.rename(inFile.getAbsolutePath(), outFile.getPath());
 +        FileDescriptor directory = Os.open(outFile.getParent(), OsConstants.O_RDONLY, 0);
 +        try {
 +          Os.fsync(directory);
-+        } catch (ErrnoException syncError) {
-+          // EINVAL: this file system cannot sync a directory (SQLite also goes on then).
-+          if (syncError.errno != OsConstants.EINVAL) throw syncError;
 +        } finally {
 +          try {
 +            Os.close(directory);

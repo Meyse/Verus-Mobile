@@ -130,7 +130,7 @@ describe('B: durable write order', () => {
     }
     // Round 3: the rename is the synced move of the patch (rename only, then the directory sync).
     expect(files.moves).toEqual([[TEMP, LIVE, {sync: true}]]);
-    expect(ops.indexOf('syncDir', renamed)).toBe(-1);
+    expect(ops.filter(op => op.startsWith('syncDir'))).toEqual([`syncDir ${RNFS.DocumentDirectoryPath}`]);
     expect(ops[renamed + 1]).toBe(`syncDir ${RNFS.DocumentDirectoryPath}`);
   });
 
@@ -990,6 +990,32 @@ describe('Round 3: the rename of a save survives a power loss', () => {
     expect(await passwordOfAccount('Main wallet')).toBe(P1);
     expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
   });
+
+  // The directory sync fails after the rename: the new file is live but not durable, and the save
+  // rejects. Once: the rollback writes the old file back, synced. Always: the prepared journal stays.
+  for (const failures of ['once', 'always']) {
+    it(`android: a directory sync that fails ${failures} in a password change: after a power loss and restart the old password opens everything`, async () => {
+      setOS('android');
+      const files = await twoAccountsWithCredentials();
+      let count = 0;
+      files.step = async op => {
+        if (op === 'syncDir' && (failures === 'always' || count++ === 0)) throw new Error('fsync failed: EIO (I/O error)');
+      };
+
+      expect(await resetPasswordForAllAccounts(hashOf('Main wallet'), P2, P1)).toBeFalsy();
+      files.step = null;
+      const journal = await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY);
+      if (failures === 'once') expect(journal).toBeNull();
+      else expect(JSON.parse(journal).phase).toBe('prepared');
+      files.powerLoss();
+      await recoverPasswordMigration();
+
+      expect(await SecureStorage.getItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY)).toBeNull();
+      expect(await passwordOfAccount('Main wallet')).toBe(P1);
+      expect(await credentialOfMain(P1)).toEqual(CREDENTIAL);
+      expect(await entryOf('Daily')).toEqual({claim: 'of Daily'});
+    });
+  }
 
   it('ios: the move takes no options (the patch is Android only)', async () => {
     setOS('ios');
