@@ -10,6 +10,10 @@ import store from '../../../store'
 import {AUTHENTICATE_USER} from '../../constants/storeType'
 import {SecureStorage} from '../../keychain/secureStore'
 import {USER_DATA_STORAGE_INTERNAL_KEY} from '../../../../env/index'
+import {installMemoryFiles} from '../../../tests/helpers/accountFixtures'
+
+// The attestation file (password changes and new accounts touch it): an in-memory file system.
+beforeEach(() => installMemoryFiles())
 
 describe('Authentication data storage and retrieval', () => {
   it('can store user with both dlight and electrum seeds', () => {

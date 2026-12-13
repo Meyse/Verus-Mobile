@@ -90,6 +90,17 @@ describe('Receive Credential sheet', () => {
     expect(Object.values(entry)[0]).toMatchObject({signer: 'test1.antafri.VRSCTEST@', signerID: 'i3ZLu4jgD78KBQnPdncBzRJh326GVMjmFC'});
   });
 
+  it('shows the text of the credentials file error when the save cannot read the file', async () => {
+    mockSave.mockRejectedValueOnce(Object.assign(new Error('The credentials file could not be read'), {code: 'ATTESTATION_READ_ERROR'}));
+    const tree = await open('gym-membership-none');
+    await act(async () => {
+      find(tree, 'receive-accept').props.onPress();
+    });
+    const shown = JSON.stringify(tree.toJSON());
+    expect(shown).toContain('The credentials file could not be read');
+    expect(shown).not.toContain('The wallet could not save it. Try again.');
+  });
+
   // Small phones (360 x 640): the issuer verdict and a refusal show above the card, so they are seen
   // before Accept without scrolling.
   it('shows the issuer line and a refusal above the card', async () => {
