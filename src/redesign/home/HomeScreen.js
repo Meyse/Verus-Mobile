@@ -204,8 +204,8 @@ export default function HomeScreen({navigation}) {
         {backupCard ? (
           <HomeCard
             icon="shieldAlertYellow"
-            title="Back up your wallet"
-            body="You have funds in this wallet. If you lose this phone, you need a backup to get them back."
+            title="Your funds have no backup"
+            body="If you lose this phone, you lose your funds."
             button="Back up now"
             onPress={openBackup}
             testID="home-backup-card"
@@ -287,7 +287,7 @@ export default function HomeScreen({navigation}) {
         onDismiss={() => fundsNext.dismissed('funds')}
         icon={<Icon name="shieldAlert" />}
         title="You received funds"
-        body="Back up your wallet now. If you lose this phone, you need a backup to get your funds back."
+        body="Back up your wallet now. If you lose this phone, you lose your funds."
         testID="home-funds-sheet"
         buttons={[
           {label: 'Back up now', variant: 'accent', onPress: openBackup, testID: 'home-funds-backup'},
