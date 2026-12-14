@@ -3,7 +3,8 @@
 // path goes on to Create password, as the other lanes. A failed tag check is "not correct"; a file
 // that does not open for another reason is damaged, or from a newer app.
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar, useFocusOnArrival} from '../../components/Layout';
 import Icon from '../../components/Icon';
@@ -16,6 +17,7 @@ import {backupDateText, openCloudBackup} from '../../../utils/cloudBackup/cloudB
 import {cloudErrorKind} from '../../../utils/cloudBackup/cloudErrors';
 import {cloudCopy} from '../../cloud/useCloudStore';
 import {useOnboarding} from '../OnboardingContext';
+import {RIPPLE_ICON} from '../../components/press';
 
 const PASSWORD_PROPS = Platform.select({
   ios: {textContentType: 'oneTimeCode', spellCheck: false, autoCorrect: false},
@@ -115,10 +117,11 @@ export default function ImportCloud({navigation}) {
             body={copy.unlockBody(backupDateText(found?.createdAt), found?.name)}
           />
           <View style={styles.group}>
+            <Text style={[type.bodyStrong, styles.label]}>Backup password</Text>
             <View
               style={[
                 styles.field,
-                {borderColor: error === 'wrong' ? colors.error : focused ? colors.accent : colors.border},
+                {borderColor: error === 'wrong' ? colors.error : focused ? colors.accent : colors.borderField},
               ]}>
               <TextInput
                 ref={input}
@@ -144,13 +147,14 @@ export default function ImportCloud({navigation}) {
               />
               <Pressable
                 onPress={() => setVisible(v => !v)}
-                hitSlop={12}
+                hitSlop={14}
+                android_ripple={RIPPLE_ICON}
                 accessibilityRole="button"
                 accessibilityLabel={visible ? 'Hide password' : 'Show password'}>
                 <Icon name="eye" />
               </Pressable>
             </View>
-            <ErrorText>{message}</ErrorText>
+            <ErrorText reveal>{message}</ErrorText>
             {opening ? <Text style={[type.body, styles.note]}>Unlocking the backup.</Text> : null}
           </View>
         </View>
@@ -162,6 +166,7 @@ export default function ImportCloud({navigation}) {
 const styles = StyleSheet.create({
   content: {gap: 24},
   group: {gap: 8},
+  label: {color: colors.textSecondary},
   field: {
     flexDirection: 'row',
     alignItems: 'center',

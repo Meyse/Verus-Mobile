@@ -10,10 +10,9 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
+import {Text, TextInput} from '../components/Text';
 import {useSelector, useStore} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import Sheet, {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';
@@ -141,6 +140,8 @@ function OtherPasswordSheet({request, visible, onDismiss, onDone}) {
       onClose={() => !busy && onDone(null)}
       grabber
       swipe={!busy}
+      // Android: drawn by the app, so no drag closes it while the password is checked.
+      holdsAction
       icon={<Icon name="lock48" />}
       title={request ? `Enter the password of ${request.name}` : ''}
       body="This account still has its own password from the old wallet. Enter it once. After that, your wallet password opens it."
@@ -150,6 +151,7 @@ function OtherPasswordSheet({request, visible, onDismiss, onDone}) {
         {label: 'Cancel', onPress: () => onDone(null), testID: 'account-other-password-cancel'},
       ]}>
       <View style={{gap: 8}}>
+        <Text style={[type.bodyStrong, {color: colors.textSecondary}]}>Password</Text>
         <View style={[styles.field, {borderColor: error ? colors.error : colors.text}]}>
           <TextInput
             value={value}
@@ -505,6 +507,8 @@ const styles = StyleSheet.create({
   buttons: {gap: 8},
   itemRow: {backgroundColor: 'transparent'},
   opening: {flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, backgroundColor: colors.openingBackdrop},
-  field: {paddingVertical: 16, paddingHorizontal: 20, borderRadius: 30, borderWidth: 1, backgroundColor: '#0000000F'},
-  input: {color: colors.text, padding: 0, lineHeight: 18, height: 18},
+  // The input fills the field (52 high, grows with the system text size), so a tap anywhere on the
+  // pill focuses it and large text is not cut (accessibility rules 4 and 6).
+  field: {minHeight: 52, justifyContent: 'center', paddingHorizontal: 20, borderRadius: 30, borderWidth: 1, backgroundColor: '#0000000F'},
+  input: {minHeight: 50, color: colors.text, padding: 0, lineHeight: 18},
 });

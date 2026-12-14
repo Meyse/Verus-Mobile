@@ -16,17 +16,16 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
+import {Text, TextInput} from '../components/Text';
 import {useDispatch, useSelector} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import {setSuppressUnlockAutoBiometrics} from '../../actions/actionCreators';
-import {getSupportedBiometryType} from '../../utils/keychain/keychain';
 import {getUnlockBiometricPassword} from '../../utils/keychain/biometrics';
 import {isBiometricPasswordNotFoundError} from '../../utils/keychain/keychain';
 import {
+  accountsWithOwnPassword,
   adoptUnlockPassword,
   clearUnlockNotice,
   isWrongPasswordError,
@@ -37,13 +36,16 @@ import {
 import {unlockPromptText} from '../accounts/accountList';
 import OnboardingBackground, {useBackgroundControls} from '../components/OnboardingBackground';
 import {BackdropSourceContext} from '../components/Sheet';
+import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import ValuButton, {TextLink} from '../components/ValuButton';
 import {ErrorText, useBottomGap, useColumnWidth, useTopBarTop} from '../components/Layout';
 import Icon from '../components/Icon';
 import {biometryName} from '../logic/biometry';
+import {clearKept, refreshBiometry, scheduleKeptRead} from '../logic/biometryCache';
 import {setRedesignEnabled} from '../state/redesignState';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors, type} from '../theme/tokens';
+import {RIPPLE_ICON} from '../components/press';
 
 const PROMPT = 'Authenticate to unlock Valu Wallet';
 
@@ -106,7 +108,8 @@ export default function ReturningUser({navigation}) {
 
   useEffect(() => {
     background.fadeTo(1, 900);
-    getSupportedBiometryType()
+    // Also fills the biometry cache (logic/biometryCache.js) for the Account tab and Security.
+    refreshBiometry()
       .then(setBiometry)
       .catch(() => setBiometry({biometry: false}));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -126,6 +129,10 @@ export default function ReturningUser({navigation}) {
         const opened = await unlockWithPassword(account.accountHash, key, {typed: !fromBiometrics});
         dispatch(setSuppressUnlockAutoBiometrics(false));
         clearUnlockNotice();
+        // Fills the cache of "which accounts keep their own password" for the Security screen. Only
+        // scheduled (after Home's first frames), never awaited: the read is slow.
+        clearKept();
+        scheduleKeptRead((accounts ?? []).map(a => a.accountHash).join(','), accountsWithOwnPassword);
         // The same rule for the account that opened: a typed password that opened an account with
         // Face ID on, after Face ID gave a wrong password, becomes the one entry.
         if (!fromBiometrics && bioStale.current && opened.biometry) {
@@ -147,7 +154,7 @@ export default function ReturningUser({navigation}) {
         setBusy(false);
       }
     },
-    [account, dispatch],
+    [account, accounts, dispatch],
   );
 
   const canBio = !!account?.biometry && !!biometry?.biometry;
@@ -183,6 +190,9 @@ export default function ReturningUser({navigation}) {
     if (canBio && !suppressAuto) unlockWithBiometrics();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account?.accountHash, canBio]);
+
+  // iOS: the dark system style (dark keyboard and system parts on this dark screen).
+  useDarkSystemStyle();
 
   return (
     <BackdropSourceContext.Provider value={root}>
@@ -235,7 +245,8 @@ export default function ReturningUser({navigation}) {
                   />
                   <Pressable
                     onPress={() => setVisible(v => !v)}
-                    hitSlop={12}
+                    hitSlop={14}
+                    android_ripple={RIPPLE_ICON}
                     accessibilityRole="button"
                     accessibilityLabel={visible ? 'Hide password' : 'Show password'}
                     testID="unlock-password-visibility">
@@ -282,12 +293,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 16,
+    minHeight: 52,
     paddingLeft: 20,
     paddingRight: 16,
     borderRadius: 30,
     borderWidth: 1,
     backgroundColor: '#0000000F',
   },
-  input: {flex: 1, color: colors.text, padding: 0, lineHeight: 18, height: 18},
+  // The input fills the field (52 high, grows with the system text size), so a tap anywhere on the
+  // pill focuses it and large text is not cut (accessibility rules 4 and 6).
+  input: {flex: 1, alignSelf: 'stretch', minHeight: 50, color: colors.text, padding: 0, lineHeight: 18},
 });

@@ -5,7 +5,8 @@ import {act, create} from 'react-test-renderer';
 
 const mockState = {attestation: {}, authentication: {signedIn: true}};
 let mockFinish;
-jest.mock('react-redux', () => ({useSelector: fn => fn(mockState)}));
+const mockStore = {getState: () => mockState, subscribe: () => () => {}};
+jest.mock('react-redux', () => ({useSelector: fn => fn(mockState), useStore: () => mockStore}));
 jest.mock('../../../utils/auth/authBox', () => ({
   requestAttestationData: () => new Promise(resolve => (mockFinish = resolve)),
 }));
@@ -96,4 +97,116 @@ it('names a share Signed when the request gave no response address, Shared when 
   expect(seen.rows.map(r => [r.title, r.body]).sort()).toEqual([['Bar', 'Shared'], ['Gym', 'Signed']]);
   await act(async () => clearRequests());
   await act(async () => tree.unmount());
+});
+
+it('a sheet that opens after the read shows the cards in its first frame, but not in a new session', async () => {
+  const {useStoredCredentials} = require('../useStoredCredentials');
+  const {decodeHostedPacket, hostedBytes} = require('../credentialOffer');
+  const {buildStoreEntry} = require('../credentialStore');
+  const {describeCredential} = require('../credentialFormat');
+  const f = require('./fixtures/humanpass-none.json');
+  const {mmrDescriptor, signatureData} = decodeHostedPacket(hostedBytes(f.dataHex));
+  const store = buildStoreEntry({mmrDescriptor, signatureData, card: describeCredential(mmrDescriptor), recipientId: f.recipient});
+  const firstRender = {};
+  function Opened({name}) {
+    const stored = useStoredCredentials();
+    if (!firstRender[name]) firstRender[name] = {loaded: stored.loaded, count: stored.items.length};
+    return null;
+  }
+  mockState.attestation = {[ATTESTATIONS_PROVISIONED]: 'encrypted-home'};
+  await act(async () => {
+    create(<Opened name="home" />);
+  });
+  await act(async () => mockFinish(store));
+  // Home read the store. The credential view opens later: its first render already has the card.
+  await act(async () => {
+    create(<Opened name="sheet" />);
+  });
+  expect(firstRender.home).toEqual({loaded: false, count: 0});
+  expect(firstRender.sheet).toEqual({loaded: true, count: 1});
+  // After a lock and a new unlock (a new session), nothing of the old read shows.
+  mockState.authentication = {...mockState.authentication, sessionEpoch: 1};
+  await act(async () => {
+    create(<Opened name="nextSession" />);
+  });
+  expect(firstRender.nextSession).toEqual({loaded: false, count: 0});
+  mockState.authentication = {signedIn: true};
+});
+
+describe('the last read kept for a sheet that opens later', () => {
+  const {decodeHostedPacket, hostedBytes} = require('../credentialOffer');
+  const {buildStoreEntry} = require('../credentialStore');
+  const {describeCredential} = require('../credentialFormat');
+  const storeOf = name => {
+    const f = require(`./fixtures/${name}.json`);
+    const {mmrDescriptor, signatureData} = decodeHostedPacket(hostedBytes(f.dataHex));
+    const card = describeCredential(mmrDescriptor);
+    return {card, store: buildStoreEntry({mmrDescriptor, signatureData, card, recipientId: f.recipient})};
+  };
+  let stored;
+  function Opened() {
+    stored = useStoredCredentials();
+    return null;
+  }
+  const {useStoredCredentials} = require('../useStoredCredentials');
+  const authBox = require('../../../utils/auth/authBox');
+  afterEach(() => {
+    mockState.authentication = {signedIn: true};
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it('does not decrypt the store a second time for the sheet', async () => {
+    const {store} = storeOf('humanpass-none');
+    const read = jest.spyOn(authBox, 'requestAttestationData');
+    mockState.attestation = {[ATTESTATIONS_PROVISIONED]: 'encrypted-count'};
+    await act(async () => {
+      create(<Opened />);
+    });
+    await act(async () => mockFinish(store));
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      create(<Opened />);
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(stored.items).toHaveLength(1);
+  });
+
+  it('keeps nothing of a read that ends after the wallet locked', async () => {
+    const {store} = storeOf('humanpass-none');
+    mockState.attestation = {[ATTESTATIONS_PROVISIONED]: 'encrypted-lock'};
+    await act(async () => {
+      create(<Opened />);
+    });
+    // The wallet locks while the read waits for the keychain; then the read ends.
+    mockState.authentication = {signedIn: false};
+    await act(async () => mockFinish(store));
+    mockState.authentication = {signedIn: true};
+    await act(async () => {
+      create(<Opened />);
+    });
+    expect(stored.loaded).toBe(false);
+    expect(stored.items).toEqual([]);
+  });
+
+  it('shows a card that expired after the read as expired in the sheet', async () => {
+    const {card, store} = storeOf('gym-membership-none');
+    const expiry = card.expiryDate.getTime();
+    const DAY = 24 * 60 * 60 * 1000;
+    // Fake only the clock: the reads still end through real promises.
+    const fakeOnlyDate = {doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame', 'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout']};
+    jest.useFakeTimers({...fakeOnlyDate, now: expiry - DAY});
+    mockState.attestation = {[ATTESTATIONS_PROVISIONED]: 'encrypted-expiry'};
+    await act(async () => {
+      create(<Opened />);
+    });
+    await act(async () => mockFinish(store));
+    expect(stored.items[0].expired).toBe(false);
+    jest.setSystemTime(expiry + DAY);
+    await act(async () => {
+      create(<Opened />);
+    });
+    expect(stored.loaded).toBe(true);
+    expect(stored.items[0].expired).toBe(true);
+  });
 });

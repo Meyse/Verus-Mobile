@@ -1,11 +1,14 @@
 // Parts shared by the three Money screens (approved Money mockup, Figma "Screens V3").
-import React, {useMemo, useRef, useState} from 'react';
-import {PanResponder, Pressable, StyleSheet, Text, View} from 'react-native';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {PanResponder, Pressable, StyleSheet, View} from 'react-native';
+import {Text, useStacked} from '../components/Text';
 import Svg, {Defs, LinearGradient, Rect, Stop, SvgXml} from 'react-native-svg';
 import {getSimpleLogo} from '../../utils/CoinData/Graphics';
 import {assetPresentation} from '../logic/assetPresentation';
 import {colors, fonts, type} from '../theme/tokens';
 import {BAR_COUNT, BAR_MAX, CHART_RANGES} from './moneyLogic';
+import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
+import {COPIED_ICON, COPY_ICON} from '../components/CopyButton';
 
 // ---------- icons (mockup source; Figma "Screens V3") ----------
 const ROUND = 'stroke-linecap="round" stroke-linejoin="round" stroke="white"';
@@ -57,10 +60,20 @@ export const MONEY_ICONS = {
   txFee:
     '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="6.5" stroke="white" stroke-width="1.5"/><path d="M10 6.5v4l2.5 1.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   // "Copy address" (Figma: two overlapping rounded squares) and its "Copied" state.
-  copy:
-    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="9.5" height="9.5" rx="2" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 7V5.5C13 4.4 12.1 3.5 11 3.5H5.5C4.4 3.5 3.5 4.4 3.5 5.5V11C3.5 12.1 4.4 13 5.5 13H7" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  copied:
-    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.5 10.5L8 14L15.5 6.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  copy: COPY_ICON,
+  copied: COPIED_ICON,
+  // "View in explorer": the link leaves the app (a box with an arrow out of its corner). Link blue, as
+  // the label of its action row.
+  external:
+    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8.5 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h8a1.5 1.5 0 0 0 1.5-1.5v-2.5M11.5 4.5h4v4M15.5 4.5L9.5 10.5" stroke="#6DB4FF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // Status of a transaction (16 x 16): confirmed (green check), pending (yellow clock).
+  statusOk:
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3.5 8.5l3 3 6-6.5" stroke="#90F993" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  statusPending:
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.75" stroke="#FFD56F" stroke-width="1.5"/><path d="M8 5v3.25l2 1.25" stroke="#FFD56F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // Action row chevron (20 x 20).
+  actionChevron:
+    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 5l5 5-5 5" stroke="#EBEBEB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   chevronDown:
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3.5 6L8 10.5 12.5 6" stroke="#EBEBEB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   history:
@@ -189,7 +202,8 @@ function CardShell({onPress, style, testID, label, children}) {
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
-      style={({pressed}) => [style, pressed && styles.pressed]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, style, pressedStyle(pressed, styles.pressed)]}>
       {children}
     </Pressable>
   );
@@ -216,6 +230,8 @@ export function ActionTile({kind, onPress, testID}) {
   return (
     <CardShell onPress={onPress} style={[styles.card, styles.tile]} testID={testID} label={action.title}>
       <Disc action={action} />
+      {/* a11y-reason: a one-word title that shrinks a little to fit its tile; at large text the
+          tiles take two columns (ActionRow), so it keeps its size there. */}
       <Text style={[styles.tileTitle, styles.white]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
         {action.title}
       </Text>
@@ -225,10 +241,12 @@ export function ActionTile({kind, onPress, testID}) {
 }
 
 // Money tab: two columns, 16 apart; cards of one row take the height of the taller one.
+// Large system text (components/Text.js, STACK_SCALE): one column, so a title keeps whole words.
 // handlers: {[kind]: onPress} for the cards that respond.
 export function ActionGrid({kinds, handlers = {}, testID}) {
+  const per = useStacked() ? 1 : 2;
   const rows = [];
-  for (let i = 0; i < kinds.length; i += 2) rows.push(kinds.slice(i, i + 2));
+  for (let i = 0; i < kinds.length; i += per) rows.push(kinds.slice(i, i + per));
   return (
     <View style={styles.grid} testID={testID}>
       {rows.map(row => (
@@ -238,7 +256,7 @@ export function ActionGrid({kinds, handlers = {}, testID}) {
               <ActionCard kind={kind} onPress={handlers[kind]} testID={testID ? `${testID}-${kind}` : undefined} />
             </View>
           ))}
-          {row.length === 1 ? <View style={styles.gridCell} /> : null}
+          {row.length < per ? <View style={styles.gridCell} /> : null}
         </View>
       ))}
     </View>
@@ -246,12 +264,30 @@ export function ActionGrid({kinds, handlers = {}, testID}) {
 }
 
 // Coin detail: every action on one row, in equal columns 8 apart (3 or 4 fit a 360 wide phone).
+// Large system text (components/Text.js, STACK_SCALE): two columns, rows 8 apart.
 export function ActionRow({kinds, handlers = {}, testID}) {
+  const stacked = useStacked();
+  const rows = [];
+  if (stacked) for (let i = 0; i < kinds.length; i += 2) rows.push(kinds.slice(i, i + 2));
+  else rows.push(kinds);
+  const cell = kind => (
+    <View key={kind} style={styles.gridCell}>
+      <ActionTile kind={kind} onPress={handlers[kind]} testID={testID ? `${testID}-${kind}` : undefined} />
+    </View>
+  );
+  if (!stacked) {
+    return (
+      <View style={styles.actionRow} testID={testID}>
+        {kinds.map(cell)}
+      </View>
+    );
+  }
   return (
-    <View style={styles.actionRow} testID={testID}>
-      {kinds.map(kind => (
-        <View key={kind} style={styles.gridCell}>
-          <ActionTile kind={kind} onPress={handlers[kind]} testID={testID ? `${testID}-${kind}` : undefined} />
+    <View style={styles.actionRows} testID={testID}>
+      {rows.map(row => (
+        <View key={row.join('-')} style={styles.actionRow}>
+          {row.map(cell)}
+          {row.length < 2 ? <View style={styles.gridCell} /> : null}
         </View>
       ))}
     </View>
@@ -278,6 +314,7 @@ export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount,
           </>
         )}
       </View>
+      {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
       <Text style={[type.display, styles.white]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} testID={testID ? `${testID}-amount` : undefined}>
         {amount}
       </Text>
@@ -288,13 +325,34 @@ export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount,
 
 // ---------- chart ----------
 // 24 bars, 8 wide, 114 high at most. series.values == null: the flat empty form (no scrub).
-export function BarChart({series, width, onScrub, testID, label}) {
+// describe(i, value): one point in words ("Mon 3:00 PM, $12.40"), for screen readers. The chart is
+// one adjustable element (accessibility rule 12, the touch scrub has a second way): its value is a
+// summary of the range (first, last, low, high); swipe up or down moves point by point.
+export function BarChart({series, width, onScrub, testID, label, describe}) {
   const step = (width - 8) / (BAR_COUNT - 1);
   const [selected, setSelected] = useState(-1);
   const scrubbable = series.values != null;
   const latest = useRef({series, step, onScrub, scrubbable});
   latest.current = {series, step, onScrub, scrubbable};
   const current = useRef(-1);
+  // The point the screen reader is on (-1: the summary). New values (a new range) start at the
+  // summary; a parent render with the same values keeps the point.
+  const [spoken, setSpoken] = useState(-1);
+  const values = scrubbable ? series.values : null;
+  const valuesKey = values ? values.join(',') : '';
+  useEffect(() => setSpoken(-1), [valuesKey]);
+  const say = i => (describe ? describe(i, values[i]) : String(values[i]));
+  let summary;
+  if (values?.length) {
+    const low = values.indexOf(Math.min(...values));
+    const high = values.indexOf(Math.max(...values));
+    summary = `From ${say(0)}, to ${say(values.length - 1)}. Low ${say(low)}. High ${say(high)}`;
+  }
+  const onAction = e => {
+    const last = values.length - 1;
+    const later = e.nativeEvent.actionName === 'increment';
+    setSpoken(i => (i < 0 ? (later ? 0 : last) : Math.max(0, Math.min(last, i + (later ? 1 : -1)))));
+  };
 
   const responder = useMemo(() => {
     const select = x => {
@@ -327,7 +385,10 @@ export function BarChart({series, width, onScrub, testID, label}) {
       testID={testID}
       accessible
       accessibilityLabel={label}
-      accessibilityValue={scrubbable ? undefined : {text: 'No balance history'}}
+      accessibilityRole={scrubbable ? 'adjustable' : undefined}
+      accessibilityValue={{text: !scrubbable ? 'No balance history' : spoken >= 0 ? say(spoken) : summary}}
+      accessibilityActions={scrubbable ? [{name: 'increment'}, {name: 'decrement'}] : undefined}
+      onAccessibilityAction={scrubbable ? onAction : undefined}
       {...(scrubbable ? responder.panHandlers : null)}>
       {series.heights.map((h, i) => (
         <View
@@ -347,13 +408,15 @@ export function RangeRow({value, onChange, testID}) {
         const on = r === value;
         return (
           <Pressable
+            hitSlop={{top: 2, bottom: 2}}
             key={r}
             onPress={() => onChange(r)}
             accessibilityRole="radio"
-            accessibilityState={{selected: on}}
+            accessibilityState={{checked: on}}
             testID={testID ? `${testID}-${r}` : undefined}
-            style={styles.range}>
-            <Text style={[type.caption, styles.rangeText, on && {color: colors.accent}]}>{r}</Text>
+            android_ripple={RIPPLE}
+            style={[rippleClip, styles.range]}>
+            <Text style={[type.caption, styles.rangeText, on && styles.rangeOn]}>{r}</Text>
           </Pressable>
         );
       })}
@@ -387,6 +450,7 @@ const styles = StyleSheet.create({
   tileTitle: {fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: 'center', alignSelf: 'stretch'},
   grid: {gap: 16},
   actionRow: {flexDirection: 'row', gap: 8},
+  actionRows: {gap: 8},
   gridRow: {flexDirection: 'row', gap: 16},
   gridCell: {flex: 1},
   balance: {alignItems: 'center', gap: 12, paddingVertical: 24},
@@ -394,7 +458,10 @@ const styles = StyleSheet.create({
   chart: {height: BAR_MAX, alignSelf: 'center'},
   bar: {position: 'absolute', bottom: 0, width: 8, borderRadius: 2, backgroundColor: colors.surfaceRaised},
   barSelected: {backgroundColor: colors.primary},
-  ranges: {flexDirection: 'row', justifyContent: 'center'},
-  range: {width: 57, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12},
+  // The ranges grow with the system text size and wrap to a second line (accessibility rule 6).
+  ranges: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center'},
+  range: {minWidth: 57, minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 12},
   rangeText: {fontFamily: fonts.semibold, color: colors.textSecondary},
+  // The selected range: the accent colour and an underline, a second sign (accessibility rule 3).
+  rangeOn: {color: colors.accent, textDecorationLine: 'underline'},
 });

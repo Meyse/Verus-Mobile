@@ -6,19 +6,23 @@
 // "Import phrase", with the same two small tiles.
 // The tiles are shared with the backup sheet (BackupWaySheet).
 import React from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
+import {Text, useStacked} from '../../components/Text';
 import {SheetFrame} from '../../components/Sheet';
 import Icon from '../../components/Icon';
 import {colors, radius, type} from '../../theme/tokens';
+import {RIPPLE, RIPPLE_ON_LIGHT, pressedStyle, rippleClip} from '../../components/press';
 
 export function SmallTile({icon, label, onPress, testID}) {
+  const stacked = useStacked();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={label}
       testID={testID}
-      style={({pressed}) => [styles.small, pressed && styles.smallPressed]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.small, stacked && styles.smallStacked, pressedStyle(pressed, styles.smallPressed)]}>
       <Icon name={icon} />
       <Text style={[type.label, styles.smallLabel]}>{label}</Text>
     </Pressable>
@@ -35,7 +39,8 @@ export function BigTile({icon, title, body, onPress, testID, pending = false}) {
       accessibilityLabel={`${title}. ${body}`}
       accessibilityState={{busy: pending}}
       testID={testID}
-      style={({pressed}) => [styles.big, (pressed || pending) && styles.bigPressed]}>
+      android_ripple={RIPPLE_ON_LIGHT}
+      style={({pressed}) => [rippleClip, styles.big, pending && styles.bigPressed, pressedStyle(pressed, styles.bigPressed)]}>
       <View style={styles.bigTop}>
         <Icon name={icon} />
         {pending ? <ActivityIndicator color={colors.textOnPrimary} testID={`${testID}-pending`} /> : <Icon name="chevronDark" />}
@@ -56,7 +61,8 @@ export function RowTile({icon, title, body, onPress, testID}) {
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${body}`}
       testID={testID}
-      style={({pressed}) => [styles.rowTile, pressed && styles.smallPressed]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.rowTile, pressedStyle(pressed, styles.smallPressed)]}>
       <Icon name={icon} />
       <View style={styles.rowTexts}>
         <Text style={[type.label, styles.smallLabel]}>{title}</Text>
@@ -64,6 +70,13 @@ export function RowTile({icon, title, body, onPress, testID}) {
       </View>
     </Pressable>
   );
+}
+
+// The two small tiles side by side. Large system text (components/Text.js, STACK_SCALE): one above
+// the other, so a label keeps whole words (accessibility rule 6).
+export function SmallTileRow({children}) {
+  const stacked = useStacked();
+  return <View style={[sheetStyles.row, stacked && styles.rowStacked]}>{children}</View>;
 }
 
 // cloud: null for the sheet without cloud, else {title, body} of the cloud tile.
@@ -96,10 +109,10 @@ export default function ImportWaySheet({visible, onClose, onChoose, cloud = null
           testID="import-way-phrase"
         />
       )}
-      <View style={styles.row}>
+      <SmallTileRow>
         <SmallTile icon="wayQr" label="Scan QR" onPress={() => onChoose('qr')} testID="import-way-qr" />
         <SmallTile icon="wayNfc" label="From NFC chip" onPress={() => onChoose('nfc')} testID="import-way-nfc" />
-      </View>
+      </SmallTileRow>
     </SheetFrame>
   );
 }
@@ -112,7 +125,7 @@ export const sheetStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   card: sheetStyles.card,
   big: {
-    height: 124,
+    minHeight: 124,
     padding: 16,
     borderRadius: radius.md,
     backgroundColor: colors.primary,
@@ -123,10 +136,10 @@ const styles = StyleSheet.create({
   bigTexts: {gap: 4},
   bigTitle: {color: colors.textOnPrimary},
   bigBody: {color: '#525252'},
-  row: sheetStyles.row,
+  rowStacked: {flexDirection: 'column'},
   small: {
     flex: 1,
-    height: 104,
+    minHeight: 104,
     padding: 16,
     borderRadius: radius.md,
     backgroundColor: '#FFFFFF0A',
@@ -134,10 +147,12 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
     justifyContent: 'space-between',
   },
+  // Stacked: the tile takes the height of its content, not a share of the row.
+  smallStacked: {flexGrow: 0, flexShrink: 0, flexBasis: 'auto'},
   smallPressed: {backgroundColor: '#FFFFFF14'},
   smallLabel: {color: colors.text},
   rowTile: {
-    height: 72,
+    minHeight: 72,
     padding: 16,
     flexDirection: 'row',
     alignItems: 'center',
@@ -147,6 +162,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderSubtle,
   },
-  rowTexts: {gap: 2},
+  rowTexts: {gap: 2, flexShrink: 1},
   rowBody: {color: '#EBEBEB'},
 });

@@ -2,15 +2,16 @@
 // Add account", draft 2026-12-08). The pill opens "Select account". The Settings rows live here
 // (Max, 2026-12-08): Recovery, Security, Lock wallet, Old wallet UI. Remove account: the open
 // account only, never the last one ("Only account").
-import React, {useCallback, useEffect, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import React, {useCallback, useState} from 'react';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useSelector} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import Icon from '../components/Icon';
-import {getSupportedBiometryType} from '../../utils/keychain/keychain';
 import {biometryName} from '../logic/biometry';
+import {useBiometry} from '../logic/biometryCache';
 import {setRedesignEnabled} from '../state/redesignState';
 import {TAB_BAR_CLEARANCE} from '../home/tabBarMetrics';
 import {DebugRows} from '../home/SettingsScreen';
@@ -19,6 +20,7 @@ import {AccountTile, GradientOutline, useShownAccountName} from './AccountUi';
 import {accountInitial} from './accountList';
 import {lockWallet} from './accountActions';
 import {useAccounts} from './AccountsContext';
+import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
 
 const DEV = typeof __DEV__ !== 'undefined' && __DEV__;
 
@@ -30,7 +32,10 @@ function Row({title, value, valueIcon, valueColor, chevron = true, onPress, disa
       accessibilityLabel={[title, value].filter(Boolean).join(', ')}
       accessibilityState={{disabled: !!disabled, busy: !!busy}}
       testID={testID}
-      style={({pressed}) => [styles.row, pressed && !disabled && styles.pressed]}>
+      android_ripple={disabled || busy ? undefined : RIPPLE}
+      style={({pressed}) => [rippleClip, styles.row, !disabled && pressedStyle(pressed, styles.pressed)]}>
+      {/* a11y-reason: a disabled row (an inactive control, WCAG 1.4.3 exception) is dimmed to 40 %;
+          screen readers read its state "dimmed". */}
       <Text style={[type.label, {color: danger ? colors.error : colors.text}, disabled && styles.dim]} numberOfLines={1}>
         {title}
       </Text>
@@ -56,14 +61,9 @@ export default function AccountTab({navigation}) {
   const open = useSelector(state => state.authentication.activeAccount);
   const accounts = useObjectSelector(state => state.authentication.accounts) ?? [];
   const record = accounts.find(a => a.accountHash === open?.accountHash);
-  const [biometry, setBiometry] = useState(null);
+  // The cached OS answer (logic/biometryCache.js): the Security row's state is in the first frame.
+  const biometry = useBiometry(navigation);
   const [locking, setLocking] = useState(false);
-
-  useEffect(() => {
-    getSupportedBiometryType()
-      .then(setBiometry)
-      .catch(() => setBiometry({biometry: false}));
-  }, []);
 
   const refreshBackups = ctx?.refreshBackups;
   useFocusEffect(
@@ -97,11 +97,13 @@ export default function AccountTab({navigation}) {
         <View style={styles.head}>
           <AccountTile initial={accountInitial(name)} size={124} />
           <Pressable
+            hitSlop={4}
             onPress={() => ctx?.openSelect()}
             accessibilityRole="button"
             accessibilityLabel={`Account ${name}. Select account`}
             testID="account-pill"
-            style={({pressed}) => [styles.pill, pressed && styles.pressed]}>
+            android_ripple={RIPPLE}
+            style={({pressed}) => [rippleClip, styles.pill, pressedStyle(pressed, styles.pressed)]}>
             <Text style={[type.bodyStrong, {color: colors.text}]} numberOfLines={1}>
               {name}
             </Text>
@@ -165,14 +167,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 40,
+    minHeight: 40,
     paddingHorizontal: 18,
     borderRadius: 20,
     backgroundColor: colors.surfaceCard,
     maxWidth: 280,
   },
   card: {backgroundColor: colors.surfaceCard, borderRadius: 24, paddingHorizontal: 16},
-  row: {minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
+  // At a large system text size the value wraps under the title (accessibility rule 6).
+  // alignContent: a wrapping row puts its lines at the top of the minimum height; centred, one line
+  // sits in the middle of the 56 row as before.
+  row: {minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4, paddingVertical: 8},
   value: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1},
   divider: {height: 1, backgroundColor: colors.borderSubtle},
   dim: {opacity: 0.4},

@@ -2,13 +2,20 @@
 // (issuer, what it is, time, Dismiss and See more), the "Requests & Credentials" empty state, and
 // the activity rows of accepted credentials and passes.
 import React from 'react';
-import {Image, StyleSheet, Text, View} from 'react-native';
+import {Image, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
+import {SvgXml} from 'react-native-svg';
 import ValuButton from '../components/ValuButton';
 import {colors, radius, type} from '../theme/tokens';
 import {timeAgo} from '../state/welcomeState';
 import {closeRequest, useOpenRequests, useSharedActivity} from './credentialRequests';
 import {useStoredCredentials} from './useStoredCredentials';
 import {cardTextColour, NEUTRAL_CARD_COLOUR} from './credentialFormat';
+import {HOME_SVG} from '../home/homeArt';
+
+// The two buttons are 40 high (design): 4 above and below reach 48 (accessibility rule 4). Not to
+// the sides: the buttons are 8 apart.
+const BUTTON_SLOP = {top: 4, bottom: 4};
 
 const KIND_TAG = {offer: 'Credential', pass: 'Pass', credential: 'Credential', share: 'Request'};
 
@@ -19,10 +26,13 @@ export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo, logoImage}) 
   return (
     <View style={[styles.tile, {backgroundColor: colour}]}>
       {logoImage ? (
+        // Decorative: the row title names the card.
         <Image
           source={{uri: `data:${logoImage.mimetype};base64,${logoImage.base64}`}}
           style={[styles.tileImage, {tintColor: ink}]}
           accessibilityIgnoresInvertColors
+          accessibilityElementsHidden
+          importantForAccessibility="no"
         />
       ) : (
         <Text style={[type.labelSmall, {color: ink}]}>{logo || ''}</Text>
@@ -31,10 +41,17 @@ export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo, logoImage}) 
   );
 }
 
+// A short test id of a request: a hash of its whole text (two requests can end with the same bytes).
+export const requestTestId = hex => {
+  let h = 0;
+  for (let i = 0; i < hex.length; i++) h = (Math.imul(h, 31) + hex.charCodeAt(i)) >>> 0;
+  return `home-request-${h.toString(16).padStart(8, '0')}`;
+};
+
 function RequestCard({item, onOpen}) {
   const tag = KIND_TAG[item.kind] ?? 'Request';
   return (
-    <View style={styles.card} testID={`home-request-${item.hex.slice(-8)}`}>
+    <View style={styles.card} testID={requestTestId(item.hex)}>
       <View style={styles.cardRow}>
         <CredentialTile logo={(item.title || '').charAt(0).toUpperCase()} />
         <View style={styles.cardText}>
@@ -53,14 +70,16 @@ function RequestCard({item, onOpen}) {
         </View>
       </View>
       <View style={styles.buttons}>
-        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} testID="home-request-dismiss" />
-        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} testID="home-request-open" />
+        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-dismiss" />
+        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-open" />
       </View>
     </View>
   );
 }
 
-// Open requests, or the empty state when there are none (and no demo card takes the place).
+// Open requests, or the empty state when there are none. showEmpty: no other card is on Home, so
+// this area has the Figma height (header to "Activity") and Activity stays in place when a request
+// card takes the place of the empty state.
 export function HomeRequests({navigation, showEmpty}) {
   // Only checked requests: the sheet names them (issuer or requester, and the item) once the check
   // has passed. A request still being checked or refused has no title and is not shown.
@@ -68,18 +87,19 @@ export function HomeRequests({navigation, showEmpty}) {
   const open = item => navigation.navigate(item.route, {requestHex: item.hex});
   if (requests.length === 0) {
     return showEmpty ? (
-      <View style={styles.empty} testID="home-requests-empty">
-        <Text style={[type.titleSmall, styles.text, styles.center]} accessibilityRole="header">
+      <View style={[styles.area, styles.empty]} testID="home-requests-empty">
+        <SvgXml xml={HOME_SVG.requestsHero} />
+        <Text style={[type.titleSmall, styles.muted, styles.center]} accessibilityRole="header">
           Requests & Credentials
         </Text>
         <Text style={[type.body, styles.muted, styles.center]}>
-          New requests, credentials and passes show here for you to accept or decline.
+          All new requests, credentials & Passes will appear here for you to approve or deny.
         </Text>
       </View>
     ) : null;
   }
   return (
-    <View style={styles.list} testID="home-requests">
+    <View style={[styles.list, showEmpty && styles.area]} testID="home-requests">
       {requests.map(item => (
         <RequestCard key={item.hex} item={item} onOpen={open} />
       ))}
@@ -127,6 +147,9 @@ const styles = StyleSheet.create({
   cardText: {flex: 1, gap: 2},
   titleRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
   buttons: {flexDirection: 'row', gap: 8},
-  button: {flex: 1, height: 40, borderRadius: 20},
-  empty: {paddingHorizontal: 40, paddingTop: 80, paddingBottom: 40, gap: 12},
+  button: {flex: 1, minHeight: 40, borderRadius: 20},
+  // Figma Home 2078:34913: header bottom at 111, "Activity" at 486, with 32 above it in HomeScreen.
+  area: {minHeight: 343},
+  // Icon at top 221 (110 under the header), text column 323 wide on 393.
+  empty: {alignItems: 'center', paddingHorizontal: 35, paddingTop: 110, gap: 16},
 });

@@ -90,6 +90,39 @@ describe('Receive Credential sheet', () => {
     expect(Object.values(entry)[0]).toMatchObject({signer: 'test1.antafri.VRSCTEST@', signerID: 'i3ZLu4jgD78KBQnPdncBzRJh326GVMjmFC'});
   });
 
+  it('shows the text of the credentials file error when the save cannot read the file', async () => {
+    mockSave.mockRejectedValueOnce(Object.assign(new Error('The credentials file could not be read'), {code: 'ATTESTATION_READ_ERROR'}));
+    const tree = await open('gym-membership-none');
+    await act(async () => {
+      find(tree, 'receive-accept').props.onPress();
+    });
+    const shown = JSON.stringify(tree.toJSON());
+    expect(shown).toContain('The credentials file could not be read');
+    expect(shown).not.toContain('The wallet could not save it. Try again.');
+  });
+
+  // Small phones (360 x 640): the issuer verdict and a refusal show above the card, so they are seen
+  // before Accept without scrolling.
+  it('shows the issuer line and a refusal above the card', async () => {
+    const order = tree => {
+      const ids = [];
+      const walk = node => {
+        if (!node || typeof node !== 'object') return;
+        if (Array.isArray(node)) return node.forEach(walk);
+        if (node.props?.testID) ids.push(node.props.testID);
+        walk(node.children);
+      };
+      walk(tree.toJSON());
+      return ids;
+    };
+    const good = order(await open('gym-membership-none'));
+    expect(good.indexOf('receive-issuer')).toBeGreaterThan(-1);
+    expect(good.indexOf('receive-issuer')).toBeLessThan(good.indexOf('receive-card'));
+    const broken = order(await open('uk-driving-licence-broken-signature'));
+    expect(broken.indexOf('receive-refusal')).toBeGreaterThan(-1);
+    expect(broken.indexOf('receive-refusal')).toBeLessThan(broken.indexOf('receive-card'));
+  });
+
   it('shows the checked signer as the issuer, not the name inside the credential', async () => {
     const tree = await open('gym-membership-none');
     expect(JSON.stringify(tree.toJSON())).toContain('test1.antafri.VRSCTEST@');

@@ -1,0 +1,108 @@
+diff --git a/node_modules/react-native-vision-camera/ios/Core/CameraSession.swift b/node_modules/react-native-vision-camera/ios/Core/CameraSession.swift
+index 10b0f33..e3c547d 100644
+--- a/node_modules/react-native-vision-camera/ios/Core/CameraSession.swift
++++ b/node_modules/react-native-vision-camera/ios/Core/CameraSession.swift
+@@ -115,6 +115,10 @@ final class CameraSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
+ 
+     // Set up Camera (Video) Capture Session (on camera queue, acts like a lock)
+     CameraQueues.cameraQueue.async {
++      // Valu patch: a session that was shut down (its view unmounted) is never configured again.
++      if self.isShutDown {
++        return
++      }
+       // Let caller configure a new configuration for the Camera.
+       let config = CameraConfiguration(copyOf: self.configuration)
+       do {
+@@ -135,6 +139,7 @@ final class CameraSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
+         // If needed, configure the AVCaptureSession (inputs, outputs)
+         if difference.isSessionConfigurationDirty {
+           self.captureSession.beginConfiguration()
++          self.openConfigurations += 1
+ 
+           // 1. Update input device
+           if difference.inputChanged {
+@@ -193,6 +198,7 @@ final class CameraSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
+           // We commit the session config updates AFTER the device config,
+           // that way we can also batch those changes into one update instead of doing two updates.
+           self.captureSession.commitConfiguration()
++          self.openConfigurations -= 1
+         }
+ 
+         // 10. Start or stop the session if needed
+@@ -247,6 +253,27 @@ final class CameraSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
+     }
+   }
+ 
++  // Valu patch: state of the shut down, read and written only on the camera queue.
++  private var isShutDown = false
++  private var openConfigurations = 0
++
++  /**
++   Valu patch: stops the session on the camera queue for good (its view was unmounted), then calls
++   `done` on the camera queue. Configurations that failed between begin and commit are committed
++   first (each one): stopRunning() inside an open configuration raises an exception.
++   */
++  func shutdown(_ done: @escaping () -> Void) {
++    CameraQueues.cameraQueue.async {
++      self.isShutDown = true
++      while self.openConfigurations > 0 {
++        self.captureSession.commitConfiguration()
++        self.openConfigurations -= 1
++      }
++      self.captureSession.stopRunning()
++      done()
++    }
++  }
++
+   /**
+    Starts or stops the CaptureSession if needed (`isActive`)
+    */
+@@ -325,6 +352,10 @@ final class CameraSession: NSObject, AVCaptureVideoDataOutputSampleBufferDelegat
+     if shouldRestart {
+       // restart capture session after an error occured
+       CameraQueues.cameraQueue.async {
++        // Valu patch: no restart after the shut down.
++        if self.isShutDown {
++          return
++        }
+         self.captureSession.startRunning()
+       }
+     }
+diff --git a/node_modules/react-native-vision-camera/ios/React/CameraView.swift b/node_modules/react-native-vision-camera/ios/React/CameraView.swift
+index c773975..a5c1132 100644
+--- a/node_modules/react-native-vision-camera/ios/React/CameraView.swift
++++ b/node_modules/react-native-vision-camera/ios/React/CameraView.swift
+@@ -136,6 +136,33 @@ public final class CameraView: UIView, CameraSessionDelegate, PreviewViewDelegat
+       }
+     } else {
+       fpsSampleCollector.stop()
++      shutdownOnUnmount()
++    }
++  }
++
++  // Valu patch: React unmounted <Camera> (the view leaves its superview) while the session may still
++  // run. Without this, the running AVCaptureSession and its preview layer are released here, on the
++  // main thread, inside the Fabric mount transaction, and the session stops synchronously in that
++  // release: the UI freezes until the camera has stopped (about 1 s on an iPhone), and a sheet
++  // dismissal in the same transaction starts only after it (upstream issue #3636). Now the stop is
++  // queued on the camera queue at once (so a camera that mounts later starts after it), configure
++  // calls still waiting are dropped, and the view and its preview are released on the main thread
++  // after the stop.
++  private var isShutDown = false
++
++  private func shutdownOnUnmount() {
++    if isShutDown {
++      return
++    }
++    isShutDown = true
++    currentConfigureCall = nil
++    // Held until the stop has ended, then let go on the main thread (the closures share this box, so
++    // the last reference to the view and its preview always drops on main).
++    var held: (CameraView, PreviewView?)? = (self, previewView)
++    cameraSession.shutdown {
++      DispatchQueue.main.async {
++        held = nil
++      }
+     }
+   }
+ 

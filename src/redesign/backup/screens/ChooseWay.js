@@ -7,7 +7,8 @@
 // phrase, a private key or free text (ShowSecret, secretLane.js). NFC chip: the chip password
 // screen. The NFC way is hidden on a phone without NFC. Cloud: the backup password screen (CloudPassword).
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
 import {FadeView, TopBar, useBottomGap, useColumnWidth} from '../../components/Layout';
 import Sheet from '../../components/Sheet';
@@ -22,6 +23,8 @@ import {phoneHasNfc} from '../chipBackup';
 import BackupWaySheet from '../BackupWaySheet';
 import {openSettingsThen} from '../../cloud/openSettingsThen';
 import {useAfterDismiss} from '../../components/useAfterDismiss';
+import {afterSecureScreens} from '../../components/useSecureScreen';
+import {RIPPLE, pressedStyle, rippleClip} from '../../components/press';
 
 // Android: the wait between one sheet and the next (it reports no dismiss). iOS opens the next
 // sheet from the closing sheet's onDismiss (useAfterDismiss).
@@ -35,7 +38,8 @@ function WayRow({icon, title, body, onPress, testID}) {
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${body}`}
       testID={testID}
-      style={({pressed}) => [styles.row, pressed && styles.rowPressed]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.row, pressedStyle(pressed, styles.rowPressed)]}>
       <View style={styles.rowTile}>
         <Icon name={icon} />
       </View>
@@ -66,6 +70,7 @@ export default function ChooseWay({navigation, route}) {
   // This screen has picked its sheet for this visit (reset on blur).
   const picked = useRef(false);
   const focusedNow = useRef(false);
+  const secureWait = useRef(() => {});
   const next = useAfterDismiss();
   const auth = useWalletAuth({body: 'Enter the password of this wallet to see your recovery phrase.'});
 
@@ -76,6 +81,7 @@ export default function ChooseWay({navigation, route}) {
       alive = false;
       checkRun.current += 1;
       clearTimeout(later.current);
+      secureWait.current();
     };
   }, []);
 
@@ -93,6 +99,7 @@ export default function ChooseWay({navigation, route}) {
         checkRun.current += 1;
         setCloudCheck(false);
         clearTimeout(later.current);
+        secureWait.current();
         next.cancel();
         setFocused(false);
       };
@@ -103,19 +110,26 @@ export default function ChooseWay({navigation, route}) {
   // from a lane), once the store is known. The first time it waits for `entered`: the card of this
   // flow has ended its transition (BackupNavigator), so the sheet never takes its picture of the
   // Home shell while the card still moves. Then at once. Back from a lane: the wait of before.
+  // Android: a sheet that opens while the recovery phrase screen is still mounted (Back from it;
+  // the card is still closing) keeps the secure flag of that screen: screenshots of the sheet stay
+  // black until it closes. So "Choose a way" opens once that screen is gone (afterSecureScreens).
+  const openWay = () => {
+    secureWait.current();
+    secureWait.current = afterSecureScreens(() => focusedNow.current && setWaySheet(true));
+  };
   const reopen = () => {
     clearTimeout(later.current);
     if (!focusedNow.current) return;
     next.cancel();
     const wait = opened.current ? AFTER_SHEET_MS : 0;
     opened.current = true;
-    if (wait) later.current = setTimeout(() => setWaySheet(true), wait);
-    else setWaySheet(true);
+    if (wait) later.current = setTimeout(openWay, wait);
+    else openWay();
   };
   // The way sheet again, after a sheet that closes now.
   const reopenAfterSheet = key => {
     clearTimeout(later.current);
-    next.after(key, () => setWaySheet(true), AFTER_SHEET_MS);
+    next.after(key, openWay, AFTER_SHEET_MS);
   };
   // One sheet for each visit, picked here. "Write down the words" on the chip screen's "This phone
   // cannot use NFC" sheet comes back with the `words` request (popTo): it can come before or after
@@ -203,7 +217,7 @@ export default function ChooseWay({navigation, route}) {
     auth.gone().then(() => {
       // A deeplink took the screen during the wallet check: no sheet over the new route.
       if (!focusedNow.current) return;
-      if (sheetMode) (IS_IOS ? () => setWaySheet(true) : reopen)();
+      if (sheetMode) (IS_IOS ? openWay : reopen)();
     });
 
   const showWords = () => {
@@ -346,7 +360,7 @@ const styles = StyleSheet.create({
   center: {textAlign: 'center'},
   list: {gap: 8},
   row: {
-    height: 58,
+    minHeight: 58,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

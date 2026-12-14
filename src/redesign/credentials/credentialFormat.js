@@ -230,6 +230,10 @@ const META_LABELS = {
   [DERIVED_KEYS.photo]: 'Photo',
 };
 
+// The label of a key wherever a share names it (the request, the Home card, the sent fields): a known
+// key by its label, an unknown key as it is.
+export const shareLabel = key => ownLabel(META_LABELS, key) || fieldLabel(key);
+
 // How the share list shows a leaf value: 'type' (the attestation type, as a plain word), 'identity'
 // (an i-address, shown by its on-chain name) or 'plain'.
 export const leafValueKind = leafKey =>
@@ -319,15 +323,13 @@ export const cardTextColour = (colour, darkerShade) => {
 };
 
 // Card surface (Figma 2078:31530): a diagonal gradient from the signed colour to a darker, cooler
-// shade (the Figma card goes from pink to violet), with a soft white sheen in the top-left corner.
-// Text is dark or light, whichever reads better on the colour. Every step is checked: the text
-// keeps at least MIN_CARD_CONTRAST on the colour, on the colour under the sheen and on the far
-// end. When the full effect breaks that, the gradient and the sheen get weaker; a colour on which
+// shade (the Figma card goes from pink to violet). Text is dark or light, whichever reads better
+// on the colour. Every step is checked: the text keeps at least MIN_CARD_CONTRAST on the colour
+// and on the far end. When the full gradient breaks that, it gets weaker; a colour on which
 // neither text colour reads is first made a little darker or lighter.
 export const MIN_CARD_CONTRAST = 4.5;
 const COOL_DARK = '#2B2E5C';
 const COOL_LIGHT = '#8B88C8';
-const SHEEN = '#FFFFFF';
 const mix = (a, b, t) => {
   const p = parseInt(a.slice(1), 16);
   const q = parseInt(b.slice(1), 16);
@@ -336,7 +338,6 @@ const mix = (a, b, t) => {
 };
 // A pale card can take a stronger gradient (Figma: pink to violet); a dark card stays close to its colour.
 const GRADIENT_STEPS = {dark: [0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0], light: [0.5, 0.4, 0.3, 0.2, 0.1, 0]};
-const SHEEN_STEPS = [0.14, 0.1, 0.06, 0.03, 0];
 
 export function cardPalette(colour) {
   let start = isHexColour(colour) ? colour.toUpperCase() : NEUTRAL_CARD_COLOUR;
@@ -346,6 +347,5 @@ export function cardPalette(colour) {
   // A middle colour on which neither text colour reads: move it away from the text colour.
   for (let k = 0.05; !reads(start) && k <= 1; k += 0.05) start = mix(start, darkInk ? '#FFFFFF' : '#000000', k);
   const end = GRADIENT_STEPS[darkInk ? 'dark' : 'light'].map(t => mix(start, darkInk ? COOL_LIGHT : COOL_DARK, t)).find(reads) ?? start;
-  const sheenOpacity = SHEEN_STEPS.find(a => reads(mix(start, SHEEN, a))) ?? 0;
-  return {ink, start, end, sheenOpacity};
+  return {ink, start, end};
 }

@@ -1,0 +1,36 @@
+# The accessibility gate of the redesign (.claude/skills/accessibility/SKILL.md): `corepack pnpm a11y`
+# on each pull request and each push to main. It fails below WCAG 2.2 AA; AAA targets are warnings.
+name: Accessibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: accessibility-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  a11y:
+    name: corepack pnpm a11y
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      # pnpm comes from the packageManager field of package.json, through Corepack (pinned, so it
+      # knows the signing keys of pnpm 12).
+      - name: Corepack
+        run: npm install --global corepack@0.36.0 && corepack enable
+      - name: Install
+        run: corepack pnpm install --frozen-lockfile
+      - name: Accessibility gate
+        run: corepack pnpm a11y

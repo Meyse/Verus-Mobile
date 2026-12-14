@@ -7,15 +7,16 @@
 // opens or shows every field) or 'close' (the full card goes back to its front). The parent owns
 // the tap: the whole card is one control, the sign only shows that it is one.
 import React, {useState} from 'react';
-import {Image, StyleSheet, Text, View} from 'react-native';
+import {Image, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import Svg, {Circle, Defs, LinearGradient, Path, Rect, Stop} from 'react-native-svg';
 import {fonts, radius, type} from '../theme/tokens';
 import {cardPalette, CARD_TEXT_DARK, shortDate, shownValue} from './credentialFormat';
 
 export const STRIP_HEIGHT = 52;
 
-// Figma: linear-gradient(138deg, colour 33 %, end 91.5 %). The sheen fades out where the gradient
-// starts, so the text in that corner sits on the colour that cardPalette checked.
+// Figma: linear-gradient(138deg, colour 33 %, end 91.5 %). The text sits on the colours that
+// cardPalette checked.
 const ANGLE = (138 * Math.PI) / 180;
 const GRADIENT_FROM = 0.33;
 const GRADIENT_TO = 0.915;
@@ -37,13 +38,8 @@ function Background({palette, id, size}) {
           <Stop offset={GRADIENT_FROM} stopColor={palette.start} />
           <Stop offset={GRADIENT_TO} stopColor={palette.end} />
         </LinearGradient>
-        <LinearGradient id={`${id}-sheen`} gradientUnits="userSpaceOnUse" {...line}>
-          <Stop offset="0" stopColor="#FFFFFF" stopOpacity={palette.sheenOpacity} />
-          <Stop offset={GRADIENT_FROM} stopColor="#FFFFFF" stopOpacity="0" />
-        </LinearGradient>
       </Defs>
       <Rect x="0" y="0" width={width} height={height} fill={`url(#${id}-fill)`} />
-      {palette.sheenOpacity > 0 ? <Rect x="0" y="0" width={width} height={height} fill={`url(#${id}-sheen)`} /> : null}
     </Svg>
   );
 }
@@ -82,11 +78,14 @@ function Logo({card, ink, full}) {
       {image && full && card.logo ? <Text style={[type.labelSmall, {color: ink}]}>{card.logo}</Text> : null}
       <View style={[styles.logo, image && styles.logoSquare]}>
         {image ? (
+          // Decorative: the card name says whose card it is (the logo text is read where it shows).
           <Image
             source={{uri: `data:${image.mimetype};base64,${image.base64}`}}
             style={[styles.logoImage, {tintColor: ink}]}
             onError={() => setBroken(true)}
             accessibilityIgnoresInvertColors
+            accessibilityElementsHidden
+            importantForAccessibility="no"
             testID="card-logo-image"
           />
         ) : (
@@ -197,6 +196,7 @@ export default function CredentialCard({
             <Image
               source={{uri: `data:${photo.mimetype};base64,${photo.base64}`}}
               style={[styles.photo, full && styles.photoLarge]}
+              accessibilityIgnoresInvertColors
               accessibilityLabel="Photo"
             />
           ) : null}
@@ -243,13 +243,15 @@ const styles = StyleSheet.create({
   },
   clip: {borderRadius: radius.sm, overflow: 'hidden'},
   edge: {borderRadius: radius.sm, borderWidth: 1, borderColor: '#FFFFFF24'},
-  strip: {minHeight: STRIP_HEIGHT + 16, justifyContent: 'flex-start'},
+  // The next card covers the bottom 16 (CredentialsTab overlap): a title that wraps at a large
+  // system text size stays clear of it.
+  strip: {minHeight: STRIP_HEIGHT + 16, paddingBottom: 24, justifyContent: 'flex-start'},
   header: {flexDirection: 'row', alignItems: 'flex-start', gap: 8, minHeight: 32},
   title: {flex: 1},
   logoRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
   logo: {
     minWidth: 32,
-    height: 32,
+    minHeight: 32,
     paddingHorizontal: 4,
     borderRadius: 10.667,
     backgroundColor: '#00000014',
@@ -268,8 +270,9 @@ const styles = StyleSheet.create({
   fieldList: {gap: 24},
   field: {width: '50%', gap: 4},
   fieldWide: {gap: 4},
-  footer: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 24},
-  dates: {flexDirection: 'row', gap: 24},
+  footer: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 24},
+  // At a large system text size the expiry date wraps under the issue date (rule 6).
+  dates: {flexShrink: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 24, rowGap: 4},
   dateLabel: {fontFamily: fonts.semibold},
   sign: {width: 24, height: 24},
   expiredWrap: {...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center'},
@@ -278,9 +281,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.semibold,
     fontSize: 56,
     lineHeight: 64,
+    // a11y-reason: the mark lies on the issuer's card colour, which the contrast test cannot know
+    // (a person checks it); the detail rows say "Expired" in plain text too.
     color: '#FFFFFFE6',
     transform: [{rotate: '-40deg'}],
   },
   notVerified: {fontSize: 36, lineHeight: 44, transform: [{rotate: '-30deg'}]},
+  // a11y-reason: the mark on a light issuer card colour (see `expired` above).
   markDark: {color: '#141414B3'},
 });

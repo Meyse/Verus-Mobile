@@ -3,7 +3,8 @@
 // opened deeplink; the parsed request then opens its sheet (state/useDeeplinkForward.js).
 // Paste takes a copied request the same way. Anything else gives one plain line.
 import React, {useEffect, useRef, useState} from 'react';
-import {Clipboard, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Clipboard, Platform, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../components/Text';
 import {useIsFocused} from '@react-navigation/native';
 import {useDispatch} from 'react-redux';
 import {Camera, useCameraDevice, useCameraPermission, useCodeScanner} from 'react-native-vision-camera';
@@ -16,6 +17,7 @@ import {setDeeplinkUrl} from '../../actions/actionCreators';
 import {classifyScan} from './credentialRequests';
 
 const WINDOW = 218;
+const TITLE_LEFT = Platform.OS === 'android';
 const UNKNOWN = 'This QR code has no Verus request.';
 
 function Corner({style, rotate}) {
@@ -31,6 +33,7 @@ export default function ScanRequest({navigation}) {
   const device = useCameraDevice('back');
   const {hasPermission, requestPermission} = useCameraPermission();
   // iOS: a system sheet with its own grabber, below the status bar (components/nativeSheet.js).
+  // Android: a full-screen page; the title sits next to the close mark, on the left (Material 3).
   const barTop = useTopBarTop();
   const top = NATIVE_SHEET ? NATIVE_SHEET_TOP : barTop;
   const dispatch = useDispatch();
@@ -117,7 +120,12 @@ export default function ScanRequest({navigation}) {
   return (
     <View style={styles.root} testID="scan-request">
       {device && focused && hasPermission ? (
-        <Camera style={StyleSheet.absoluteFill} device={device} isActive={focused} codeScanner={scanner} />
+        <Camera
+          style={StyleSheet.absoluteFill}
+          device={device}
+          isActive={focused}
+          codeScanner={scanner}
+        />
       ) : null}
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Path
@@ -137,14 +145,14 @@ export default function ScanRequest({navigation}) {
       {/* Figma "Scan QR code": a dark band on top with the close mark, the title and the hint. */}
       <View style={[styles.band, {paddingTop: top}]} onLayout={e => setBandHeight(Math.round(e.nativeEvent.layout.height))}>
         <View style={styles.bandRow}>
-          <BackButton onPress={leave} icon="close" label="Close" testID="scan-request-close" ownGlass />
-          <Text style={[type.label, styles.title]} accessibilityRole="header" numberOfLines={1}>
+          <BackButton onPress={leave} icon="close" label="Close" testID="scan-request-close" systemSheet={NATIVE_SHEET} />
+          <Text style={[type.label, styles.title, TITLE_LEFT && styles.titleLeft]} accessibilityRole="header" numberOfLines={1}>
             Scan QR code
           </Text>
-          <View style={styles.bandSide} />
+          {TITLE_LEFT ? null : <View style={styles.bandSide} />}
         </View>
         <Text
-          style={[type.body, styles.hint, error && {color: colors.error}]}
+          style={[type.body, styles.hint, TITLE_LEFT && styles.hintLeft, error && {color: colors.error}]}
           accessibilityLiveRegion="polite"
           testID="scan-request-hint">
           {hint}
@@ -158,9 +166,12 @@ const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: colors.surfaceRaised},
   corner: {position: 'absolute'},
   band: {position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 20, paddingBottom: 24, gap: 16, backgroundColor: colors.surfaceCard},
-  bandRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  // Android: the close circle, the title row and the hint share the left edge (the band's 20).
+  bandRow: {flexDirection: 'row', alignItems: 'center', gap: 8, ...(TITLE_LEFT ? {minHeight: BACK_SIZE} : null)},
   bandSide: {width: BACK_SIZE},
   title: {flex: 1, textAlign: 'center', color: colors.text},
+  titleLeft: {...type.titlePage, textAlign: 'left', marginLeft: 8},
+  hintLeft: {textAlign: 'left', paddingHorizontal: 0},
   hint: {textAlign: 'center', color: colors.textSecondary, paddingHorizontal: 40},
   paste: {position: 'absolute', left: 40, right: 40, bottom: 56},
 });

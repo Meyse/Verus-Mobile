@@ -1,7 +1,8 @@
 // Settings of the new Home (not in Paper; same language as Home). Two rows for this build:
 // lock the wallet (as the old Settings "Sign out") and go back to the old wallet UI.
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useDispatch} from 'react-redux';
 import {signOut, setSuppressUnlockAutoBiometrics} from '../../actions/actionCreators';
 import {clearActiveAccountLifecycles} from '../../actions/actionDispatchers';
@@ -15,6 +16,7 @@ import {
   setDebugCloudStore,
 } from '../../utils/cloudBackup/debugCloudStore';
 import {sampleChartLabel, setSampleChart, useSampleChart} from '../money/moneyPreview';
+import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
 
 const DEV = typeof __DEV__ !== 'undefined' && __DEV__;
 
@@ -58,7 +60,8 @@ function Row({title, body, onPress, busy, testID}) {
       accessibilityRole="button"
       accessibilityState={{busy: !!busy}}
       testID={testID}
-      style={({pressed}) => [styles.row, pressed && {opacity: 0.8}]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.row, pressedStyle(pressed, {opacity: 0.8})]}>
       <View style={{flex: 1, gap: 4}}>
         <Text style={[type.label, {color: colors.text}]}>{title}</Text>
         {body ? <Text style={[type.body, {color: colors.textSecondary}]}>{body}</Text> : null}

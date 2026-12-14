@@ -2,15 +2,17 @@
 // Total Balance, "See details", and the four cards Receive, Transfer, Buy, Sell. The cards keep the
 // Figma texts. Receive opens the Receive sheet (asset first); the others do nothing yet (Max).
 import React, {useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
-import {TAB_BAR_CLEARANCE} from '../home/tabBarMetrics';
+import {TAB_BAR_CLEARANCE, TAB_BAR_IN_LAYOUT} from '../home/tabBarMetrics';
 import {BackdropSourceContext} from '../components/Sheet';
 import {ActionGrid, BalanceBlock, GradientStroke, MoneyIcon} from './parts';
 import ReceiveSheet from './ReceiveSheet';
 import {fiatText} from './moneyLogic';
 import {useMoneyOverview} from './useMoneyData';
+import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
 
 // Mockup heights at 393 x 852: balance block 180, gap 26, two card rows 151 + 16 + 151.
 const CONTENT = 180 + 26 + 318;
@@ -25,7 +27,7 @@ export default function MoneyScreen({navigation}) {
   const [receiveOpen, setReceiveOpen] = useState(false);
   const root = useRef(null);
   // A small phone (iPhone SE, 360 x 640) moves the balance up; what still does not fit scrolls.
-  const room = height - insets.top - insets.bottom - TAB_BAR_CLEARANCE - CONTENT;
+  const room = height - insets.top - insets.bottom - TAB_BAR_IN_LAYOUT - TAB_BAR_CLEARANCE - CONTENT;
   const top = Math.max(TOP_MIN, Math.min(TOP_MAX, room));
   const amount = showBalance ? fiatText(symbol, total) : '***';
   const openDetails = () => navigation.navigate('RedesignMoneyDetails');
@@ -42,7 +44,8 @@ export default function MoneyScreen({navigation}) {
             accessibilityRole="button"
             accessibilityLabel={`Total Balance ${amount}. See details`}
             testID="money-see-details"
-            style={({pressed}) => [styles.totalButton, pressed && {opacity: 0.8}]}>
+            android_ripple={RIPPLE}
+            style={({pressed}) => [rippleClip, styles.totalButton, pressedStyle(pressed, {opacity: 0.8})]}>
             <BalanceBlock label="Total Balance" amount={amount} testID="money-total">
               <View style={styles.pill}>
                 <Text style={[type.caption, styles.pillText]}>See details</Text>

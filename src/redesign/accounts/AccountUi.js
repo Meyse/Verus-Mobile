@@ -2,11 +2,13 @@
 // account", draft 2026-12-08): the letter tile, the gradient outline of the open account, the
 // account row of the sheet and of Manage, the close button of a sheet.
 import React, {useRef, useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
+import {Text, useStacked} from '../components/Text';
 import {useSelector} from 'react-redux';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import Icon from '../components/Icon';
 import {colors, fonts, type} from '../theme/tokens';
+import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
 
 // The Figma stroke of the open account: blue on the left to green on the right (brand stops).
 const OUTLINE_STOPS = ['#51A4FD', '#21CBFF', '#45FC7E'];
@@ -58,15 +60,20 @@ export function AccountTile({initial, size = 32, active = false, style}) {
   const fontSize = size >= 100 ? 56 : size >= 32 ? 14 : 11;
   return (
     <View
+      // The letter is a picture: screen readers hear the account name next to it, not "A".
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={[
         styles.tile,
         {width: size, height: size, borderRadius: size / 2},
         active && styles.tileActive,
         style,
       ]}>
+      {/* a11y-reason: the letter is a picture of the account in a fixed circle; the account name
+          next to it (or the tab label) carries the information and follows the system text size. */}
       <Text
         style={{fontFamily: fonts.semibold, fontSize, lineHeight: Math.round(fontSize * 1.2), color: colors.text}}
-        allowFontScaling={false}>
+        maxFontSizeMultiplier={1}>
         {initial}
       </Text>
     </View>
@@ -75,9 +82,14 @@ export function AccountTile({initial, size = 32, active = false, style}) {
 
 // One account: tile, name, Valu ID or short address, "Not backed up" (sheet only), and at the
 // right a check (open account), a shield (not backed up) or `trailing`. row.notes: more short
-// lines under the second line (the cloud backup list).
-export function AccountRow({row, onPress, onLongPress, leading, trailing, showBackup = true, disabled, testID, style}) {
+// lines under the second line (the cloud backup list). trailingControls: `trailing` holds its own
+// buttons (Manage accounts), so the texts, not the whole row, are one screen reader element (an
+// element inside an accessible view cannot be reached).
+// Large system text (components/Text.js, STACK_SCALE): own buttons in `trailing` go to a line of their
+// own under the name, so the name column keeps its width (accessibility rule 6).
+export function AccountRow({row, onPress, onLongPress, leading, trailing, trailingControls = false, showBackup = true, disabled, testID, style}) {
   const notes = row.notes ?? [];
+  const below = useStacked() && trailingControls && trailing;
   const label = [
     row.name,
     row.line,
@@ -90,7 +102,7 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, showBa
   const Body = (
     <>
       {leading ?? <AccountTile initial={row.initial} size={32} />}
-      <View style={styles.texts}>
+      <View style={styles.texts} accessible={trailingControls} accessibilityLabel={trailingControls ? label : undefined}>
         <Text style={[type.label, styles.name]} numberOfLines={1}>
           {row.name}
         </Text>
@@ -107,7 +119,9 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, showBa
           </Text>
         ))}
       </View>
-      {trailing ??
+      {below ? (
+        <View style={styles.trailingBelow}>{trailing}</View>
+      ) : trailing ??
         (row.open ? (
           <Icon name="checkDisc" />
         ) : showBackup && row.notBackedUp ? (
@@ -118,7 +132,7 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, showBa
   );
   if (!onPress && !onLongPress) {
     return (
-      <View style={[styles.row, style]} testID={testID} accessible accessibilityLabel={label}>
+      <View style={[styles.row, below && styles.rowWrap, style]} testID={testID} accessible={!trailingControls} accessibilityLabel={trailingControls ? undefined : label}>
         {Body}
       </View>
     );
@@ -132,7 +146,8 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, showBa
       accessibilityLabel={label}
       accessibilityState={{selected: !!row.open, disabled: !!disabled}}
       testID={testID}
-      style={({pressed}) => [styles.row, style, pressed && styles.pressed]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.row, below && styles.rowWrap, style, pressedStyle(pressed, styles.pressed)]}>
       {Body}
     </Pressable>
   );
@@ -157,6 +172,9 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
   },
   texts: {flex: 1, gap: 2},
+  rowWrap: {flexWrap: 'wrap'},
+  // A line of its own (the row wraps), the buttons at its right end.
+  trailingBelow: {flexBasis: '100%', flexDirection: 'row', justifyContent: 'flex-end'},
   name: {color: colors.text},
   line: {color: colors.textSecondary},
   warn: {color: colors.highlight},

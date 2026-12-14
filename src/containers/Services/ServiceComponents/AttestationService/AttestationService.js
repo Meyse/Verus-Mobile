@@ -7,7 +7,7 @@ import { ATTESTATION_SERVICE_ID } from "../../../../utils/constants/services";
 import { VerusAttestationRender } from "./AttestationService.render";
 import { ATTESTATIONS_PROVISIONED } from "../../../../utils/constants/attestations";
 import { requestAttestationData } from "../../../../utils/auth/authBox";
-import { modifyAttestationDataForUser, replaceAttestationDataForUser } from "../../../../actions/actions/attestations/dispatchers/attestations";
+import { modifyAttestationDataForUser, removeAttestationKeysForUser, updateAttestationTypeForUser } from "../../../../actions/actions/attestations/dispatchers/attestations";
 import { setAttestationData } from "../../../../actions/actions/attestations/creators/attestations";
 import { navigateByPath } from "../../../../utils/navigation/navigateByPath";
 
@@ -32,6 +32,7 @@ class AttestationService extends Component {
        
         // Add timestamps to attestations that don't have them
         const attestationsWithTimestamps = {};
+        const stamped = {};
         let hasUpdates = false;
         
         Object.keys(attestationData).forEach(key => {
@@ -51,6 +52,7 @@ class AttestationService extends Component {
                 dateReceived: new Date().toLocaleString(),
                 timestamp: Math.floor(Date.now() / 1000) // Unix timestamp
               };
+              stamped[key] = attestationsWithTimestamps[key];
               hasUpdates = true;
             } else {
               attestationsWithTimestamps[key] = attestation;
@@ -63,10 +65,28 @@ class AttestationService extends Component {
         // If we added timestamps, save the updated data back to storage
         if (hasUpdates) {
           try {
-            await replaceAttestationDataForUser(
-              attestationsWithTimestamps,
+            // Into the stored data as it is now: only the stamped entries that are still there
+            // change, and a credential accepted since the read stays.
+            await updateAttestationTypeForUser(
+              this.props.activeAccount.accountHash,
               ATTESTATIONS_PROVISIONED,
-              this.props.activeAccount.accountHash
+              existing => {
+                const next = { ...existing };
+                for (const key of Object.keys(stamped)) {
+                  const current = next[key];
+                  // Only an entry that is still there and still has no time: the stored entry
+                  // (it may have changed since the read) gets the time.
+                  if (current && typeof current === 'object' && !(current.date || current.timestamp ||
+                      current.created_at || current.createdAt || current.dateReceived)) {
+                    next[key] = {
+                      ...current,
+                      dateReceived: stamped[key].dateReceived,
+                      timestamp: stamped[key].timestamp,
+                    };
+                  }
+                }
+                return next;
+              }
             );
            // console.log('Added timestamps to attestations missing them');
           } catch (e) {
@@ -130,19 +150,17 @@ class AttestationService extends Component {
       }
       
       if (foundKey) {
-        delete currentAttestations[foundKey];
-        
-         
-        // Update the encrypted storage
-        await replaceAttestationDataForUser(
-          currentAttestations,
+        // Remove the key from the stored data, not the list as this screen read it: a credential
+        // accepted while the list was open stays.
+        const stored = await removeAttestationKeysForUser(
+          [foundKey],
           ATTESTATIONS_PROVISIONED,
           this.props.activeAccount.accountHash
         );
         
         // Update local state
         this.setState({
-          attestations: currentAttestations,
+          attestations: stored,
           deleteModalVisible: false,
           attestationToDelete: null
         });
@@ -184,5 +202,8 @@ const mapStateToProps = state => {
     activeAccount: state.authentication.activeAccount
   };
 };
+
+// The class itself for tests.
+export { AttestationService };
 
 export default connect(mapStateToProps)(AttestationService);

@@ -43,6 +43,10 @@ import {
 import {setPersonalData} from '../../../actions/actions/personal/creators/personal'
 import {setServiceStored} from '../../../actions/actions/services/creators/services'
 import * as keychain from '../../keychain/keychain'
+import {installMemoryFiles} from '../../../tests/helpers/accountFixtures'
+
+// The attestation file (password changes and new accounts touch it): an in-memory file system.
+beforeEach(() => installMemoryFiles())
 
 const CUSTOM_CHANNEL = 'future_channel'
 const PERSONAL_VALUE = JSON.stringify({name: 'Alice'})

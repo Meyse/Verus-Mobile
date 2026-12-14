@@ -2,7 +2,8 @@
 // back, Total Balance, the bar chart with its range row, and the wallet's coins. A coin opens the
 // coin detail.
 import React, {useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text, stackStyles, useStacked} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {formatCrypto} from '../logic/balances';
@@ -11,6 +12,7 @@ import {BalanceBlock, BarChart, CoinAvatar, MoneyIcon, RangeRow, chartWidth} fro
 import {fiatText, flatSeries, sampleSeries, scrubLabel} from './moneyLogic';
 import {useSampleChart} from './moneyPreview';
 import {useMoneyOverview} from './useMoneyData';
+import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
 
 // Mockup: the balance block starts 27 under the back button; a small phone keeps that room.
 const TALL = 740;
@@ -19,22 +21,28 @@ function AssetRow({asset, symbol, showBalance, divider, onPress}) {
   const fiat = fiatText(symbol, asset.fiat);
   const amount = `${asset.known ? formatCrypto(asset.crypto) : '—'} ${asset.ticker}`;
   const funded = asset.fiat != null && asset.fiat.isGreaterThan(0);
+  // Large system text: the value under the name, and the name wraps instead of shrinking (it would
+  // get smaller while the values grow).
+  const stacked = useStacked();
+  const {fontScale} = useWindowDimensions();
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
       accessibilityLabel={showBalance ? `${asset.name}, ${amount}, ${fiat}` : asset.name}
       testID={`money-asset-${asset.key}`}
-      style={({pressed}) => [styles.row, pressed && {opacity: 0.8}]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.row, pressedStyle(pressed, {opacity: 0.8})]}>
       <View style={styles.rowIcon}>
         <CoinAvatar coin={asset.coin} />
       </View>
       <View style={[styles.rowBody, divider && styles.divider]}>
-        <View style={styles.rowTop}>
-          <Text style={[type.label, styles.white, styles.shrink]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+        <View style={[styles.rowTop, stacked && stackStyles.column]}>
+          {/* a11y-reason: shrinks to fit at the default text size only; larger text wraps the name. */}
+          <Text style={[type.label, styles.white, styles.shrink]} numberOfLines={1} adjustsFontSizeToFit={fontScale <= 1} minimumFontScale={0.75}>
             {asset.name}
           </Text>
-          <View style={styles.rowRight}>
+          <View style={[styles.rowRight, stacked && styles.rowRightStacked]}>
             <Text style={[styles.small, styles.shrink, {color: funded && showBalance ? colors.text : colors.textSecondary}]} numberOfLines={1}>
               {showBalance ? fiat : '***'}
             </Text>
@@ -48,6 +56,10 @@ function AssetRow({asset, symbol, showBalance, divider, onPress}) {
     </Pressable>
   );
 }
+
+// iOS: the glass back button floats over the scrolling content. Android: the back arrow has no
+// fill, so the content ends under the top bar (as on the coin screen).
+const BAR_COVERS = Platform.OS === 'ios';
 
 export default function MoneyDetailsScreen({navigation}) {
   const insets = useSafeAreaInsets();
@@ -65,8 +77,12 @@ export default function MoneyDetailsScreen({navigation}) {
   return (
     <View style={styles.root} testID="money-details">
       <ScrollView
-        style={{marginTop: insets.top}}
-        contentContainerStyle={{paddingTop: top - insets.top + BACK_SIZE + (height >= TALL ? 32 : 0), paddingBottom: insets.bottom + 32, paddingHorizontal: 20}}
+        style={{marginTop: BAR_COVERS ? insets.top : top + BACK_SIZE}}
+        contentContainerStyle={{
+          paddingTop: (BAR_COVERS ? top - insets.top + BACK_SIZE : 0) + (height >= TALL ? 32 : 0),
+          paddingBottom: insets.bottom + 32,
+          paddingHorizontal: 20,
+        }}
         showsVerticalScrollIndicator={false}
         scrollEnabled={!scrub}>
         <BalanceBlock label="Total Balance" amount={amount} scrubLabel={scrub?.label} testID="money-details-total" />
@@ -76,6 +92,7 @@ export default function MoneyDetailsScreen({navigation}) {
             width={chartWidth(width)}
             onScrub={onScrub}
             label="Balance over time"
+            describe={(i, value) => `${scrubLabel(range, i)}, ${fiatText(symbol, value)}`}
             testID="money-details-chart"
           />
         </View>
@@ -117,6 +134,7 @@ const styles = StyleSheet.create({
   divider: {borderBottomWidth: 1, borderBottomColor: colors.borderSubtle},
   rowTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, minHeight: 24},
   rowRight: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, maxWidth: '60%', minHeight: 24},
+  rowRightStacked: {maxWidth: '100%', flexShrink: 1},
   small: {fontFamily: type.body.fontFamily, fontSize: 13, lineHeight: 16},
   quiet: {color: colors.textSecondary, opacity: 0.8},
 });

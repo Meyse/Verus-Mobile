@@ -1,6 +1,7 @@
 // R04 Create password, R05 too weak, R06 no match. Gate: logic/password.js (8 characters, zxcvbn score 2) and a match.
 import React, {useEffect, useRef, useState} from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {
   DenseScreen,
@@ -81,7 +82,7 @@ export default function CreatePassword({navigation}) {
                 error={gate.error === 'mismatch'}
                 testID="password-confirm"
               />
-              <ErrorText>{gate.error === 'mismatch' ? 'Passwords do not match.' : null}</ErrorText>
+              <ErrorText reveal>{gate.error === 'mismatch' ? 'Passwords do not match. Enter the same password in both fields.' : null}</ErrorText>
             </View>
           </View>
           <Text style={[type.body, styles.footnote]}>

@@ -9,6 +9,10 @@ import {SecureStorage} from '../../../utils/keychain/secureStore';
 import {recordNeedsBackup, rememberCloudBackupId, markBackedUp, readBackup} from '../../state/backupState';
 import {createWallet} from '../createWallet';
 import {USER_DATA_STORAGE_INTERNAL_KEY} from '../../../../env/index';
+import {installMemoryFiles} from '../../../tests/helpers/accountFixtures';
+
+// The attestation file (cleared of leftovers before a creation): an in-memory file system.
+beforeEach(() => installMemoryFiles());
 
 // The BIP39 test vector (public, holds no funds).
 const PHRASE_24 =

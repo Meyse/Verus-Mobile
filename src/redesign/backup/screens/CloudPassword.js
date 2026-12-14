@@ -10,7 +10,8 @@
 // Google Drive: a save that comes back from a Google screen with no access shows one line
 // (noAccessLine) until the user types or taps Save again.
 import React, {useEffect, useRef, useState} from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar, useFocusOnArrival} from '../../components/Layout';
 import {METER_ROOM, Meter, PasswordField} from '../../components/PasswordFields';
@@ -148,7 +149,7 @@ export default function CloudPassword({navigation, route}) {
                 error={gate.error === 'mismatch'}
                 testID="cloud-password-confirm"
               />
-              <ErrorText>{gate.error === 'mismatch' ? 'Passwords do not match.' : null}</ErrorText>
+              <ErrorText reveal>{gate.error === 'mismatch' ? 'Passwords do not match. Enter the same password in both fields.' : null}</ErrorText>
             </View>
           </View>
           <Text style={[type.body, styles.footnote]}>{copy.passwordHelper}</Text>

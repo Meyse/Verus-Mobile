@@ -14,6 +14,10 @@ jest.mock('react-native-svg', () => {
   const Stub = ({children}) => <View>{children}</View>;
   return {__esModule: true, default: Stub, Svg: Stub, SvgXml: () => null, Defs: Stub, LinearGradient: Stub, Rect: Stub, Stop: Stub};
 });
+// The default text size layout unless a test turns large text on (React Native's test screen has a
+// font scale of 2).
+let mockStacked = false;
+jest.mock('../../components/Text', () => ({...jest.requireActual('../../components/Text'), useStacked: () => mockStacked}));
 jest.mock('react-native-safe-area-context', () => ({useSafeAreaInsets: () => ({top: 20, bottom: 0, left: 0, right: 0})}));
 jest.mock('../../components/Sheet', () => {
   const {View} = require('react-native');
@@ -36,7 +40,11 @@ jest.mock('../useMoneyData', () => ({
   useCoinDetail: jest.fn(),
 }));
 
+jest.mock('../../../utils/CoinData/CoinData', () => ({explorers: {VRSCTEST: 'https://testex.verus.io'}}));
+jest.mock('../../../utils/linking', () => ({openUrl: jest.fn()}));
+
 const {useCoinDetail} = require('../useMoneyData');
+const {openUrl} = require('../../../utils/linking');
 const texts = tree =>
   tree.root.findAllByType(Text).map(t => [].concat(t.props.children).filter(c => typeof c === 'string').join(''));
 const nav = {navigate: jest.fn(), goBack: jest.fn()};
@@ -145,4 +153,92 @@ it('coin detail of USDC on Verus: four actions, Sell included, in four equal col
   expect(row.children.map(cell => cell.props.style)).toEqual([{flex: 1}, {flex: 1}, {flex: 1}, {flex: 1}]);
   expect(texts(tree)).toEqual(expect.arrayContaining(['Receive', 'Transfer', 'Convert', 'Sell']));
   act(() => tree.unmount());
+});
+
+it('coin detail: a transaction row opens its details; an address copies; the explorer opens', () => {
+  const {Clipboard} = require('react-native');
+  const setString = jest.spyOn(Clipboard, 'setString').mockImplementation(() => {});
+  const {coinTransactions} = require('../moneyLogic');
+  const txid = 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90';
+  const transactions = coinTransactions(
+    [[{type: 'sent', amount: '20.0001', fee: '0.0001', address: 'RBobAddressExample111111111111111', txid, confirmed: true, timestamp: new Date(2026, 11, 2, 9, 5).getTime() / 1000}]],
+    undefined,
+    [{title: 'alice@'}],
+  );
+  useCoinDetail.mockReturnValue({
+    coin: {id: 'VRSCTEST', proto: 'vrsc'},
+    name: 'Verus Testnet',
+    ticker: 'VRSCTEST',
+    crypto: new BigNumber(315),
+    known: true,
+    fiat: null,
+    rate: null,
+    symbol: '$',
+    showBalance: true,
+    places: [],
+    pending: new BigNumber(0),
+    bridged: false,
+    history: 'rows',
+    transactions,
+    explorerSystemId: null,
+  });
+  let tree;
+  act(() => {
+    tree = create(<CoinDetailScreen navigation={nav} route={{params: {coinId: 'VRSCTEST'}}} />);
+  });
+  expect(tree.root.findAllByProps({testID: 'money-tx-sheet'})).toHaveLength(0);
+  act(() => tree.root.findAllByProps({testID: 'money-tx-row'})[0].props.onPress());
+  const sheet = tree.root.findAllByProps({testID: 'money-tx-sheet'}).pop();
+  const shown = sheet.findAllByType(Text).map(t => [].concat(t.props.children).join(''));
+  expect(shown).toEqual([
+    'Transaction',
+    '2 Dec 2026, 09:05',
+    'Confirmed',
+    '?', // the coin mark (the logos are stubbed)
+    'You sent',
+    '−20 VRSCTEST',
+    '$0.00',
+    'From',
+    'alice@',
+    'To',
+    'RBobAddressExample111111111111111',
+    'Network fee',
+    '0.0001 VRSCTEST',
+    'Transaction ID',
+    'a1b2c3d4…6d7e8f90',
+    'View in explorer',
+  ]);
+  // The own place is a name: no copy button. The address has one.
+  expect(tree.root.findAllByProps({testID: 'money-tx-sheet-From-0-copy'})).toHaveLength(0);
+  expect(tree.root.findAllByProps({testID: 'money-tx-sheet-To-0-copy'}).length).toBeGreaterThan(0);
+  // The short id copies in full.
+  act(() => tree.root.findAllByProps({testID: 'money-tx-sheet-txid-copy'}).find(n => n.props.onPress).props.onPress());
+  expect(setString).toHaveBeenLastCalledWith(txid);
+  act(() => tree.root.findAllByProps({testID: 'money-tx-sheet-explorer'}).find(n => n.props.onPress).props.onPress());
+  expect(openUrl).toHaveBeenCalledWith(`https://testex.verus.io/tx/${txid}`);
+  act(() => tree.unmount());
+  setString.mockRestore();
+});
+
+it('large system text: the Money cards take one column, the coin actions two', () => {
+  const {ActionGrid, ActionRow} = require('../parts');
+  mockStacked = true;
+  try {
+    let tree;
+    act(() => {
+      tree = create(<ActionGrid kinds={['receive', 'transfer', 'buy', 'sell']} testID="grid" />);
+    });
+    // One row per card.
+    const host = id => tree.root.find(n => n.type === 'View' && n.props.testID === id);
+    expect(host('grid').children).toHaveLength(4);
+    act(() => tree.update(<ActionRow kinds={['receive', 'transfer', 'convert']} testID="row" />));
+    // Two rows: two tiles, then one tile and an empty cell.
+    const rows = host('row').children;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].findAll(n => /^row-/.test(n.props.testID ?? '') && n.type === 'View')).not.toHaveLength(0);
+    expect(['receive', 'transfer', 'convert'].map(k => tree.root.findAllByProps({testID: `row-${k}`}).length > 0)).toEqual([true, true, true]);
+    act(() => tree.unmount());
+  } finally {
+    mockStacked = false;
+  }
 });

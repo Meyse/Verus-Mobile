@@ -9,18 +9,30 @@ export const colors = {
   fillSubtle: '#00000052',
   fillField: '#00000052', // p-2-0 fields use the activity-row fill (flow note R03e)
   fillIconButton: '#FFFFFF1A',
+  // Android back and close button: the soft round fill of Android 17 (DESIGN.md, Platform: Android).
+  // A dark grey at 66 %: a light circle on the page (#383838 on #292929) that stays dark on the
+  // bright onboarding gradient and the camera, so the white icon stays readable. Android only.
+  fillBackButton: '#404040A8',
   tabbar: '#3C3C3CB3',
   tabActive: '#3F3F3F',
   text: '#FFFFFF',
   textSecondary: '#EBEBEB',
   textMuted: '#737373',
   textOnPrimary: '#3D3D3D',
-  textPlaceholder: '#FFFFFF66',
+  // Placeholder and zero amount: white at 47.5 % (design 40 %), the least that reaches 4.5:1 on the
+  // lightest field fill (#0000000F).
+  textPlaceholder: '#FFFFFF79',
   border: '#FFFFFF1A',
   borderOnLight: '#0000001A',
   borderSubtle: '#FFFFFF14',
+  // Outline of a text field that has no other edge: white at 33 %, the least that reaches 3:1 on
+  // the field fill and on surfaceCard.
+  borderField: '#FFFFFF55',
   primary: '#FAFAFA',
-  accent: '#1F89FA',
+  // Accent text, icons and outlines on dark: #1F89FA (design) lightened to reach 4.5:1 on surface.
+  accent: '#2E91FA',
+  // Fill of the accent button under white text: the same blue darkened to reach 4.5:1.
+  accentFill: '#0573E9',
   success: '#42DF5E',
   successSoft: '#90F993',
   highlight: '#FFD56F',
@@ -36,6 +48,11 @@ export const colors = {
   assetVrsc: '#3165D4',
   // Android Brand take (Paper p-3-0, A02-A09)
   androidActive: '#6DB4FF',
+  // Material 3 navigation bar: one step lighter than the page; the pill is the accent at 26 %.
+  androidBar: '#333333',
+  androidActivePill: '#1F89FA42',
+  // Material 3 scrim behind a bottom sheet: black at 32 %.
+  androidScrim: '#00000052',
 };
 
 export const fonts = {
@@ -57,13 +74,16 @@ export const type = {
   title: t(fonts.semibold, 28, 36),
   titleCard: t(fonts.semibold, 28, 34),
   titleSmall: t(fonts.semibold, 20, 24),
+  // Android: the title of a full-screen page and of a tall sheet, next to the back or close button.
+  titlePage: t(fonts.semibold, 22, 28),
   label: t(fonts.semibold, 16, 19),
   bodyLarge: t(fonts.regular, 16, 19),
   body: t(fonts.regular, 14, 18),
   bodyStrong: t(fonts.semibold, 14, 18),
   labelSmall: t(fonts.semibold, 13, 16),
+  bodySmall: t(fonts.regular, 13, 16),
   caption: t(fonts.regular, 12, 15),
-  tab: t(fonts.semibold, 10, 12),
+  tab: t(fonts.semibold, 11, 13), // design 10 / 12; 11 is the smallest text size (accessibility rule 5)
 };
 
 export const space = {

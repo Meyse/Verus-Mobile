@@ -39,7 +39,7 @@ same subject.
 
 | Date | Decision |
 | --- | --- |
-| 2026-11-25 | Sheets and alerts: when a sheet or an alert is open, the screen behind it is completely blurred and darkened. The sheet card must stand apart from the background. The card has a thin gradient border, as in the design team's Figma file. See [Sheet and alert](#sheet-and-alert). |
+| 2026-11-25 | Sheets and alerts: when a sheet or an alert is open, the screen behind it is completely blurred and darkened. The sheet card must stand apart from the background. The card has a thin gradient border, as in the design team's Figma file. Replaced on 2026-12-11 by the system sheet decision. See [Sheet and alert](#sheet-and-alert). |
 | 2026-11-25 | Onboarding background: one shared gradient background behind the whole onboarding. Its colour changes slowly with time. It does not depend on the step. The first glow sits 67 px higher than in the Paper still of "Onboarding 02". See [Onboarding background](#onboarding-background). |
 | 2026-11-25 | Tabs: the redesign keeps the design team's 4 tabs: Home, Credentials, Money, Agents. Which current app functions go to which tab is still open. |
 | 2026-11-25 | Font: the app bundles Inter. Status on 2026-11-25: no Inter font file is in any local branch yet (checked `main`, `origin/main`, `claude/rn-upgrade`, `claude/redesign-onboarding-mockup`). |
@@ -47,9 +47,19 @@ same subject.
 | 2026-11-25 | Onboarding flow: the real flow is Paper page `p-2-0` "Onboarding - real flow" with its flow note. It adds one colour that the design team does not have: error red `#FF6B6B`. This colour is an addition by Max's side, not by the design team. |
 | 2026-11-25 | Sheet source: the Figma CSS export of the design team's sheet ("Send selected attributes?"), pasted by Max, is the source for [Sheet and alert](#sheet-and-alert). File: `~/.claude/orchestrator/notes/valu-wallet-redesign-figma-sheet-css.md`. Where the Paper import differs, the Figma CSS wins. |
 | 2026-11-25 | Import order (Max's leaning): on import, the recovery phrase comes before the password. A technical check runs in the Paper flow thread. Not final until that check is done. |
-| 2026-11-25 | Platform look: the iOS designs use liquid glass for the tab bar and the back button. An Android version of those parts, in the newest Android visual style, is being designed on a new Paper page by another thread. See [Platform: Android](#platform-android). |
-| 2026-12-09 | Sheet backdrop: the real screen blurred 20, under #1C1C1F at 60 % (Max's choice; 94 % with blur 40 looked black). |
+| 2026-11-25 | Platform look: the iOS designs use liquid glass for the tab bar and the back button. An Android version of those parts, in the newest Android visual style, is being designed on a new Paper page by another thread. Replaced on 2026-12-11 by the native Android decision. See [Platform: Android](#platform-android). |
+| 2026-12-09 | Sheet backdrop: the real screen blurred 20, under #1C1C1F at 60 % (Max's choice; 94 % with blur 40 looked black). Replaced on 2026-12-11 by the system sheet decision. |
 | 2026-12-09 | Sheet close: a sheet with a drag handle has no close button. It closes by a swipe down, a tap outside the sheet, and Back on Android. The handle is the "Close" element for screen readers (Max's decision; the Paper artboards of "Select account" still show the button). |
+| 2026-12-11 | Full-height sheets on iOS: the credential sheets (Scan QR code, Receive Credential, Share Request) are system sheets and stay native. They keep the system grabber. The new Home runs in the dark system style, so iOS draws its dark dim behind the sheet and the sheet stands apart from the screen behind. No dim or blur of our own, and no change to the sheet colour. See [Full-height system sheet (iOS)](#full-height-system-sheet-ios). |
+| 2026-12-11 | Android is native: each platform uses its own system patterns. On Android the tab bar is the Material 3 navigation bar, a full-screen page opens with the platform motion and has its title on the left, and a sheet is a Material 3 modal bottom sheet. This applies to every new screen. It replaces the Android Brand floating pill and the placeholder rule of 2026-11-25. See [Platform: Android](#platform-android). |
+| 2026-12-11 | In-app sheets are system sheets (Max: everything is native). Every partial sheet (`Sheet`, `SheetFrame` in `src/redesign/components/Sheet.js`) is the system sheet of its platform and fits its content. iOS 26 and later: the system sheet with dark Liquid Glass (a clear background, the dark system style, no tint of our own). iOS 15.1 to 18: the same sheet with the Valu colour `#292929`. Android: the Material 3 system bottom sheet. No half or full height detents (they cut content). The blur, the tint and the gradient border of our own are gone. See [Sheet and alert](#sheet-and-alert). |
+| 2026-12-11 | iOS glass buttons are interactive (Max): each round glass icon button (back, close, the Home scan button) uses the system press effect of Liquid Glass. See [Platform: iOS](#platform-ios). |
+| 2026-12-12 | The credential view is a sheet, not a page from the right: the user looks at one card and goes back. A page from the right is for a step deeper. It opens from Home, from the Activity list and from the Credentials tab, in the same system sheet as Receive Credential and Share Request (iOS Liquid Glass with the grabber; Android Material 3 with the handle). It closes with the X, a swipe down, and Back on Android. The content scrolls inside the sheet. |
+| 2026-12-12 | Copy button: one form in every place. Next to a value it is the round 44 px icon button with the copy icon; when the copy is the main action it is a full button with a label and the same icon. Both show a check mark and "Copied" for 1.4 s. See [Copy button](#copy-button). |
+| 2026-12-12 | Transaction details: a row of the coin's transaction list opens a sheet in the "Ledger" layout (title "Transaction", date, status badge; the amount line with the coin; one row per fact with the label above the value; "View in explorer" as a link row with the external-link icon). No Figma frame exists for it; the options are on the Design canvas "Transaction details sheet explorations". |
+| 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
+| 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 % (later the same day `#404040A8`, readable on the gradient and the camera; see [Back button and close mark](#back-button-and-close-mark-material-3-icon-button)), and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
+| 2026-12-14 | iOS, every version: the selected tab has a filled icon (Max, 2026-12-14), so colour is not the only sign. First built for iOS 15 to 18 only; Max asked for it on iOS 26 (Liquid Glass) also, the same day. Android is unchanged. See [Tab bar](#tab-bar). |
 
 ### Artboards
 
@@ -414,9 +424,8 @@ a full pill. Keep 24 so that the button matches the cards.
 - 1 px solid `#0000001A` (`--color-border-on-light`) on every white
   (`#FAFAFA`) button.
 - 1 px solid `#FFFFFF14` on the tab bar.
-- Sheet card: a thin gradient border by decision of 2026-11-25. Paper shows
-  it flat (`#FFFFFF1A`). The gradient stops must come from Figma. See
-  [Sheet and alert](#sheet-and-alert) and Open points.
+- Sheet: no border of our own since 2026-12-11; the system sheet draws its
+  edge. See [Sheet and alert](#sheet-and-alert).
 - Text field: 1 px solid. Focused: `#1F89FA`. Not focused: `#FFFFFF`.
 - Scanner corner marks: 3 px solid `#FFFFFF` on two sides, 18 × 18, radius
   4 px on the outer corner.
@@ -436,8 +445,8 @@ a full pill. Keep 24 so that the button matches the cards.
     blur 40 px, 70 %; `#2B2B30` 200 × 90, blur 36 px, 80 %.
   - Hex overlay: SVG Gaussian blur (see [Onboarding background](#onboarding-background)).
 - The blobs are drawn stand-ins for "the real screen behind, blurred and
-  darkened" (decision of 2026-11-25). In code, blur the real screen. Do not
-  draw blobs.
+  darkened" (decision of 2026-11-25). Since 2026-12-11 the system sheet
+  draws the dim (and the Liquid Glass on iOS 26). Do not draw blobs.
 - The tab bar has an alpha fill but no backdrop blur in the designs.
 
 ## Icons
@@ -521,6 +530,26 @@ Sizes are in px (pt/dp). Tokens refer to the tables above.
   edges, top 67.
 - Do not: give it a border.
 
+### Copy button
+
+Decision of 2026-12-12 (Max: the copy button is the same in every place).
+
+- Next to a value (an address, a transaction ID, a message): the round icon
+  button above, 44 × 44, fill `--color-fill-icon-button`, with the copy icon
+  (two overlapping rounded squares, 20 px, stroke 1.5). Component:
+  `CopyButton` in `src/redesign/components/CopyButton.js`. It sits at the
+  right end of the row of its value.
+- When the copy is the main action of a sheet or screen (Receive: "Copy
+  address"; Backup: "Copy"): a full button with a label and the same icon.
+- Feedback, the same in both forms: after a press the icon is a check mark
+  (and the label of a full button is "Copied") for 1.4 s, and screen readers
+  hear "Copied". Hook: `useCopy` in `src/redesign/components/useCopy.js`.
+- A copy of a secret (the recovery phrase) also clears the clipboard after
+  60 s; that screen keeps its own code for this and shows "Copied" for 2 s.
+- Do not: copy on a press of the value text alone, with no visible button.
+- Do not: put a copy button next to a name that is not an address (the own
+  place "Transparent").
+
 ### System alert buttons (05, 07)
 
 - Anatomy: two equal buttons side by side.
@@ -589,9 +618,62 @@ bar.
 
 ### Sheet and alert
 
-One component for every in-app sheet and in-app alert. Decision of
-2026-11-25: the screen behind is completely blurred and darkened, and the
-card stands apart with a thin gradient border.
+One component for every in-app sheet and in-app question:
+`src/redesign/components/Sheet.js` (`Sheet` for a question with buttons,
+`SheetFrame` for any other content). A new partial sheet must use it. Do not
+build a sheet of your own, and do not open a sheet in an RN `Modal`.
+
+Decision of 2026-12-11 (Max: everything is native): the sheet is the system
+sheet of the platform, and it fits its content
+(`src/redesign/components/systemSheet.js`, react-native-screens `formSheet`
+with `fitToContents`).
+
+- iOS 26 and later: `UISheetPresentationController` with the system grabber
+  and a clear background, so the system Liquid Glass shows. Every redesigned
+  root (the new Home, onboarding, the unlock screen) runs in the dark system
+  style (`src/redesign/components/darkSystemStyle.js`), so the glass, the dim
+  and the keyboard are dark. No tint of our own. The old wallet UI stays in
+  the light style.
+- iOS 15.1 to 18: the same system sheet with the Valu colour `#292929` (no
+  glass exists there). The version check is in app code (`HAS_GLASS`).
+- Android: the Material 3 system bottom sheet, see
+  [Platform: Android](#platform-android).
+- No half or full height detents: Max rejected them (content was cut). A
+  sheet with a long list (`fit`) is at most as high as the screen and its
+  list scrolls (on Android with `nestedScrollEnabled`).
+- The system draws the dim, the slide, the drag down and the tap outside
+  that close the sheet. Android Back closes it, or steps back inside it
+  (`onBack`). The drag handle is the one "Close" element for screen readers
+  (decision of 2026-12-09); on iOS that is the system grabber.
+- A sheet in the middle of an action (`swipe={false}`) shows no handle and
+  does not close by a drag, a tap outside or Back.
+- A sheet that holds an action that must finish (Sign, Send, a password
+  check), and the sheet that shows its result, passes `holdsAction`. On
+  Android that sheet is drawn by the app from open to close, because the
+  system sheet cannot refuse a drag. It looks the same as the system sheet.
+  iOS: no change (the system sheet refuses the drag). See
+  [Platform: Android](#platform-android).
+- One sheet at a time: the next sheet opens once the one before is gone
+  (`onDismiss`, `src/redesign/components/useAfterDismiss.js`).
+- A sheet can open over a full-height system sheet (Share Request, then the
+  confirm step).
+- Keyboard: the sheet rises above the keyboard (the system sheet by itself,
+  the drawn Android sheet by its own code). On a short phone (iPhone SE,
+  360 × 640) the sheet and the keyboard can be higher than the screen. Then
+  the content takes its tight form (`SheetTightContext`): a question sheet
+  shows no icon and no body text, the gaps are 16, and its two buttons share
+  one row with the confirm button on the right. The title, the field and
+  both buttons stay above the keyboard, also with an error line. The body
+  comes back when the keyboard closes. The sheet never goes under the
+  status bar.
+- Android Back with the keyboard open closes the keyboard only. The next
+  Back closes the sheet.
+
+The decisions of 2026-11-25 and 2026-12-09 (blurred screen behind, tint
+`#1C1C1F99`, floating card with a gradient border) are replaced. The content
+rules below (icon, title, body, item row, buttons, gaps) stay and apply on
+both platforms; the card values for the backdrop and the border no longer
+apply.
 
 Source: the design team's Figma CSS export of the "Send selected
 attributes?" sheet (`~/.claude/orchestrator/notes/valu-wallet-redesign-figma-sheet-css.md`)
@@ -603,9 +685,9 @@ differs from Figma".
 
 Anatomy, back to front:
 
-1. Backdrop: the current screen, blurred and darkened over its full area.
-2. Card, floating: it does not touch the screen edges, 24 px above the
-   bottom edge. No drag handle.
+1. Dim: drawn by the system.
+2. The system sheet, attached to the bottom edge (iOS 26 insets it from the
+   edges by itself), with its handle.
 3. Top group, column, gap 16: icon, then a text group (title, gap 16, body),
    then an optional item row.
 4. Button group, column, gap 8: primary button, optional secondary button.
@@ -613,10 +695,10 @@ Anatomy, back to front:
 
 | Part | Values (Figma CSS unless marked) | Token |
 | --- | --- | --- |
-| Backdrop tint | Not in the Figma CSS. Decision 2026-12-09: `#1C1C1F` at 60 % (`#1C1C1F99`) | `colors.sheetBackdrop` |
-| Backdrop blur | Not in the Figma CSS. Decision 2026-12-09: Gaussian blur 20 on the real screen. | Sheet.js |
+| Backdrop tint | Replaced on 2026-12-11: the system draws the dim. Was: decision 2026-12-09: `#1C1C1F` at 60 % (`#1C1C1F99`) | `colors.sheetBackdrop` |
+| Backdrop blur | Replaced on 2026-12-11: none of our own. Was: Gaussian blur 20 on the real screen (decision 2026-12-09). | — |
 | Card | Width 343, height 464 for this content, left 29 and bottom 24 on a 402-wide screen; flex column, `align-items: flex-start`; padding 24; gap 48; fill `#292929`; radius 24 | `--color-surface`, `--radius-lg`, `--spacing-6`, `--spacing-12` |
-| Card border | Not in the CSS export (a Figma gradient stroke does not export). Decision: thin gradient border. Exact stops, angle and width unknown. The screenshot shows a thin light edge. | — (Open point) |
+| Card border | Replaced on 2026-12-11: none of our own. Was: not in the CSS export (a Figma gradient stroke does not export). Decision: thin gradient border. Exact stops, angle and width unknown. The screenshot shows a thin light edge. | — (Open point) |
 | Content width | 293 (top group and button group) | — |
 | Icon | 48 × 48 frame, 40 × 40 vector centred, outline, stroke 2 px `#FFFFFF` | `--color-text` |
 | Title | Inter 600, 28 / 34, `#FFFFFF` | `--text-title`, line height 34 (see Open points) |
@@ -643,8 +725,8 @@ The 28 px sheet title has no style name in the export.
 
 Rules:
 
-- Do: blur and darken the real screen behind. The backdrop covers the status
-  bar area too.
+- Do: let the system draw the dim behind the sheet. Do not add a blur, a tint
+  or a border of our own.
 - Do: put the positive action on top (blue `#1F89FA`) and the cancel action
   under it (white).
 - Do: use the item row to name the party or item that the action concerns.
@@ -656,6 +738,36 @@ Rules:
 - Do not: build OS permission prompts (camera, Face ID). The OS draws them.
   The light alert on 05 and 07 copies the iOS look; its values are in
   [Alert and overlay colours](#alert-and-overlay-colours) for reference only.
+
+### Full-height system sheet (iOS)
+
+Decision of 2026-12-11. The credential sheets (Scan QR code, Receive
+Credential, Share Request) and the credential view (`RedesignCredentialDetail`)
+are iOS system sheets at full height. Every new
+full-height sheet on iOS uses the same setup (`NATIVE_SHEET_OPTIONS` in
+`src/redesign/home/HomeShell.js`).
+
+- Do: keep the sheet native. iOS draws the rounded top, the grabber, the dim
+  behind and the swipe down that closes.
+- Do: keep the system grabber. Apple's own sheets on iOS 26 show it.
+- Do: run the new Home in the dark system style on iOS
+  (`useDarkSystemStyle`). iOS then draws its dark dim behind the sheet. With
+  the light style, the screen behind (`#292929`) stayed as bright as the
+  sheet (`#1F1F1F`) and the two did not read as layers. The same style makes
+  the system keyboard and the system alerts dark.
+- Do: keep the sheet colour of the design (`#1F1F1F`).
+- Do not: add a dim, a blur or a scale of our own behind a system sheet.
+- Do not: expect the screen behind to move back. iOS 26 only dims it (seen
+  on 2026-12-11, also in Apple Contacts). iOS 18 and earlier moved it back.
+- The old wallet UI stays in the light system style.
+
+This section is about the full-height sheets. The partial sheets (in-app
+questions and choices) are system sheets too since 2026-12-11; see
+[Sheet and alert](#sheet-and-alert).
+
+Android: Receive Credential, Share Request and the credential view are
+Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
+[Platform: Android](#platform-android).
 
 ### Card (welcome card)
 
@@ -745,7 +857,12 @@ See Open points for back navigation.
 - iOS: the tab bar uses liquid glass (decision of 2026-11-25). The fill and
   border above are the flat Paper import; the iOS system material replaces
   them. Android: see [Platform: Android](#platform-android).
-- Do not: add a top border line or a solid full-width bar.
+- iOS, every version (also on the iOS 26 capsule): the selected tab has a filled icon (Max, 2026-12-14). Home,
+  Credentials, Money and Agents use the filled forms (`tab*Filled` in
+  `Icon.js`, `assets/tabs/tab*Filled.png`); Account uses `<letter>.circle.fill`
+  when selected and `<letter>.circle` when not.
+- Do not (iOS): add a top border line or a solid full-width bar. Android
+  uses the Material 3 navigation bar, which is a solid full-width bar.
 
 ### Camera scanner
 
@@ -755,18 +872,260 @@ See Open points for back navigation.
   (92, 528), (292, 528). The marked square is 218 × 218.
 - No title, no hint text, no close button in the design.
 
+## Platform: iOS
+
+Decision of 2026-12-11 (Max): iOS controls are native too. A control that
+iOS draws in Liquid Glass also takes its press effect from iOS.
+
+### Glass icon button (back, close, Home scan)
+
+Components: `GlassIconButton`, `BackButton` and `SharedBack` in
+`src/redesign/components/Layout.js`; `GlassSurface` in
+`src/redesign/components/GlassSurface.ios.js`.
+
+- A 44 × 44 circle of Liquid Glass with one icon.
+- The glass is interactive (`interactive`, the default of `GlassSurface`),
+  and the icon is a child of the glass. The touch must land on the glass:
+  then iOS plays its press effect (the glass grows, lights up and springs
+  back).
+- No press effect of our own on the glass: no opacity change, no scale.
+- Below iOS 26 there is no glass. The button is a plain circle
+  (`--color-fill-icon-button`) and dims to 70 % on a press.
+- Back button on a pushed screen (decision of 2026-12-12): ONE glass back
+  button for a whole stack, above the cards (`SharedBack`). It never moves
+  with a screen; the screens slide under it, as in the iOS 26 navigation bar
+  of Settings. The Home stack, Onboarding and Backup each have one. Backup
+  and Add account are flows inside the Home stack: their screens give their
+  button to the one of the Home stack, so there is never a second button.
+- A screen gives the fixed button its icon, label and action through
+  `BackButton` or `TopBar`, and keeps an empty 44 × 44 place for it in its
+  top bar. A screen never draws a back button of its own. A test fails when
+  a screen does (`components/__tests__/backButtonGuard.unit.test.js`).
+- Between two screens with a back button the button stays as it is in every
+  frame: same place, same glass, same icon. A screen with another icon (close
+  X on a full page, for example Add account and Scan QR in Onboarding) gives
+  that icon; the old icon fades out in 90 ms and the new one fades in.
+- From a screen with no back button (a tab): the glass materializes in place
+  (UIKit, 250 ms), glass from its first frame; the chevron fades in after
+  80 ms (260 ms). Back to such a screen: the chevron fades out (90 ms), then
+  the glass dematerializes in place (280 ms). These times are inside the ones
+  measured in Settings on iOS 26.5 at 60 fps.
+- Never fade, scale or move the glass by an opacity or a transform: the glass
+  stops (iOS 26.5). Only the icon inside the glass fades.
+- A press closes the keyboard while the finger is down. It runs the action
+  of the screen that had the button when the finger went down; if another
+  screen took the button before the release (a scan opens the next screen),
+  the release does nothing. After a press that opens another screen, a
+  second press before the transition has nearly ended (450 ms) does nothing,
+  so a fast double tap goes back one screen. A press that stays on the screen
+  (Backup words: the previous page) locks nothing.
+- VoiceOver and UI tests find Back at the screen's empty place (label and
+  test ID), in the screen's own order; the fixed button above it is hidden
+  from VoiceOver. A tap on the place lands on the fixed button.
+- Swipe back: while the finger drags, the button keeps the icon of the screen
+  that the finger moves. When the swipe completes, the button changes as for
+  Back (16 ms after the release). A cancelled swipe changes nothing. (Settings
+  fades the chevron with the drag when the screen below has no back button;
+  the fixed button changes only at the release.)
+- A drag that starts on the button swipes back too, as in Settings: the
+  screen follows the finger and completes or springs back as for an edge
+  swipe. The glass shows its press effect at the touch and ends it when the
+  drag starts; the release runs no Back. The drag follows the rules of a
+  press: it moves only the screen that had the button at the touch start,
+  only its own card, and nothing during the lock after a Back. A screen with
+  the swipe off (`gestureEnabled: false`), the first screen of a flow
+  (Backup) and a card still in its transition do not move; a screen that
+  loses the button during the drag springs back.
+- The close button on an iOS system sheet (`SheetScreen`, Scan QR) keeps its
+  own glass (`BackButton systemSheet`), from the first frame. iOS moves the
+  whole sheet as one layer, so no other glass overlaps it during the slide.
+  At the close the plain circle stands in at once.
+- New round glass button: use `GlassIconButton` or `BackButton`. Do not
+  set `interactive={false}` on a glass that the user can press, and do not
+  draw the icon in a layer above the glass.
+- The tab bar and the sheets (partial and full-height) are system parts;
+  iOS gives them their press and drag behaviour. A button inside a sheet
+  keeps its own press feedback.
+
 ## Platform: Android
 
-Placeholder. Decision of 2026-11-25: the iOS designs use liquid glass for
-the tab bar and the back button. An Android version of those parts, in the
-newest Android visual style, is being designed on a new Paper page by
-another thread. This section will hold its values when that page is ready.
+Decision of 2026-12-11 (Max): Android is native. Each platform uses its own
+system patterns: iOS its system sheets and liquid glass, Android
+Material 3. Do not copy an iOS pattern to Android, and do not copy an
+Android pattern to iOS. Colours, type, spacing and content are the same on
+both platforms; only the patterns below differ.
 
-Until then:
+Apply this to every new screen. Before you build a part that the system
+draws differently on the two platforms (a bar, a sheet, a page transition, a
+menu, a picker), find the Material 3 pattern and use it on Android.
 
-- Do not copy iOS liquid glass to Android.
-- Do not invent Android values for the tab bar or the back button.
-- All other tokens in this document apply to both platforms.
+The Material 3 sizes below are from the Material 3 specification. The
+colours are Valu colours chosen to fit them; the designer has not drawn
+these parts yet. When a design exists, it wins.
+
+### Tab bar (Material 3 navigation bar)
+
+Component: `src/redesign/home/AndroidTabBar.js`.
+
+- Full width, attached to the bottom edge. Its colour continues under the
+  system navigation area.
+- The bar is part of the layout: the content ends above it. A tab screen
+  keeps a 32 gap under its last row (`TAB_BAR_CLEARANCE`).
+- Size: 80 high. Icon 24. Label 12 / 16 / 600 (11 below a 400 dp width),
+  always shown.
+- Selected tab: a 64 × 32 pill behind the icon, radius 16, fill accent at
+  26 % (`#1F89FA42`); icon and label `#6DB4FF`. The ripple stays inside the
+  pill.
+- Motion (Max, 2026-12-11), in `src/redesign/home/AndroidTabIcon.js`: when
+  a tab becomes selected, the pill fades in and grows from its centre in
+  100 ms, and the icon makes one small move of its own in 340 ms (the door
+  opens, the star turns, the coin lands, the sparks twinkle, the account
+  tile pops). The colour changes at once. No motion when the system asks
+  for reduced motion.
+- One icon shape for both states. Only the colour shows the selected state.
+- Fill `#333333`, one step lighter than the page. No outline, no shadow, no
+  blur.
+- Do not: float the bar, round its corners, or give the selected tab a pill
+  around icon and label.
+
+### Full-screen page
+
+A screen that takes the whole display for one task (Scan QR code).
+
+- It is a normal screen of the stack and opens with the platform motion.
+  Back and the close mark close it.
+- Motion (Android 17 Settings, measured 2026-12-14; `androidPageOptions` in
+  `src/redesign/components/stackMotion.js`): the new page fades in and grows
+  from 90 % to 100 % in 220 ms; the page under it fades out and moves 8 % to
+  the left. Back is the reverse in 200 ms. The back circle belongs to its
+  page and moves with it. No slide from the right. With "Remove animations"
+  the page changes at once. The onboarding and backup screens over the
+  shared gradient grow from 90 % in the same way (their own timing, with
+  the glow). iOS keeps its slide.
+- Top row: the close mark (X) or the back arrow on the left, the title next
+  to it on the left, 22 / 28 / 600 (`type.titlePage`), one line with an
+  ellipsis. An action, when there is one, on the right. The left edge of
+  the button's circle is the left edge of the content (the hint text on
+  Scan QR code).
+- A hint under the top row is left-aligned.
+- Do not: slide it up from the bottom like an iOS sheet, and do not centre
+  the title.
+
+### Sheet (Material 3 modal bottom sheet)
+
+Every sheet on Android is the Material 3 system bottom sheet of
+react-native-screens (`BottomSheetBehavior`). Decision of 2026-12-11 (Max):
+the system sheet, not a sheet drawn in JS. One exception: a sheet that holds
+an action that must finish is drawn by the app, with the same look (see
+below).
+
+- Attached to the bottom edge, full width. Top corners 28, bottom corners 0.
+  The sheet colour continues under the system navigation area.
+- Scrim: the system scrim over the whole window. No blur, no gradient border.
+- Drag handle: 32 × 4, radius 2, white at 40 %, centred on top (the app
+  draws it; react-native-screens has none on Android).
+- Close: a tall sheet (detent 1.0, full height below the status bar) has no scrim strip above it to
+  tap: it closes with the X, a drag down and Back. A sheet that is not on
+  the screen yet (it waits for the sheet before it to go) ignores Back.
+- A sheet that holds an action that must finish (`holdsAction`: the Share
+  Request confirm step and its result, the old-wallet password sheet) is
+  drawn by the app (`src/redesign/components/drawnSheet.js`, an RN `Modal`)
+  from open to close. Why: the drag of the system bottom sheet is in native
+  code, and it hid the confirm sheet during Sign (26 of 27 fast drags). The
+  drawn sheet looks the same: bottom edge, full width up to 640, top corners
+  28, fill `#292929` under the navigation area, the 32 × 4 handle, black
+  scrim at 30 % (the dim of the system sheet). While the action runs
+  (`swipe={false}`) a drag, a tap on the scrim and Back do nothing; the lock
+  starts with the tap on the action button, and the screen of the sheet
+  does not go back. The `Modal` covers the whole window, also a full-height
+  sheet behind it. Any other sheet stays the system sheet. A sheet with
+  `swipe={false}` must pass `holdsAction` on Android.
+- Keyboard: while a system sheet is open the window does not pan
+  (`windowPan.js`); the sheet sits on the keyboard by itself. The drawn
+  sheet rises by the keyboard height; in its tight form its place above
+  the keyboard is part of the layout, so the form and the place change in
+  the same frame. Tight form and Back: see
+  [Sheet and alert](#sheet-and-alert).
+- The partial sheets (`Sheet`, `SheetFrame` in
+  `src/redesign/components/Sheet.js`) fit their content. Fill `#292929`.
+  An Android system sheet is drawn inside its stack, so `SheetHost`
+  (`src/redesign/components/systemSheet.js`) at each redesigned root (the
+  new Home, onboarding) draws it over the window. A new redesigned root
+  that opens sheets must have a `SheetHost`.
+- The full-height sheets (Receive Credential, Share Request, the credential view) are system
+  sheets of the native stack (`ANDROID_SHEET_OPTIONS` in
+  `src/redesign/home/HomeShell.js`, screen `credentials/SheetScreen.js`).
+  They go up to the status bar, as the Android photo picker (Max,
+  2026-12-14): detent 1.0, which react-native-screens measures from the
+  window height minus the system top inset, so the top edge is the bottom
+  of the status bar and the sheet never goes under it. The 28 dp top
+  corners and the handle stay. The top row is the full-screen page row: the
+  X on the left (its circle at 20 dp), the title next to it
+  on the left, 22 / 28 / 600, one line with an ellipsis. iOS keeps the
+  centred title.
+  Fill `#292929`, as the partial sheets (Max, 2026-12-12): the scrim
+  darkens the page behind to about `#1A1A1A`, and `#1F1F1F` did not stand
+  apart from it. iOS keeps `#1F1F1F`.
+- New sheet: use one of these two components. Do not build a third.
+
+### Back button and close mark (Material 3 icon button)
+
+Component: `BackButton` in `src/redesign/components/Layout.js`. Decision of
+2026-12-11 (Max).
+
+- A white icon in a soft round fill, as Android 17 (Max, 2026-12-14): 40 dp,
+  fill dark grey `#404040` at 66 % (`#404040A8`, `colors.fillBackButton`).
+  No glass, no blur, no border. The touch area is 48 dp (4 dp past the
+  circle on each side).
+- One fill on every background, no case per screen. The first fill, white at
+  12 % (`#FFFFFF1F`), was nearly invisible on the bright green of the
+  onboarding gradient (Recover a wallet, Android 17, 2026-12-14): the white
+  icon had 1.8 : 1 against it. With `#404040A8` (WCAG 2 contrast of the
+  white icon against the circle; a UI part needs 3 : 1):
+  - lightest gradient under the circle (`#9FC1A6`, measured): circle
+    `#606C63`, icon 5.5 : 1, circle against the gradient 2.8 : 1;
+  - page `#292929`: circle `#383838` (a light circle on the page, as
+    before but a little softer: 1.24 : 1 against the page, was 1.46 : 1),
+    icon 11.7 : 1;
+  - camera of a scanner, worst case a white scene: circle `#818181`, icon
+    3.9 : 1.
+- Position: the left edge of the circle is at 20 dp on every screen
+  (`BACK_LEFT_ANDROID`, one constant), and its top is the same distance
+  below the status bar (`useTopBarTop`; a tall sheet has its handle row
+  above). Android 17 keeps the button fixed while the content below has its
+  own edge (16 dp cards on Activity, the centred column on dense screens).
+  The touch area starts at 16 dp.
+- The fill is a surface, but scrolling content still must not pass under
+  it: on a page that scrolls, the scroll area starts below the top bar
+  (coin screen, Money details; decision of 2026-12-12). On iOS the glass
+  back button floats over the content.
+- Back is the Material 3 arrow; close is the X.
+- Press: a round ripple inside the circle, radius 20. No opacity change.
+- Do not: draw the iOS glass circle or the chevron on Android.
+
+### Press feedback (Material ripple)
+
+Helper: `src/redesign/components/press.js`. Decision of 2026-12-11 (Max).
+
+- Each part that the user can press shows the Material ripple on Android:
+  buttons, text links, rows, tiles, pills, chips and segments.
+- The ripple stays inside the part and follows its corner radius: the
+  ripple is the foreground of the `Pressable`, and `rippleClip` in its
+  style cuts it to the rounded shape. Use the two together. Colour:
+  white at 16 % on a dark fill (`RIPPLE`), black at 16 % on a light fill
+  such as the white primary button (`RIPPLE_ON_LIGHT`).
+- An icon with no fill (the eye in a password field, the Home scan button)
+  has a round ripple, radius 20 (`RIPPLE_ICON`).
+- No opacity or fill change on a press on Android. Write the iOS pressed
+  style with `pressedStyle(pressed, style)`; it does nothing on Android.
+- A part that is off shows no ripple.
+- New `Pressable`: give it `android_ripple` from the helper.
+- Not changed: the credential cards (in the stack, in Receive Credential
+  and in Share Request). A card is a drawn picture with its own corners.
+
+### Not changed yet
+
+- Android alerts copy the iOS look (see Open points).
 
 ## Token table (Tailwind v4 theme proposal)
 
@@ -1092,12 +1451,10 @@ family name (for example `Inter-Regular`, `Inter-SemiBold`), because
     (its default), Breathing, Flowing and Colour only.
 12. Real icon set name. The icons are exported SVG paths, not a named
     library.
-13. Sheet card gradient border: Paper shows a flat 1 px `#FFFFFF1A` border on
-    every sheet. Max decided on a thin gradient border, as in the team's
-    Figma file. The gradient stops, angle and width must come from Figma.
-14. Sheet backdrop blur radius and tint alpha for a real blurred screen.
-    Paper has only drawn stand-ins (blobs with `blur(28px)`–`blur(40px)`) and
-    the `#28283066` tint on 05 and 07.
+13. Sheet card gradient border: closed on 2026-12-11. The system sheet draws
+    its own edge.
+14. Sheet backdrop blur and tint: closed on 2026-12-11. The system sheet
+    draws the dim.
 15. Weight 500 appears once in Figma (`font/size/title/100`, a hidden button
     sub-label). This document keeps two weights until a visible use exists.
 

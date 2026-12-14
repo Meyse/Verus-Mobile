@@ -1,16 +1,18 @@
 // "Security" of the Account tab (not drawn; Max 2026-12-08: it holds Face ID and Change password).
 // One Face ID entry and one password for all accounts on this phone.
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSelector} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
-import {getSupportedBiometryType} from '../../utils/keychain/keychain';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import Icon from '../components/Icon';
 import {biometryName} from '../logic/biometry';
+import {refreshBiometry, refreshKept, useBiometry, useKept} from '../logic/biometryCache';
 import {colors, type} from '../theme/tokens';
 import {accountsWithOwnPassword, setFaceIdForAllAccounts} from './accountActions';
 import {securityCopy} from './changePasswordCopy';
+import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
 
 const RETRY_MS = 1500;
 
@@ -22,7 +24,8 @@ function Row({title, body, value, onPress, busy, testID}) {
       accessibilityLabel={[title, value].filter(Boolean).join(', ')}
       accessibilityState={{busy: !!busy}}
       testID={testID}
-      style={({pressed}) => [styles.row, pressed && {opacity: 0.8}]}>
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.row, pressedStyle(pressed, {opacity: 0.8})]}>
       <View style={{flex: 1, gap: 4}}>
         <Text style={[type.label, {color: colors.text}]}>{title}</Text>
         {body ? <Text style={[type.body, {color: colors.textSecondary}]}>{body}</Text> : null}
@@ -40,39 +43,33 @@ export default function SecurityScreen({navigation}) {
   const storedAccounts = useObjectSelector(state => state.authentication.accounts);
   const accounts = storedAccounts ?? [];
   const on = accounts.find(a => a.accountHash === openHash)?.biometry === true;
-  const [biometry, setBiometry] = useState(null);
+  // The cached OS answer (read at unlock), so the row is in the first frame; read again on focus and
+  // when the app comes back from the background (a change in the OS settings).
+  const biometry = useBiometry(navigation);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   // Names of the accounts that keep their own password (null: not known yet). The copy says "all
   // accounts" only when there are none. Read again when the list of accounts changes (not for a
   // flag or a public id on an account: each read opens every key and is slow, and a read that is
   // replaced before it ends shows nothing). A failed read is tried once more.
-  const [kept, setKept] = useState(null);
+  // The cached answer (logic/biometryCache.js, read at unlock) is in the first frame; the read below
+  // only refreshes it. Not known yet (first run): the neutral line, as before.
   const hashes = accounts.map(a => a.accountHash).join(',');
+  const kept = useKept(hashes);
 
   useEffect(() => {
     let live = true;
     let timer = null;
     const read = retry =>
-      accountsWithOwnPassword()
-        .then(names => live && setKept(names))
-        .catch(() => {
-          if (!live) return;
-          if (retry) timer = setTimeout(() => read(false), RETRY_MS);
-          else setKept(null);
-        });
+      refreshKept(hashes, accountsWithOwnPassword).catch(() => {
+        if (live && retry) timer = setTimeout(() => read(false), RETRY_MS);
+      });
     read(true);
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [hashes]);
-
-  useEffect(() => {
-    getSupportedBiometryType()
-      .then(setBiometry)
-      .catch(() => setBiometry({biometry: false}));
-  }, []);
 
   const name = biometryName(biometry);
   const title = `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
@@ -82,7 +79,11 @@ export default function SecurityScreen({navigation}) {
     setBusy(true);
     setError(null);
     try {
+      // Turning it on asks the OS first: the row may show a cached state from before a change in the
+      // OS settings.
+      if (!on && !(await refreshBiometry())?.biometry) throw new Error('Biometry not available');
       await setFaceIdForAllAccounts(!on);
+      refreshKept(hashes, accountsWithOwnPassword).catch(() => {});
     } catch (e) {
       setError(`${title} did not change. Try again.`);
     } finally {

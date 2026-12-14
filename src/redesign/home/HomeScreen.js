@@ -4,13 +4,12 @@
 // Backup (Paper p-5-0): the first funds open a sheet one time; after "Later" a card stays on top
 // of Home until the backup is done. Neither blocks the wallet.
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Image, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
-import {SvgXml} from 'react-native-svg';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useDispatch, useSelector, useStore} from 'react-redux';
 import {formatCurrency} from 'react-native-format-currency';
-import {Canvas, Circle, SweepGradient, vec} from '@shopify/react-native-skia';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import {conditionallyUpdateWallets} from '../../actions/actionDispatchers';
 import {API_GET_BALANCES, API_GET_FIATPRICE, API_GET_INFO} from '../../utils/constants/intervalConstants';
@@ -28,9 +27,12 @@ import {backupPrompt, markFundsSheetShown, readBackup} from '../state/backupStat
 import {colors, type} from '../theme/tokens';
 import {TAB_BAR_CLEARANCE} from './tabBarMetrics';
 import {useAfterDismiss} from '../components/useAfterDismiss';
-import {DEMO_ACTIVITY, DEMO_CREDENTIAL, DEMO_HOME, DemoIcon, DemoTile} from './demoHome';
-import {CredentialTile, HomeRequests, useCredentialActivity} from '../credentials/HomeRequests';
+import {DEMO_ACTIVITY, DEMO_HOME} from './demoHome';
+import ActivityList, {HOME_ACTIVITY_MAX} from './ActivityList';
+import {HEX_BACKGROUND} from './homeArt';
+import {HomeRequests, useCredentialActivity} from '../credentials/HomeRequests';
 import {useOpenRequests} from '../credentials/credentialRequests';
+import {RIPPLE_ICON} from '../components/press';
 
 const IS_ANDROID = Platform.OS === 'android';
 // false: Home shows no balance and no currency list (Max, 2026-11-26: not in the demo video). The
@@ -39,26 +41,17 @@ const SHOW_BALANCES = false;
 
 function HeaderButton({icon, label, onPress, testID}) {
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={4} testID={testID}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={4}
+      testID={testID}
+      android_ripple={RIPPLE_ICON}>
       <GlassSurface style={styles.headerButton}>
         <Icon name={icon} />
       </GlassSurface>
     </Pressable>
-  );
-}
-
-// Avatar of the activity row: conic gradient tile with the Valu mark (R16).
-const CONIC = ['#B1FFCA', '#7BFEA4', '#45FC7E', '#33E4BF', '#21CBFF', '#51A4FD', '#81D2E4', '#B1FFCA'];
-function ActivityAvatar() {
-  return (
-    <View style={styles.avatar}>
-      <Canvas style={StyleSheet.absoluteFill}>
-        <Circle cx={20} cy={20} r={30}>
-          <SweepGradient c={vec(20, 20)} colors={CONIC} start={90} end={450} />
-        </Circle>
-      </Canvas>
-      <Icon name="valuMark" />
-    </View>
   );
 }
 
@@ -68,19 +61,6 @@ const ACTIVITY_COPY = {
 };
 // Paper round 9 (Backup 09): one row for both ways (words or chip). Real state, not demo content.
 const BACKUP_ROW = {title: 'Wallet backup', body: 'You backed up your wallet'};
-const BACKUP_TILE =
-  '<svg width="22" height="22" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">' +
-  '<path d="M12 3L19 6V11.5C19 15.6 16.1 19.2 12 20.5C7.9 19.2 5 15.6 5 11.5V6L12 3Z" fill="none" stroke="#42DF5E" stroke-width="1.6" stroke-linejoin="round"/>' +
-  '<path d="M9 12L11.2 14.2L15.2 10" fill="none" stroke="#42DF5E" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>' +
-  '</svg>';
-function BackupAvatar() {
-  return (
-    <View style={[styles.avatar, {backgroundColor: '#23402C'}]}>
-      <SvgXml xml={BACKUP_TILE} width={22} height={22} />
-    </View>
-  );
-}
-
 function HomeCard({icon, title, body, button, onPress, testID}) {
   return (
     <View style={styles.card} testID={testID}>
@@ -105,7 +85,6 @@ export default function HomeScreen({navigation}) {
   const [welcome, setWelcome] = useState(undefined); // undefined while loading
   const [backup, setBackup] = useState(null);
   const [fundsSheet, setFundsSheet] = useState(false);
-  const [demoInfo, setDemoInfo] = useState(false);
   const root = useRef(null);
 
   const accountHash = useSelector(state => state.authentication.activeAccount?.accountHash);
@@ -197,11 +176,11 @@ export default function HomeScreen({navigation}) {
   // credentials are read: an empty list while they decrypt is not "nothing real".
   const hasReal = real.length > 0 || openRequests.length > 0 || credentialCount > 0;
   const showSamples = DEMO_HOME && credentialsLoaded && !hasReal;
-  const showDemoCredential = showSamples;
   const rows = [
     ...real.map(r => ({avatar: 'valu', ...r, time: timeAgo(r.at)})),
     ...(showSamples ? DEMO_ACTIVITY : []),
   ];
+  const openActivity = row => navigation.navigate('RedesignCredentialDetail', {id: row.id});
 
   const onDismiss = () => {
     setWelcome(w => ({...w, dismissed: true}));
@@ -211,6 +190,8 @@ export default function HomeScreen({navigation}) {
   return (
     <BackdropSourceContext.Provider value={root}>
     <View ref={root} collapsable={false} style={styles.root}>
+      {/* Figma Home: the hexagon pattern stays behind the top of the screen, also behind the status bar. */}
+      <Image source={HEX_BACKGROUND.source} style={styles.hex} resizeMode="cover" accessible={false} accessibilityIgnoresInvertColors />
       {/* The scroll area starts under the status bar, so the balance never scrolls under the clock. */}
       <ScrollView
         style={{marginTop: insets.top}}
@@ -224,8 +205,8 @@ export default function HomeScreen({navigation}) {
         {backupCard ? (
           <HomeCard
             icon="shieldAlertYellow"
-            title="Back up your wallet"
-            body="You have funds in this wallet. If you lose this phone, you need a backup to get them back."
+            title="Your funds have no backup"
+            body="If you lose this phone, you lose your funds."
             button="Back up now"
             onPress={openBackup}
             testID="home-backup-card"
@@ -248,6 +229,7 @@ export default function HomeScreen({navigation}) {
         {showBalances ? (
           <View style={styles.balance} testID="home-balance">
             <Text style={[type.labelSmall, styles.text]}>Total Balance</Text>
+            {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
             <Text style={[type.display, styles.text]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
               {!showBalance ? (
                 '***'
@@ -271,7 +253,7 @@ export default function HomeScreen({navigation}) {
                     <Text style={[type.label, styles.text]} numberOfLines={1}>
                       {look.name}
                     </Text>
-                    <Text style={[type.caption, {color: colors.textSecondary, opacity: crypto.isZero() ? 0.4 : 1}]}>
+                    <Text style={[type.caption, {color: colors.textSecondary, opacity: crypto.isZero() ? 0.53 : 1}]}>
                       {showBalance ? `${known ? formatCrypto(crypto) : '—'} ${look.ticker}` : '***'}
                     </Text>
                   </View>
@@ -282,66 +264,21 @@ export default function HomeScreen({navigation}) {
           </View>
         ) : null}
 
-        <HomeRequests navigation={navigation} showEmpty={!DEMO_HOME && !showWelcome && !backupCard} />
-        {showDemoCredential ? (
-          <View style={[styles.section, {marginTop: backupCard ? 32 : 25}]} testID="home-demo-credentials">
-            <View style={styles.sectionHeader}>
-              <DemoIcon name="wallet" />
-              <Text style={[type.label, styles.text]} accessibilityRole="header">
-                New credentials
-              </Text>
-            </View>
-            <View style={styles.credential}>
-              <View style={styles.credentialRow}>
-                <DemoTile name="issuer" />
-                <View style={styles.credentialText}>
-                  <Text style={[type.label, styles.text]}>{DEMO_CREDENTIAL.issuer}</Text>
-                  <Text style={[type.caption, {color: colors.textSecondary}]}>{DEMO_CREDENTIAL.claim}</Text>
-                </View>
-                <DemoIcon name="lock" size={20} />
-              </View>
-              <ValuButton
-                label={DEMO_CREDENTIAL.button}
-                onPress={() => setDemoInfo(true)}
-                style={styles.smallButton}
-                testID="home-demo-credential"
-              />
-            </View>
-          </View>
-        ) : null}
+        <HomeRequests navigation={navigation} showEmpty={!showWelcome && !backupCard} />
 
-        <View style={[styles.section, {marginTop: DEMO_HOME ? 32 : showWelcome || backupCard ? 70 : 40}]}>
-          <View style={styles.sectionHeader}>
-            <Icon name="activityClock" />
-            <Text style={[type.label, styles.text]} accessibilityRole="header">
-              Activity
-            </Text>
-          </View>
+        <View style={styles.section}>
+          <Text style={[type.titleSmall, styles.sectionTitle]} accessibilityRole="header">
+            Activity
+          </Text>
           {rows.length ? (
-            <View style={styles.activityGroup}>
-              {rows.map((row, i) => (
-                <Pressable
-                  key={row.key}
-                  testID={`home-activity-${row.key}`}
-                  disabled={!row.id}
-                  accessibilityRole={row.id ? 'button' : undefined}
-                  onPress={() => row.id && navigation.navigate('RedesignCredentialDetail', {id: row.id})}>
-                  {i > 0 ? <View style={styles.activityDivider} /> : null}
-                  <View style={styles.activityRow}>
-                  {row.tile ? <CredentialTile {...row.tile} /> : row.avatar === 'valu' ? <ActivityAvatar /> : row.avatar === 'backup' ? <BackupAvatar /> : <DemoTile name={row.avatar} />}
-                  {/* Figma "Activity": title, what happened, and the time under it; a chevron on a row that opens. */}
-                  <View style={styles.activityText}>
-                    <Text style={[type.label, styles.text]}>{row.title}</Text>
-                    <Text style={[type.caption, {color: colors.textSecondary}]}>{row.body}</Text>
-                    <Text style={[type.caption, {color: colors.textSecondary}]}>{row.time}</Text>
-                  </View>
-                  {row.id ? <Icon name="chevronRightSmall" /> : null}
-                  </View>
-                </Pressable>
-              ))}
-            </View>
+            <ActivityList
+              rows={rows.slice(0, HOME_ACTIVITY_MAX)}
+              onOpen={openActivity}
+              // "See all" only when Home does not show every row (Figma shows it from two rows on).
+              onSeeAll={rows.length > HOME_ACTIVITY_MAX ? () => navigation.navigate('RedesignActivity', {rows}) : undefined}
+            />
           ) : (
-            <Text style={[type.body, {color: colors.textSecondary, paddingHorizontal: 4}]}>No activity yet.</Text>
+            <Text style={[type.body, {color: colors.textSecondary, paddingHorizontal: 16}]}>No activity yet.</Text>
           )}
         </View>
       </ScrollView>
@@ -352,20 +289,12 @@ export default function HomeScreen({navigation}) {
         onDismiss={() => fundsNext.dismissed('funds')}
         icon={<Icon name="shieldAlert" />}
         title="You received funds"
-        body="Back up your wallet now. If you lose this phone, you need a backup to get your funds back."
+        body="Back up your wallet now. If you lose this phone, you lose your funds."
         testID="home-funds-sheet"
         buttons={[
           {label: 'Back up now', variant: 'accent', onPress: openBackup, testID: 'home-funds-backup'},
           {label: 'Later', onPress: () => setFundsSheet(false), testID: 'home-funds-later'},
         ]}
-      />
-      <Sheet
-        visible={demoInfo}
-        onClose={() => setDemoInfo(false)}
-        title="Sample credential"
-        body="This card is sample content for the demo. There is no credential to show."
-        testID="home-demo-sheet"
-        buttons={[{label: 'Close', onPress: () => setDemoInfo(false), testID: 'home-demo-close'}]}
       />
     </View>
     </BackdropSourceContext.Provider>
@@ -399,25 +328,8 @@ const styles = StyleSheet.create({
   assets: {marginTop: 20, gap: 16},
   assetRow: {flexDirection: 'row', alignItems: 'center', gap: 12},
   assetText: {flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
-  section: {paddingHorizontal: 16, gap: 8},
-  sectionHeader: {flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4},
-  // Paper round 9: an outlined card with no fill.
-  credential: {padding: 16, gap: 20, borderRadius: 24, borderWidth: 1, borderColor: colors.border},
-  credentialRow: {flexDirection: 'row', alignItems: 'flex-start', gap: 12},
-  smallButton: {height: 40, borderRadius: 20},
-  credentialText: {flex: 1, gap: 4},
-  // Team reference: the rows share one card, with a line between them under the text.
-  activityGroup: {borderRadius: 24, backgroundColor: colors.fillSubtle, paddingLeft: 16, paddingRight: 24},
-  activityRow: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 16},
-  activityDivider: {height: 1, marginLeft: 52, backgroundColor: colors.border},
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  activityText: {flex: 1, gap: 2},
-  activityMeta: {flexDirection: 'row', justifyContent: 'space-between', gap: 8},
+  // Figma Home 2078:34913: "Activity" 20 / 24 at left 36 (16 inside the card edge), card 12 below.
+  section: {marginTop: 32, paddingHorizontal: 16, gap: 12},
+  sectionTitle: {color: colors.textSecondary, paddingHorizontal: 16},
+  hex: {position: 'absolute', top: 0, left: 0, width: '100%', aspectRatio: HEX_BACKGROUND.aspectRatio},
 });
