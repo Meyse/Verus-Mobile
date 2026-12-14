@@ -21,7 +21,7 @@ The gate also runs by itself on each pull request and each push to `main`
 | 3 | Colour is never the only sign for selected, error, success: add an icon, a word or a shape | you (greyscale) |
 | 4 | Touch area of each control: 44 x 44 pt iOS, 48 x 48 dp Android (size, or size + `hitSlop`) | static check |
 | 5 | Text size: smallest 11; body 16 or 17 (target) | static check |
-| 6 | Text follows the system text size: `Text` and `TextInput` come from `components/Text.js` (never from `react-native`: the app default is off); no `allowFontScaling={false}`; no `maxFontSizeMultiplier` below 2 and no `fixedLines` without an `a11y-reason:` comment; all text and functions work at 200 %, nothing cut off (`minHeight`, not `height`, on anything that holds text) | static check + you |
+| 6 | Text follows the system text size: `Text` and `TextInput` come from `components/Text.js` (never from `react-native`: the app default is off); no `allowFontScaling={false}`; no `maxFontSizeMultiplier` below 2, no `fixedLines` and no `adjustsFontSizeToFit` without an `a11y-reason:` comment; all text and functions work at 200 %, nothing cut off (`minHeight`, not `height`, on anything that holds text); a sheet's content scrolls (`SheetFrame` does it; with `fit` the content brings its own `ScrollView`) | static check + you |
 | 7 | Paragraph line height 1.5 x the text size (target, warning) | static check |
 | 8 | Each control has a screen reader name, role and state (button, field, tab, radio) | lint + static check + you |
 | 9 | Each field has a visible label that stays; the placeholder is not the label | you |
@@ -52,6 +52,10 @@ The contrast numbers live in one place: `src/redesign/theme/contrastPairs.js` (`
   larger size `components/Text.js` lifts `numberOfLines`, so a one-line text wraps: let its row grow.
   A part that cannot grow (a fixed bar, a picture letter) takes `maxFontSizeMultiplier` and/or
   `fixedLines` with an `a11y-reason:`; the gate lists them all.
+  `components/Text.js` caps all text at 200 % and display text (24 and up) at 150 %. Parts side by
+  side (label and value, title and badge, name and buttons, a two-column grid) stack from
+  `useStacked()` (130 %): use it in the shared row or grid, never a per-screen copy, and keep the
+  default size unchanged.
 - Screen reader (VoiceOver, TalkBack): each name makes sense alone ("Show password", not "eye");
   the order follows the screen; headers have `accessibilityRole="header"`; state changes are read.
 - Visible labels above fields; error text in words, next to the field.
