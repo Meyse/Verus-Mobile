@@ -58,4 +58,27 @@ describe('rules 1, 2: every text colour is in the contrast table', () => {
   it('fails on an opacity that the table does not list', () => {
     expect(fails(`${head}const A = () => <Text style={{color: colors.textSecondary, opacity: 0.35}}>a</Text>;\n`).map((f) => [f.rule, f.value])).toEqual([[1, 'textSecondary at 35 %']]);
   });
+
+  it('fails on a colour that the table measured only as a graphic (3:1), used for text (4.5:1)', () => {
+    expect(fails(`${head}const A = () => <Text style={{color: colors.borderField}}>a</Text>;\n`).map((f) => [f.rule, f.value])).toEqual([[1, 'borderField']]);
+  });
+
+  it('reads a colour constant declared inside the component', () => {
+    expect(fails(`${head}const A = () => {\n  const c = '#123456';\n  return <Text style={{color: c}}>a</Text>;\n};\n`).map((f) => f.value)).toEqual(['#123456']);
+  });
+
+  it('checks the Android opacity too, and pairs an opacity with the colour of its own style', () => {
+    expect(fails(`${head}const A = () => <Text style={{color: colors.textSecondary, opacity: Platform.OS === 'android' ? 0.1 : 0.8}}>a</Text>;\n`).map((f) => f.value)).toEqual(['textSecondary at 10 %']);
+    const either = `${head}const s = StyleSheet.create({a: {color: colors.text}, b: {color: colors.textSecondary, opacity: 0.6}});\nconst A = ({on}) => <Text style={on ? s.a : s.b}>a</Text>;\n`;
+    expect(fails(either)).toEqual([]);
+  });
+
+  it('takes a reason only from the comment right above the colour', () => {
+    const code = `${head}const s = StyleSheet.create({\n  // a11y-reason: a disabled label\n  off: {color: '#123456'},\n  on: {color: '#654321'},\n});\nconst A = ({x}) => <Text style={x ? s.off : s.on}>a</Text>;\n`;
+    expect(fails(code).map((f) => f.value)).toEqual(['#654321']);
+  });
+
+  it('fails on Text through a namespace import of react-native', () => {
+    expect(fails(`import * as RN from 'react-native';\nconst A = () => <RN.Text>a</RN.Text>;\n`).map((f) => [f.rule, f.value])).toEqual([[6, 'RN.Text']]);
+  });
 });

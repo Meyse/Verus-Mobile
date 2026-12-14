@@ -18,6 +18,7 @@ export default function ValuButton({
   testID,
   accessibilityHint,
   icon,
+  hitSlop,
 }) {
   const isAccent = variant === 'accent';
   const isSubtle = variant === 'subtle';
@@ -33,6 +34,7 @@ export default function ValuButton({
       accessibilityLabel={label}
       accessibilityState={{disabled: off, busy: loading}}
       accessibilityHint={accessibilityHint}
+      hitSlop={hitSlop}
       android_ripple={off ? undefined : isAccent || isSubtle ? RIPPLE : RIPPLE_ON_LIGHT}
       style={({pressed}) => [
         rippleClip,

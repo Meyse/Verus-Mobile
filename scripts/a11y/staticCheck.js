@@ -72,11 +72,16 @@ function tableColours() {
   const {colors} = load(path.join(SRC, 'theme/tokens.js'));
   const {PAIRS} = load(path.join(SRC, 'theme/contrastPairs.js'));
   const hex = (c) => (colors[c] ?? c).toUpperCase();
-  const plain = new Set();
+  // A text colour must be measured as text (4.5:1); an icon colour as text or as a graphic.
+  const plain = {text: new Set(), icon: new Set()};
   const withOpacity = new Set();
-  for (const {fg} of PAIRS) {
-    if (typeof fg === 'string') plain.add(hex(fg));
-    else withOpacity.add(`${hex(fg.color)}@${fg.opacity}`);
+  for (const {fg, kind} of PAIRS) {
+    if (typeof fg !== 'string') {
+      if (kind !== 'graphic') withOpacity.add(`${hex(fg.color)}@${fg.opacity}`);
+      continue;
+    }
+    plain.icon.add(hex(fg));
+    if (kind !== 'graphic') plain.text.add(hex(fg));
   }
   return {colors, plain, withOpacity, hex};
 }
@@ -254,9 +259,19 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
     });
   }
 
-  // A written reason: "a11y-reason:" in a comment from 3 lines above the element to the prop.
+  // A written reason: "a11y-reason:" in the comment block right above line `from` (nothing but
+  // comments between), or on the lines from `from` to `to` (the element up to the prop).
   function reasonText(from, to) {
-    for (let l = Math.max(1, from - 3); l <= to; l++) {
+    let k = from - 1;
+    while (k >= 1) {
+      const t = lines[k - 1].trim();
+      if (/^\/\//.test(t)) k--;
+      else if (/\*\/\}?$/.test(t)) {
+        while (k >= 1 && !/\/\*/.test(lines[k - 1])) k--;
+        k--;
+      } else break;
+    }
+    for (let l = k + 1; l <= to; l++) {
       const m = /a11y-reason:\s*(.*?)\s*(\*\/\}?)?\s*$/.exec(lines[l - 1]);
       if (!m) continue;
       // The reason goes on over the next comment lines.
@@ -276,30 +291,37 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
 
 
   // Rules 1, 2: the colours a style or colour expression can take ('?' when the source does not say).
-  function colourValues(node, depth = 0) {
+  // scope: the Babel scope of the element, to read a constant declared inside a component.
+  function colourValues(node, scope, depth = 0) {
     if (!node || depth > 5) return ['?'];
+    const next = (n) => colourValues(n, scope, depth + 1);
     if (node.type === 'StringLiteral') return [node.value];
     if (node.type === 'MemberExpression' && node.object.name === 'colors' && !node.computed) return [`token:${node.property.name}`];
-    if (node.type === 'Identifier' && consts[node.name]) return colourValues(consts[node.name], depth + 1);
-    if (node.type === 'ConditionalExpression') return [...colourValues(node.consequent, depth + 1), ...colourValues(node.alternate, depth + 1)];
-    if (node.type === 'LogicalExpression') return node.operator === '&&' ? colourValues(node.right, depth + 1) : [...colourValues(node.left, depth + 1), ...colourValues(node.right, depth + 1)];
+    if (node.type === 'Identifier') {
+      const b = scope?.getBinding(node.name);
+      if (b?.constant && b.path.isVariableDeclarator() && b.path.node.init) return next(b.path.node.init);
+      if (consts[node.name]) return next(consts[node.name]);
+    }
+    if (node.type === 'ConditionalExpression') return [...next(node.consequent), ...next(node.alternate)];
+    if (node.type === 'LogicalExpression') return node.operator === '&&' ? next(node.right) : [...next(node.left), ...next(node.right)];
     return ['?'];
   }
   const NO_PAINT = new Set(['transparent', 'none']);
   const colourHex = (v) => (v.startsWith('token:') ? table.hex(v.slice(6)) : v.toUpperCase());
   const colourName = (v) => (v.startsWith('token:') ? v.slice(6) : v);
-  function checkColour(node, valueNode, kind, opacities = []) {
+  function checkColour(node, valueNode, kind, opacities = [], scope = null) {
     const reason = reasonText(node.loc.start.line, node.loc.end.line);
-    for (const v of colourValues(valueNode)) {
+    const plain = table.plain[kind];
+    for (const v of colourValues(valueNode, scope)) {
       if (v === '?' || NO_PAINT.has(v)) continue;
       if (v.startsWith('token:') && !(v.slice(6) in table.colors)) continue; // not a colour token
       const h = colourHex(v);
-      const listed = opacities.length ? opacities.every((o) => table.withOpacity.has(`${h}@${o}`)) : table.plain.has(h);
+      const listed = opacities.length ? opacities.every((o) => table.withOpacity.has(`${h}@${o}`)) : plain.has(h);
       if (!listed && reason) {
         add('warn', kind === 'icon' ? 2 : 1, node, colourName(v) + (opacities.length ? ` at ${opacities.map((o) => o * 100).join(', ')} %` : ''), `colour not measured (a11y-reason: ${reason})`);
         continue;
       }
-      if (!table.plain.has(h) && !opacities.length) {
+      if (!plain.has(h) && !opacities.length) {
         add('fail', kind === 'icon' ? 2 : 1, node, colourName(v), `${kind} colour not in the contrast table (theme/contrastPairs.js): add its pair`);
       }
       for (const o of opacities) {
@@ -311,10 +333,13 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
   }
   const TEXTS = new Set(['Text', 'TextInput']);
 
+  // `import * as RN from 'react-native'` or a default import: <RN.Text> skips components/Text.js.
+  const nativeNamespaces = new Set();
   traverse(ast, {
     ImportDeclaration(p) {
       if (p.node.source.value !== 'react-native' || file === TEXT_FILE) return;
       for (const sp of p.node.specifiers) {
+        if (sp.type !== 'ImportSpecifier') nativeNamespaces.add(sp.local.name);
         const n = sp.imported?.name;
         if (n === 'Text' || n === 'TextInput') {
           add('fail', 6, sp, n, `${n} from react-native does not follow the system text size: import it from components/Text.js`);
@@ -380,19 +405,27 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
         if (reason) add('warn', 6, maxScale, src(attrExpr(maxScale)), `text size cap (a11y-reason: ${reason})`);
         else add('fail', 6, maxScale, src(attrExpr(maxScale)), 'maxFontSizeMultiplier the check cannot read, with no "a11y-reason:" comment');
       }
-      if (TEXTS.has(name)) {
-        const st = styleObjects(attrExpr(attr(el, 'style')));
-        const colourProps = st.objs.map((o) => prop(o, 'color')).filter(Boolean);
-        const opacities = st.objs
-          .map((o) => prop(o, 'opacity'))
-          .filter(Boolean)
-          .map((o) => num(o.value)?.ios)
-          .filter((v) => v != null && v < 1);
-        for (const c of colourProps) checkColour(c, c.value, 'text', opacities);
-        const ph = attr(el, 'placeholderTextColor');
-        if (ph) checkColour(ph, attrExpr(ph), 'text');
+      const [ns, member] = name.split('.');
+      if (nativeNamespaces.has(ns) && (member === 'Text' || member === 'TextInput')) {
+        add('fail', 6, el, name, `${name} does not follow the system text size: use the ${member} of components/Text.js`);
       }
-      if (name === 'Icon' && attr(el, 'color')) checkColour(attr(el, 'color'), attrExpr(attr(el, 'color')), 'icon');
+      if (TEXTS.has(name)) {
+        // A colour pairs with the opacity of its own style object, and with an opacity from a style
+        // object that sets no colour (a dim style); both platform values count.
+        const st = styleObjects(attrExpr(attr(el, 'style')));
+        const opacitiesOf = (o) => {
+          const v = prop(o, 'opacity') && num(prop(o, 'opacity').value);
+          return v ? [...new Set([v.ios, v.android])].filter((x) => x < 1) : [];
+        };
+        const shared = st.objs.filter((o) => !prop(o, 'color')).flatMap(opacitiesOf);
+        for (const o of st.objs) {
+          const c = prop(o, 'color');
+          if (c) checkColour(c, c.value, 'text', [...new Set([...opacitiesOf(o), ...shared])], p.scope);
+        }
+        const ph = attr(el, 'placeholderTextColor');
+        if (ph) checkColour(ph, attrExpr(ph), 'text', [], p.scope);
+      }
+      if (name === 'Icon' && attr(el, 'color')) checkColour(attr(el, 'color'), attrExpr(attr(el, 'color')), 'icon', [], p.scope);
       if (!TOUCHABLES.has(name)) return;
       const hidden = attrExpr(attr(el, 'accessible'));
       if (hidden?.type === 'BooleanLiteral' && !hidden.value) return; // not a screen reader element

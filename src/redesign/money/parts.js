@@ -312,10 +312,12 @@ export function BarChart({series, width, onScrub, testID, label, describe}) {
   const latest = useRef({series, step, onScrub, scrubbable});
   latest.current = {series, step, onScrub, scrubbable};
   const current = useRef(-1);
-  // The point the screen reader is on (-1: the summary). A new range starts at the summary.
+  // The point the screen reader is on (-1: the summary). New values (a new range) start at the
+  // summary; a parent render with the same values keeps the point.
   const [spoken, setSpoken] = useState(-1);
-  useEffect(() => setSpoken(-1), [series]);
   const values = scrubbable ? series.values : null;
+  const valuesKey = values ? values.join(',') : '';
+  useEffect(() => setSpoken(-1), [valuesKey]);
   const say = i => (describe ? describe(i, values[i]) : String(values[i]));
   let summary;
   if (values?.length) {

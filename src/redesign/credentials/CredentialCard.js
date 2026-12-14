@@ -197,7 +197,8 @@ const styles = StyleSheet.create({
   fieldWide: {gap: 2},
   fieldLabel: {color: colors.text},
   fieldValue: {color: colors.text},
-  dates: {flexDirection: 'row', gap: 24, marginTop: 'auto'},
+  // At a large system text size the expiry date wraps under the issue date (rule 6).
+  dates: {flexDirection: 'row', flexWrap: 'wrap', columnGap: 24, rowGap: 4, marginTop: 'auto'},
   date: {color: colors.text},
   dateLabel: {fontFamily: fonts.semibold},
   expiredWrap: {...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center'},

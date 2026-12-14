@@ -13,6 +13,10 @@ import {useStoredCredentials} from './useStoredCredentials';
 import {cardTextColour, NEUTRAL_CARD_COLOUR} from './credentialFormat';
 import {HOME_SVG} from '../home/homeArt';
 
+// The two buttons are 40 high (design): 4 above and below reach 48 (accessibility rule 4). Not to
+// the sides: the buttons are 8 apart.
+const BUTTON_SLOP = {top: 4, bottom: 4};
+
 const KIND_TAG = {offer: 'Credential', pass: 'Pass', credential: 'Credential', share: 'Request'};
 
 // 40 x 40 tile in the card colour with the logo text (activity avatar, request card); dark or light
@@ -54,8 +58,8 @@ function RequestCard({item, onOpen}) {
         </View>
       </View>
       <View style={styles.buttons}>
-        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} testID="home-request-dismiss" />
-        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} testID="home-request-open" />
+        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-dismiss" />
+        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-open" />
       </View>
     </View>
   );

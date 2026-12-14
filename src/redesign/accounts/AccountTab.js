@@ -174,7 +174,8 @@ const styles = StyleSheet.create({
     maxWidth: 280,
   },
   card: {backgroundColor: colors.surfaceCard, borderRadius: 24, paddingHorizontal: 16},
-  row: {minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
+  // At a large system text size the value wraps under the title (accessibility rule 6).
+  row: {minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4, paddingVertical: 8},
   value: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1},
   divider: {height: 1, backgroundColor: colors.borderSubtle},
   dim: {opacity: 0.4},

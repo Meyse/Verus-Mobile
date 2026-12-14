@@ -60,6 +60,9 @@ export function AccountTile({initial, size = 32, active = false, style}) {
   const fontSize = size >= 100 ? 56 : size >= 32 ? 14 : 11;
   return (
     <View
+      // The letter is a picture: screen readers hear the account name next to it, not "A".
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
       style={[
         styles.tile,
         {width: size, height: size, borderRadius: size / 2},

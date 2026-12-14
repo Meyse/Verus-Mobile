@@ -194,3 +194,20 @@ this round).
 - iOS tab bar on iOS 15 to 18: the selected tab has no second sign (see above); filled icons need
   four new assets.
 - Money chart: a visible way to read one value without a drag (sighted users) is not built.
+
+### Found by review (Codex, round 2)
+
+| Screen and how to reach it | Component | Before | After | Rule | Why |
+| --- | --- | --- | --- | --- | --- |
+| Account tab: rows with a value at the right ("Remove account", "Only account") | `accounts/AccountTab.js` | title and value on one line; at 200 % they need about 440 pt on a 296 pt row | the row wraps: the value goes under the title at large text; same look at the default size | 6 | Text was cut at large text |
+| Credential card (full and front): issue and expiry dates | `credentials/CredentialCard.js` | two dates side by side; at 200 % the expiry date was clipped by the card | the expiry date wraps under the issue date | 6 | Text was cut at large text |
+| Home: credential offer and share request cards: "Dismiss", "See more" | `credentials/HomeRequests.js`, `components/ValuButton.js` (new `hitSlop` prop) | 40 high, no hitSlop | `hitSlop` 4 above and below (48); no visible change | 4 | Below 44 pt / 48 dp |
+| Account tab, Manage accounts, Select account, Android tab bar: account letter tile | `accounts/AccountUi.js` AccountTile | VoiceOver could stop on the letter ("A") before the name | the letter is hidden from screen readers; the name next to it is read | 8 | A picture letter is not a name |
+| Money chart (screen reader) | `money/parts.js` | a parent render (same values) put the screen reader back on the summary | the point stays until the values change | 12 | |
+| Text links ("Forgot password", "Import instead", ...) | `theme/contrastPairs.js` | `primary` measured only as a graphic | text pair added (passes) | 1 | Found by the stricter colour check |
+
+Gate (`scripts/a11y/staticCheck.js`): a text colour must be in the table as text (a graphic-only pair
+no longer counts); a colour constant inside a component is read; the Android opacity counts; an
+opacity pairs with the colour of its own style object (no false failure between two exclusive
+styles); an `a11y-reason:` counts only in the comment right above (or on) the element or style; `<RN.Text>`
+through a namespace or default import of `react-native` fails.

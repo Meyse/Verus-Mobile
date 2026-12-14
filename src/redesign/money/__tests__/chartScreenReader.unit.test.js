@@ -48,3 +48,15 @@ it('says when there is no history', () => {
   expect(c.props.accessibilityRole).toBeUndefined();
   expect(c.props.accessibilityValue).toEqual({text: 'No balance history'});
 });
+
+it('keeps the point when the parent renders again with the same values', () => {
+  let tree;
+  const el = () => <BarChart series={{values: [...values], heights: values}} width={330} label="Balance over time" describe={describe} testID="chart" />;
+  act(() => {
+    tree = create(el());
+  });
+  const c = () => tree.root.find(n => n.props.testID === 'chart' && n.props.accessibilityRole);
+  act(() => c().props.onAccessibilityAction({nativeEvent: {actionName: 'increment'}}));
+  act(() => tree.update(el()));
+  expect(c().props.accessibilityValue.text).toBe('point 0, 10');
+});
