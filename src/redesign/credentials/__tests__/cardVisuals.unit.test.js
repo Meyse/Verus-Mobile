@@ -115,9 +115,9 @@ describe('card surface', () => {
       const c = shift => Math.round(((parseInt(a.slice(1), 16) >> shift) & 255) * (1 - t) + ((parseInt(b.slice(1), 16) >> shift) & 255) * t);
       return `#${[16, 8, 0].map(sh => c(sh).toString(16).padStart(2, '0')).join('')}`;
     };
-    for (const colour of ['#FF2000', ...Object.values(TEST_COLOURS), ...HARD_COLOURS]) {
+    for (const colour of ['#FF2000', '#FA1E96', ...Object.values(TEST_COLOURS), ...HARD_COLOURS]) {
       const {ink, start, end} = cardPalette(colour);
-      const lowest = Math.min(...Array.from({length: 101}, (_, i) => contrastRatio(ink, lerp(start, end, i / 100))));
+      const lowest = Math.min(...Array.from({length: 1001}, (_, i) => contrastRatio(ink, lerp(start, end, i / 1000))));
       expect([colour, lowest >= 4.5]).toEqual([colour, true]);
     }
   });

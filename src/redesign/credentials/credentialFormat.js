@@ -339,7 +339,7 @@ export const cardTextColour = (colour, darkerShade) => {
 // and on the far end. When the full gradient breaks that, it gets weaker; a colour on which
 // neither text colour reads is first made a little darker or lighter.
 export const MIN_CARD_CONTRAST = 4.5;
-const GRADIENT_SAMPLES = 20;
+const GRADIENT_SAMPLES = 256; // one per possible 8-bit step along the gradient
 const COOL_DARK = '#2B2E5C';
 const COOL_LIGHT = '#8B88C8';
 const mix = (a, b, t) => {

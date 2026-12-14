@@ -21,24 +21,27 @@ const KIND_TAG = {offer: 'Credential', pass: 'Pass', credential: 'Credential', s
 
 // 40 x 40 tile in the card colour with the issuer mark (Figma Home "Activity") or else the logo
 // text; dark or light, whichever reads better on that colour.
-export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo, logoImage}) {
+export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo, logoImage, title}) {
   const ink = cardTextColour(colour);
   // An image the system cannot decode (for example a truncated PNG) shows the logo text, as the card does.
-  const [broken, setBroken] = useState(false);
+  // The state names the failed source, so a reused tile with a new source tries the new image.
+  const uri = logoImage ? `data:${logoImage.mimetype};base64,${logoImage.base64}` : null;
+  const [brokenUri, setBrokenUri] = useState(null);
+  const broken = brokenUri === uri;
   return (
     <View style={[styles.tile, {backgroundColor: colour}]}>
       {logoImage && !broken ? (
         // Decorative: the row title names the card.
         <Image
-          source={{uri: `data:${logoImage.mimetype};base64,${logoImage.base64}`}}
+          source={{uri}}
           style={[styles.tileImage, logoImage.transparent && {tintColor: ink}]}
-          onError={() => setBroken(true)}
+          onError={() => setBrokenUri(uri)}
           accessibilityIgnoresInvertColors
           accessibilityElementsHidden
           importantForAccessibility="no"
         />
       ) : (
-        <Text style={[type.labelSmall, {color: ink}]}>{logo || ''}</Text>
+        <Text style={[type.labelSmall, {color: ink}]}>{logo || (title || '').charAt(0).toUpperCase()}</Text>
       )}
     </View>
   );
@@ -132,7 +135,7 @@ export function useCredentialActivity() {
       body: i.card.kind === 'pass' ? 'Pass Accepted' : 'You accepted a credential',
       // Data that fails its integrity check is not issuer-branded: the neutral tile, no issuer colour or logo image.
       tile: i.verified
-        ? {colour: i.card.colour, logo: i.card.logo, logoImage: i.card.logoImage}
+        ? {colour: i.card.colour, logo: i.card.logo, logoImage: i.card.logoImage, title: i.card.name}
         : {logo: (i.card.name || '').charAt(0).toUpperCase()},
     }))
     .concat(sharedRows);

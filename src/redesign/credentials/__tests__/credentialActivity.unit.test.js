@@ -248,3 +248,21 @@ it('shows the logo text in the Home tile when the logo image cannot be decoded, 
   expect(tree.root.findAllByType(Image)).toHaveLength(0);
   expect(JSON.stringify(tree.toJSON())).toContain('GM');
 });
+
+it('tries a new logo image on a reused Home tile after the previous one failed, and never shows an empty tile', () => {
+  const {Image} = require('react-native');
+  const {CredentialTile} = require('../HomeRequests');
+  const a = {mimetype: 'image/png', base64: 'AAAA', transparent: false};
+  const b = {mimetype: 'image/png', base64: 'BBBB', transparent: false};
+  let tree;
+  act(() => {
+    tree = create(<CredentialTile logo="GM" logoImage={a} />);
+  });
+  act(() => tree.root.findByType(Image).props.onError());
+  expect(tree.root.findAllByType(Image)).toHaveLength(0);
+  act(() => tree.update(<CredentialTile logo="GM" logoImage={b} />));
+  expect(tree.root.findAllByType(Image)).toHaveLength(1);
+  act(() => tree.update(<CredentialTile logoImage={{...a, base64: 'CCCC'}} title="gym" />));
+  act(() => tree.root.findByType(Image).props.onError());
+  expect(JSON.stringify(tree.toJSON())).toContain('G');
+});
