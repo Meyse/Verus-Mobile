@@ -111,7 +111,12 @@ describe('hooks', () => {
     const camera = () => cameraOf(tree)[0];
     await m.act(async () => camera().props.onError({code: 'session/camera-not-ready'}));
     expect(texts(tree)).toContain(FRAME);
-    await m.act(async () => camera().props.onError({code: 'device/configuration-error'}));
+    // Another app holds the camera for a time: the preview stays mounted, so it can come back.
+    await m.act(async () => camera().props.onError({code: 'device/camera-already-in-use'}));
+    expect(texts(tree)).toContain(FRAME);
+    expect(cameraOf(tree)).toHaveLength(1);
+    // The Android camera HAL failed.
+    await m.act(async () => camera().props.onError({code: 'device/fatal-error'}));
     expect(texts(tree)).toContain(HINT);
     expect(cameraOf(tree)).toHaveLength(0);
   });

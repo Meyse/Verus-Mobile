@@ -59,11 +59,13 @@ export async function requestCameraPermission() {
 // Native start faults of the view (onError) after which the camera cannot run. Not fatal:
 // 'session/camera-not-ready' (the camera is still starting), 'capture/*' (photo and video, unused
 // here), 'permission/*' (the permission state shows that), 'unknown/unknown'.
+// Also not fatal: 'device/camera-already-in-use' and 'system/max-cameras-in-use': another app holds
+// the camera for a time, and the preview must come back when that app lets go.
 const FATAL = new Set([
   'device/no-device',
   'device/invalid-device',
   'device/configuration-error',
-  'device/camera-already-in-use',
+  'device/fatal-error',
   'device/camera-not-available-on-simulator',
   'session/hardware-cost-too-high',
   'session/invalid-output-configuration',
@@ -71,7 +73,6 @@ const FATAL = new Set([
   'system/camera-module-not-found',
   'system/camera-is-restricted',
   'system/no-camera-manager',
-  'system/max-cameras-in-use',
   'system/view-not-found',
 ]);
 export function isFatalCameraError(error) {
