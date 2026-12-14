@@ -660,7 +660,9 @@ export default function ShareRequest({navigation, route}) {
       {blocked && !loading ? (
         <View style={styles.refusal} testID="share-blocked" accessibilityLiveRegion="polite">
           {plainRefusal(blocked).title ? (
-            <Text style={[type.titleSmall, styles.text]}>{plainRefusal(blocked).title}</Text>
+            <Text style={[type.titleSmall, styles.text]} accessibilityRole="header">
+              {plainRefusal(blocked).title}
+            </Text>
           ) : null}
           <Text style={[type.body, styles.refusalText]}>{plainRefusal(blocked).text}</Text>
         </View>

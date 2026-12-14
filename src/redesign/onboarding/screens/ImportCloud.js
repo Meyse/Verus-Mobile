@@ -4,7 +4,7 @@
 // that does not open for another reason is damaged, or from a newer app.
 import React, {useEffect, useRef, useState} from 'react';
 import {Platform, Pressable, StyleSheet, View} from 'react-native';
-import {Text, TextInput} from '../../components/Text';
+import {FIELD_LABEL, Text, TextInput} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar, useFocusOnArrival} from '../../components/Layout';
 import Icon from '../../components/Icon';
@@ -117,7 +117,7 @@ export default function ImportCloud({navigation}) {
             body={copy.unlockBody(backupDateText(found?.createdAt), found?.name)}
           />
           <View style={styles.group}>
-            <Text style={[type.bodyStrong, styles.label]}>Backup password</Text>
+            <Text {...FIELD_LABEL} style={[type.bodyStrong, styles.label]}>Backup password</Text>
             <View
               style={[
                 styles.field,

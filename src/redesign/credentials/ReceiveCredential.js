@@ -244,7 +244,7 @@ export default function ReceiveCredential({navigation, route}) {
       ) : null}
       {refused ? (
         <View style={styles.refusal} accessibilityLiveRegion="polite" testID="receive-refusal">
-          <Text style={[type.titleSmall, styles.refusalTitle]}>{PROBLEM_TITLE[state.problem] ?? 'Not accepted'}</Text>
+          <Text style={[type.titleSmall, styles.refusalTitle]} accessibilityRole="header">{PROBLEM_TITLE[state.problem] ?? 'Not accepted'}</Text>
           <Text style={[type.body, styles.refusalText]}>{PROBLEM_TEXT[state.problem]}</Text>
           {state.reason ? <Text style={[type.caption, styles.refusalText]}>{state.reason}</Text> : null}
         </View>

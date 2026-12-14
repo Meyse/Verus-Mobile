@@ -4,11 +4,12 @@
 // backdrop or Back closes it.
 import React from 'react';
 import {SheetFrame} from '../../components/Sheet';
-import {BigTile, RowTile, sheetStyles} from './ImportWaySheet';
+import {BigTile, RowTile, WaySheetTitle, sheetStyles} from './ImportWaySheet';
 
 export default function ChooseSheet({visible, onClose, onCreate, onRecover}) {
   return (
     <SheetFrame visible={visible} onClose={onClose} grabber cardStyle={sheetStyles.card} testID="choose-sheet">
+      <WaySheetTitle>Create or recover a wallet</WaySheetTitle>
       <BigTile
         icon="wayCreate"
         title="Create a new wallet"

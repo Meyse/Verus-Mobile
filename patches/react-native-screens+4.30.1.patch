@@ -1,0 +1,14 @@
+diff --git a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/bottomsheet/DimmingView.kt b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/bottomsheet/DimmingView.kt
+--- a/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/bottomsheet/DimmingView.kt
++++ b/node_modules/react-native-screens/android/src/main/java/com/swmansion/rnscreens/bottomsheet/DimmingView.kt
+@@ -32,6 +32,10 @@ internal class DimmingView(
+     init {
+         pointerEventsProxy.pointerEventsImpl = DimmingViewPointerEventsImpl(this)
+         setFocusable(false)
++        // Valu Wallet: the full-screen scrim is no screen reader element. TalkBack gave it the focus
++        // when a sheet opened ("Unlabelled"), and its double tap closed the sheet. The sheet's own
++        // "Close" element closes it for screen readers.
++        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+     }
+ 
+     internal val blockGestures

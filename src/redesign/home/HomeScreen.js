@@ -190,8 +190,9 @@ export default function HomeScreen({navigation}) {
   return (
     <BackdropSourceContext.Provider value={root}>
     <View ref={root} collapsable={false} style={styles.root}>
-      {/* Figma Home: the hexagon pattern stays behind the top of the screen, also behind the status bar. */}
-      <Image source={HEX_BACKGROUND.source} style={styles.hex} resizeMode="cover" accessible={false} accessibilityIgnoresInvertColors />
+      {/* Figma Home: the hexagon pattern stays behind the top of the screen, also behind the status bar.
+          A picture only: out of the accessibility tree (TalkBack read it as "Unlabelled", 2026-12-14). */}
+      <Image source={HEX_BACKGROUND.source} style={styles.hex} resizeMode="cover" accessible={false} importantForAccessibility="no" accessibilityElementsHidden accessibilityIgnoresInvertColors />
       {/* The scroll area starts under the status bar, so the balance never scrolls under the clock. */}
       <ScrollView
         style={{marginTop: insets.top}}

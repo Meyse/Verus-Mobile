@@ -239,3 +239,55 @@ it('the app closes a sheet: onDismiss reports once it is gone, not before', () =
   renderer.act(() => jest.advanceTimersByTime(10));
   expect(onDismiss).toHaveBeenCalledTimes(2);
 });
+
+// TalkBack round, 2026-12-14: a sheet with no visible title gets a header for screen readers, the
+// first element of the sheet; when the sheet opens, the screen reader focus moves to it.
+it('Android: a sheet title is a header before the handle and takes the focus when the sheet opens', () => {
+  const {React, Text, renderer, SheetFrame} = load('android');
+  const {AccessibilityInfo} = require('react-native');
+  const focus = jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent').mockImplementation(() => {});
+  let tree;
+  renderer.act(() => {
+    tree = renderer.create(
+      <SheetFrame visible grabber title="Choose a way" onClose={jest.fn()}>
+        <Text>Body</Text>
+      </SheetFrame>,
+      {createNodeMock: element => ({testID: element.props.testID})},
+    );
+  });
+  renderer.act(() => jest.runOnlyPendingTimers());
+  renderer.act(() => jest.runOnlyPendingTimers());
+  renderer.act(() => jest.advanceTimersByTime(1000));
+  const marks = tree.root.findAll(n => typeof n.type === 'string' && ['sheet-title', 'sheet-grabber'].includes(n.props.testID));
+  expect(marks.map(n => n.props.testID)).toEqual(['sheet-title', 'sheet-grabber']);
+  expect(marks[0].props).toMatchObject({accessible: true, accessibilityRole: 'header', accessibilityLabel: 'Choose a way'});
+  // The node is compared by its test ID only: a printed React instance has cycles.
+  const last = focus.mock.calls[focus.mock.calls.length - 1] ?? [];
+  expect(last[1]).toBe('focus');
+  expect(String(last[0]?.testID ?? last[0]?.props?.testID)).toBe('sheet-title');
+  focus.mockRestore();
+});
+
+it('Android: a visible header text in the sheet takes the focus when the sheet opens', () => {
+  const {React, renderer, SheetFrame} = load('android');
+  const {AccessibilityInfo} = require('react-native');
+  const {Text: SheetText} = require('../Text');
+  const focus = jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent').mockImplementation(() => {});
+  renderer.act(() => {
+    renderer.create(
+      <SheetFrame visible grabber onClose={jest.fn()}>
+        <SheetText accessibilityRole="header" testID="own-title">
+          Select account
+        </SheetText>
+      </SheetFrame>,
+      {createNodeMock: element => ({testID: element.props.testID})},
+    );
+  });
+  renderer.act(() => jest.runOnlyPendingTimers());
+  renderer.act(() => jest.runOnlyPendingTimers());
+  renderer.act(() => jest.advanceTimersByTime(2000));
+  const last = focus.mock.calls[focus.mock.calls.length - 1] ?? [];
+  expect(last[1]).toBe('focus');
+  expect(String(last[0]?.testID ?? last[0]?.props?.testID)).toBe('own-title');
+  focus.mockRestore();
+});
