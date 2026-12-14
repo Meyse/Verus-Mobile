@@ -59,7 +59,7 @@ same subject.
 | 2026-12-12 | Transaction details: a row of the coin's transaction list opens a sheet in the "Ledger" layout (title "Transaction", date, status badge; the amount line with the coin; one row per fact with the label above the value; "View in explorer" as a link row with the external-link icon). No Figma frame exists for it; the options are on the Design canvas "Transaction details sheet explorations". |
 | 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
 | 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 % (later the same day `#404040A8`, readable on the gradient and the camera; see [Back button and close mark](#back-button-and-close-mark-material-3-icon-button)), and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
-| 2026-12-14 | iOS 15 to 18: the selected tab has a filled icon (Max, 2026-12-14), so colour is not the only sign. iOS 26 and later and Android are unchanged. See [Tab bar](#tab-bar). |
+| 2026-12-14 | iOS, every version: the selected tab has a filled icon (Max, 2026-12-14), so colour is not the only sign. First built for iOS 15 to 18 only; Max asked for it on iOS 26 (Liquid Glass) also, the same day. Android is unchanged. See [Tab bar](#tab-bar). |
 
 ### Artboards
 
@@ -857,11 +857,10 @@ See Open points for back navigation.
 - iOS: the tab bar uses liquid glass (decision of 2026-11-25). The fill and
   border above are the flat Paper import; the iOS system material replaces
   them. Android: see [Platform: Android](#platform-android).
-- iOS 15 to 18: the selected tab has a filled icon (Max, 2026-12-14). Home,
+- iOS, every version (also on the iOS 26 capsule): the selected tab has a filled icon (Max, 2026-12-14). Home,
   Credentials, Money and Agents use the filled forms (`tab*Filled` in
   `Icon.js`, `assets/tabs/tab*Filled.png`); Account uses `<letter>.circle.fill`
-  when selected and `<letter>.circle` when not. iOS 26 and later: no change
-  (the system capsule is the second sign).
+  when selected and `<letter>.circle` when not.
 - Do not (iOS): add a top border line or a solid full-width bar. Android
   uses the Material 3 navigation bar, which is a solid full-width bar.
 

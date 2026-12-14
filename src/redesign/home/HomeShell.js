@@ -18,7 +18,7 @@ import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors} from '../theme/tokens';
 import {FULL_SHEET_FILL, NATIVE_SHEET} from '../components/nativeSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
-import {HAS_GLASS, SheetHost} from '../components/systemSheet';
+import {SheetHost} from '../components/systemSheet';
 import {SharedBack} from '../components/Layout';
 import {androidPageOptions} from '../components/stackMotion';
 import BackupNavigator from '../backup/BackupNavigator';
@@ -58,7 +58,7 @@ const TAB_NAMES = ['Home', 'Credentials', 'Money', 'Agents', 'Account'];
 const iosOptions = (name, initial) => ({
   title: name,
   // The library calls this with focused true and false (@react-navigation/bottom-tabs 7.22, unstable native tabs).
-  tabBarIcon: ({focused}) => iosTabIcon(name, initial, focused, HAS_GLASS),
+  tabBarIcon: ({focused}) => iosTabIcon(name, initial, focused),
 });
 
 // Home starts again for each account: nothing of one account (backup card, welcome card) shows
