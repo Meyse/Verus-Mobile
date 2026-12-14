@@ -7,6 +7,7 @@ import {assetPresentation} from '../logic/assetPresentation';
 import {colors, fonts, type} from '../theme/tokens';
 import {BAR_COUNT, BAR_MAX, CHART_RANGES} from './moneyLogic';
 import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
+import {COPIED_ICON, COPY_ICON} from '../components/CopyButton';
 
 // ---------- icons (mockup source; Figma "Screens V3") ----------
 const ROUND = 'stroke-linecap="round" stroke-linejoin="round" stroke="white"';
@@ -58,10 +59,20 @@ export const MONEY_ICONS = {
   txFee:
     '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="10" cy="10" r="6.5" stroke="white" stroke-width="1.5"/><path d="M10 6.5v4l2.5 1.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   // "Copy address" (Figma: two overlapping rounded squares) and its "Copied" state.
-  copy:
-    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="7" y="7" width="9.5" height="9.5" rx="2" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M13 7V5.5C13 4.4 12.1 3.5 11 3.5H5.5C4.4 3.5 3.5 4.4 3.5 5.5V11C3.5 12.1 4.4 13 5.5 13H7" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  copied:
-    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.5 10.5L8 14L15.5 6.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  copy: COPY_ICON,
+  copied: COPIED_ICON,
+  // "View in explorer": the link leaves the app (a box with an arrow out of its corner). Link blue, as
+  // the label of its action row.
+  external:
+    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8.5 4.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h8a1.5 1.5 0 0 0 1.5-1.5v-2.5M11.5 4.5h4v4M15.5 4.5L9.5 10.5" stroke="#6DB4FF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // Status of a transaction (16 x 16): confirmed (green check), pending (yellow clock).
+  statusOk:
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3.5 8.5l3 3 6-6.5" stroke="#90F993" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  statusPending:
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.75" stroke="#FFD56F" stroke-width="1.5"/><path d="M8 5v3.25l2 1.25" stroke="#FFD56F" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // Action row chevron (20 x 20).
+  actionChevron:
+    '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 5l5 5-5 5" stroke="#EBEBEB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   chevronDown:
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3.5 6L8 10.5 12.5 6" stroke="#EBEBEB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   history:

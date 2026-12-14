@@ -497,7 +497,7 @@ export const initializeAccountData = async (
         store.getState(),
       );
       await initPersonalDataForUser(account.accountHash);
-    await initAttestationDataForUser(account.accountHash);
+    await initAttestationDataForUser(account.accountHash, sessionScope);
     await initAddressBookForUser(account.accountHash);
       assertSessionCurrent();
       dispatchForAccount(signIntoAuthenticatedAccount());

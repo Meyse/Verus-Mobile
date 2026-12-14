@@ -89,7 +89,7 @@ export default function ScanQr({navigation}) {
       </Text>
       </FadeView>
       <View style={[styles.close, {top}]}>
-        <BackButton onPress={() => navigation.goBack()} icon="close" label="Close" testID="scan-close" ownGlass />
+        <BackButton onPress={() => navigation.goBack()} icon="close" label="Close" testID="scan-close" />
       </View>
     </View>
   );

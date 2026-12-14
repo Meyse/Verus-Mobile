@@ -29,7 +29,7 @@ const channelAddress = subWallet => {
   return parts.length === 3 && parts[0] === 'vrpc' ? parts[1] : null;
 };
 
-// One place per sub-wallet of the coin: {key, kind, title, sub, crypto, known}.
+// One place per sub-wallet of the coin: {key, kind, title, sub, address, crypto, known}.
 // kind: 'transparent' | 'private' | 'verusid' | 'address' (a non-Verus main wallet).
 // mainAddress: the first address of the main (non-Verus) wallet, or null.
 export function placesOf({coin, subWallets = [], balances = {}, mainAddress = null}) {
@@ -43,13 +43,14 @@ export function placesOf({coin, subWallets = [], balances = {}, mainAddress = nu
     }
     const address = channelAddress(subWallet) ?? (subWallet.id === 'MAIN_WALLET' ? mainAddress : null);
     if (isIdWallet(subWallet)) {
-      return {key: subWallet.id, kind: 'verusid', title: subWallet.name, sub: shortAddress(address), crypto, known};
+      return {key: subWallet.id, kind: 'verusid', title: subWallet.name, sub: shortAddress(address), address, crypto, known};
     }
     return {
       key: subWallet.id,
       kind: verus ? 'transparent' : 'address',
       title: verus ? 'Transparent' : 'Address',
       sub: shortAddress(address),
+      address,
       crypto,
       known,
     };
@@ -91,18 +92,47 @@ export function isBridgedFromEthereum(coin, vethIds) {
 
 // One row of the coin's list from one item of the ledger. Port of the old Overview
 // renderTransactionItem (src/containers/Coin/Overview/Overview.js): same kinds and amounts.
-// Returns {key, kind, title, amount (BigNumber, not signed), sign, timestamp, pending}.
+// Returns {key, kind, title, amount (BigNumber, not signed), sign, timestamp, pending} and the
+// fields of the detail sheet: {label, status, from, to, fee, feeTicker, memo, txid}.
+
+// Addresses of one side of a transaction: a list (electrum), one address, or the vrpc "a & b".
+const addressList = value =>
+  (Array.isArray(value) ? value : typeof value === 'string' ? value.split(' & ') : []).filter(
+    a => typeof a === 'string' && a.length > 0 && a !== 'unknown',
+  );
+
+// Some channels give the id as decimal bytes ("18,52,…"): the id is their hex form.
+export function txidText(txid) {
+  if (typeof txid !== 'string' || txid.length === 0) return null;
+  const bytes = txid.split(',');
+  if (bytes.length === 1) return txid;
+  const numbers = bytes.map(Number);
+  if (numbers.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return numbers.map(n => n.toString(16).padStart(2, '0')).join('');
+}
+
+// The line next to the amount in the detail sheet.
+const LABELS = {received: 'You received', sent: 'You sent', interest: 'Interest', self: 'Network fee', unknown: 'Amount'};
+
+// The start of an address, for the list title: the row has no room for both ends, and a title cut
+// after its own "…" showed two ("i6iBcp……"). The detail sheet shows the address in full.
+const addressStart = address => (typeof address === 'string' && address.length > 7 ? `${address.slice(0, 6)}…` : address);
+
 export function parseTransaction(item, {gasTicker = 'ETH'} = {}) {
   let amount;
   let kind;
   let address = null;
   let tx = item;
+  let from;
+  let toList;
   if (Array.isArray(item)) {
     const [first, second] = item;
     amount = new BigNumber(first.amount).minus(second.amount);
     if (second.interest) amount = amount.plus(second.interest * -1);
     const to = (first.to ?? []).filter(a => a !== first.from?.[0]);
-    address = to.length > 1 ? `${shortAddress(to[0])} + ${to.length - 1} more` : shortAddress(to[0]);
+    from = addressList(first.from);
+    toList = addressList(to);
+    address = to.length > 1 ? `${addressStart(to[0])} + ${to.length - 1} more` : addressStart(to[0]);
     kind = 'sent';
     tx = {...first, type: 'sent'};
   } else {
@@ -110,13 +140,19 @@ export function parseTransaction(item, {gasTicker = 'ETH'} = {}) {
     if (item.type === 'received') kind = 'received';
     else if (item.type === 'sent') {
       kind = 'sent';
-      address = item.address == null ? null : item.address.includes('@') ? item.address : shortAddress(item.address);
+      address = item.address == null ? null : item.address.includes('@') ? item.address : addressStart(item.address);
     } else if (item.type === 'self') {
       if (item.amount !== '??' && amount.isLessThan(0)) {
         kind = 'interest';
         amount = amount.multipliedBy(-1);
       } else kind = 'self';
     } else kind = 'unknown';
+  }
+  if (!Array.isArray(item)) {
+    // Electrum gives both sides; Ethereum gives the sender in `src`; the others give one address.
+    const lists = Array.isArray(item.from) || Array.isArray(item.to);
+    from = addressList(lists ? item.from : item.src);
+    toList = addressList(lists && kind === 'sent' ? item.to : item.address);
   }
   const gasFees = tx.feeCurr != null && String(tx.feeCurr).toUpperCase() === gasTicker;
   let shown = amount;
@@ -145,6 +181,7 @@ export function parseTransaction(item, {gasTicker = 'ETH'} = {}) {
             : 'Unknown transaction';
   const sign = kind === 'received' || kind === 'interest' ? '+' : kind === 'unknown' ? '' : '−';
   const timestamp = typeof tx.timestamp === 'number' ? tx.timestamp : tx.timestamp != null ? Number(tx.timestamp) : null;
+  const pending = tx.confirmed === false || tx.status === 'pending';
   return {
     key: `${tx.txid ?? ''}:${kind}:${shown.toString()}`,
     kind,
@@ -153,14 +190,25 @@ export function parseTransaction(item, {gasTicker = 'ETH'} = {}) {
     amount: shown.abs(),
     sign,
     timestamp: Number.isFinite(timestamp) ? timestamp : null,
-    pending: tx.confirmed === false || tx.status === 'pending',
+    pending,
+    label: LABELS[kind],
+    // 'pending' | 'confirmed' | null (the channel does not say)
+    status: pending ? 'pending' : tx.confirmed === true ? 'confirmed' : null,
+    from,
+    to: toList,
+    // The fee next to the amount. A network-fee row shows its fee as the amount.
+    fee: kind !== 'self' && kind !== 'unknown' && fee?.isFinite() && fee.isGreaterThan(0) ? fee : null,
+    feeTicker: tx.feeCurr != null ? String(tx.feeCurr) : null,
+    memo: typeof tx.memo === 'string' && tx.memo.trim().length > 0 ? tx.memo : null,
+    txid: txidText(tx.txid),
   };
 }
 
 // The coin's list: every sub-wallet's list, newest first, pending (no time) on top. Each
 // sub-wallet keeps its own rows: a payment to two own addresses shows once per address, and a
 // transfer between own addresses shows on both sides.
-export function coinTransactions(lists = [], options) {
+// places: the place (placesOf) of each list; a row carries its own as `place`.
+export function coinTransactions(lists = [], options, places = []) {
   const rows = [];
   lists.forEach((list, source) => {
     if (!Array.isArray(list)) return;
@@ -170,7 +218,7 @@ export function coinTransactions(lists = [], options) {
       const row = parseTransaction(item, options);
       const n = seen.get(row.key) ?? 0;
       seen.set(row.key, n + 1);
-      rows.push({...row, key: `${source}:${row.key}:${n}`});
+      rows.push({...row, key: `${source}:${row.key}:${n}`, place: places[source] ?? null});
     }
   });
   return rows.sort((a, b) => {
@@ -197,6 +245,44 @@ export function txTime(timestamp, now = new Date()) {
   if (sameDay(d, yesterday)) return 'Yesterday';
   if (d.getFullYear() === now.getFullYear()) return `${DAYS[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]}`;
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+// "12 Dec 2026, 10:42": the full time, for the detail sheet. Unix seconds.
+export function txDateTime(timestamp) {
+  if (timestamp == null) return null;
+  const d = new Date(timestamp * 1000);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// The two sides of the detail sheet. A side that the network does not give is the user's own place
+// (the sub-wallet of the row): the sender of a payment out, the receiver of a payment in. `own`
+// names that side ('from' | 'to' | null): it is a name, not an address.
+// Verus lists the own address (the change) with the receivers of a payment: it is left out when
+// another receiver exists.
+export function txSides(tx) {
+  const place = tx.place?.title ? [tx.place.title] : [];
+  const out = tx.kind === 'sent' || tx.kind === 'self';
+  const incoming = tx.kind === 'received' || tx.kind === 'interest';
+  const from = tx.from ?? [];
+  let to = tx.to ?? [];
+  if (out && tx.place?.address) {
+    const others = to.filter(a => a !== tx.place.address);
+    if (others.length > 0) to = others;
+  }
+  if (from.length === 0 && out && place.length) return {from: place, to, own: 'from'};
+  if (to.length === 0 && incoming && place.length) return {from, to: place, own: 'to'};
+  return {from, to, own: null};
+}
+
+// The page of the transaction in the block explorer of its chain, or null when there is none.
+// explorers: {id: base URL} (CoinData). systemId: the chain of a PBaaS currency that is not a root.
+const EVM_EXPLORER = {homestead: 'ETH', matic: 'MATIC', 'matic-amoy': 'MATIC_AMOY'};
+export function explorerUrl(coin, txid, explorers, systemId = null) {
+  if (!coin || !txid) return null;
+  const evm = coin.proto === 'eth' || coin.proto === 'erc20' ? explorers[EVM_EXPLORER[coin.network]] : null;
+  const base = explorers[systemId ?? coin.id] ?? evm;
+  return base ? `${base.replace(/\/$/, '')}/tx/${txid}` : null;
 }
 
 // ---------- chart ----------

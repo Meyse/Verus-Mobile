@@ -1,10 +1,10 @@
 // Coin detail (approved Money mockup, screen 3; Figma has no frame for it): header with the coin's
 // fiat total, amount, "In N addresses" (read-only sheet "Where your <coin> is"), pending line and the
 // "Bridged from Ethereum" pill, the coin chart, the actions on one row (Receive opens the Receive
-// sheet for this coin; the others are not tappable yet), and the coin's transactions. Rows have no
-// detail sheet in this round.
+// sheet for this coin; the others are not tappable yet), and the coin's transactions. A row opens
+// the transaction's details (TxSheet.js).
 import React, {useRef, useState} from 'react';
-import {FlatList, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';
@@ -15,10 +15,16 @@ import {fiatText, flatSeries, fundedPlaces, sampleSeries, scrubLabel, txTime} fr
 import {useSampleChart} from './moneyPreview';
 import {useCoinDetail} from './useMoneyData';
 import ReceiveSheet from './ReceiveSheet';
+import TxSheet from './TxSheet';
 import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
 
 // Sell exists for USDC on Verus only (the Valu off-ramp sells vUSDC.vETH).
 const SELLS = new Set(['vUSDC.vETH']);
+
+// iOS: the glass back button floats over the scrolling content. Android: the back arrow has no
+// fill, so the list ends under the top bar; a row or the "Transactions" heading under the arrow
+// was not readable.
+const BAR_COVERS = Platform.OS === 'ios';
 
 const placesLabel = n => `In ${n} ${n === 1 ? 'address' : 'addresses'}`;
 
@@ -63,7 +69,7 @@ function PlacesSheet({visible, onClose, detail, places}) {
   );
 }
 
-function TxRow({tx, detail, first, last}) {
+function TxRow({tx, detail, first, last, onPress}) {
   // A fee paid in another currency (gas) has no price here: no fiat line.
   const otherCurrency = tx.ticker != null && tx.ticker !== detail.ticker;
   const fiat = detail.rate != null && !otherCurrency ? tx.amount.multipliedBy(detail.rate) : null;
@@ -72,12 +78,15 @@ function TxRow({tx, detail, first, last}) {
   const time = txTime(tx.timestamp);
   const amount = detail.showBalance ? `${tx.sign}${formatCrypto(tx.amount)} ${tx.ticker ?? detail.ticker}` : '***';
   return (
-    <View style={[styles.listPart, first && styles.listTop, last && styles.listBottom]}>
-      <View
-        style={[styles.tx, !last && styles.divider]}
-        accessible
-        accessibilityLabel={[tx.title, time, amount, tx.pending ? 'Pending' : null].filter(Boolean).join(', ')}
-        testID="money-tx-row">
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={[tx.title, time, amount, tx.pending ? 'Pending' : null].filter(Boolean).join(', ')}
+      accessibilityHint="Shows the details"
+      testID="money-tx-row"
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.listPart, first && styles.listTop, last && styles.listBottom, pressedStyle(pressed, styles.listPressed)]}>
+      <View style={[styles.tx, !last && styles.divider]}>
         <View style={styles.txIcon}>
           <MoneyIcon name={icon} />
         </View>
@@ -98,7 +107,7 @@ function TxRow({tx, detail, first, last}) {
           )}
         </View>
       </View>
-    </View>
+    </Pressable>
   );
 }
 
@@ -132,6 +141,10 @@ export default function CoinDetailScreen({navigation, route}) {
   const [scrub, setScrub] = useState(null);
   const [placesOpen, setPlacesOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
+  // The open transaction: its row at the press, and whether its sheet shows. The row stays while
+  // the sheet slides away.
+  const [txOpen, setTxOpen] = useState(false);
+  const [txPicked, setTxPicked] = useState(null);
   const root = useRef(null);
 
   if (!detail) {
@@ -152,6 +165,12 @@ export default function CoinDetailScreen({navigation, route}) {
   const onScrub = (i, value) => setScrub(i < 0 ? null : {label: scrubLabel(range, i), value});
   const actions = ['receive', 'transfer', 'convert', ...(SELLS.has(detail.ticker) ? ['sell'] : [])];
   const pending = showBalance && detail.pending?.isGreaterThan(0) ? detail.pending : null;
+  // The newest data of the open transaction (a pending one confirms while the sheet shows).
+  const txShown = txPicked ? (detail.transactions.find(tx => tx.key === txPicked.key) ?? txPicked) : null;
+  const openTx = tx => {
+    setTxPicked(tx);
+    setTxOpen(true);
+  };
 
   return (
     <BackdropSourceContext.Provider value={root}>
@@ -161,7 +180,13 @@ export default function CoinDetailScreen({navigation, route}) {
           data={detail.transactions}
           keyExtractor={tx => tx.key}
           renderItem={({item, index}) => (
-            <TxRow tx={item} detail={detail} first={index === 0} last={index === detail.transactions.length - 1} />
+            <TxRow
+              tx={item}
+              detail={detail}
+              first={index === 0}
+              last={index === detail.transactions.length - 1}
+              onPress={() => openTx(item)}
+            />
           )}
           ListHeaderComponent={
             <View>
@@ -217,13 +242,18 @@ export default function CoinDetailScreen({navigation, route}) {
           }
           ListEmptyComponent={<HistoryNote history={detail.history} />}
           initialNumToRender={12}
-          style={{marginTop: insets.top}}
-          contentContainerStyle={{paddingTop: top - insets.top + BACK_SIZE + 8, paddingBottom: insets.bottom + 40, paddingHorizontal: 20}}
+          style={{marginTop: BAR_COVERS ? insets.top : top + BACK_SIZE}}
+          contentContainerStyle={{
+            paddingTop: BAR_COVERS ? top - insets.top + BACK_SIZE + 8 : 8,
+            paddingBottom: insets.bottom + 40,
+            paddingHorizontal: 20,
+          }}
           showsVerticalScrollIndicator={false}
           scrollEnabled={!scrub}
         />
         <TopBar onBack={() => navigation.goBack()} />
         <PlacesSheet visible={placesOpen} onClose={() => setPlacesOpen(false)} detail={detail} places={places} />
+        <TxSheet visible={txOpen} onClose={() => setTxOpen(false)} tx={txShown} detail={detail} />
         <ReceiveSheet visible={receiveOpen} onClose={() => setReceiveOpen(false)} coinId={detail.coin.id} />
       </View>
     </BackdropSourceContext.Provider>
@@ -252,6 +282,7 @@ const styles = StyleSheet.create({
   listPart: {backgroundColor: colors.fillSubtle, paddingHorizontal: 16},
   listTop: {borderTopLeftRadius: 24, borderTopRightRadius: 24},
   listBottom: {borderBottomLeftRadius: 24, borderBottomRightRadius: 24},
+  listPressed: {opacity: 0.8},
   listNote: {color: colors.textSecondary, paddingVertical: 24, textAlign: 'center'},
   tx: {flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 14},
   divider: {borderBottomWidth: 1, borderBottomColor: colors.borderSubtle},

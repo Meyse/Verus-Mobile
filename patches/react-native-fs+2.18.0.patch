@@ -1,0 +1,87 @@
+diff --git a/node_modules/react-native-fs/android/src/main/java/com/rnfs/RNFSManager.java b/node_modules/react-native-fs/android/src/main/java/com/rnfs/RNFSManager.java
+--- a/node_modules/react-native-fs/android/src/main/java/com/rnfs/RNFSManager.java
++++ b/node_modules/react-native-fs/android/src/main/java/com/rnfs/RNFSManager.java
+@@ -8,6 +8,9 @@ import android.os.AsyncTask;
+ import android.os.Environment;
+ import android.os.StatFs;
+ import android.provider.MediaStore;
++import android.system.ErrnoException;
++import android.system.Os;
++import android.system.OsConstants;
+ import android.util.Base64;
+ import android.util.SparseArray;
+ import android.media.MediaScannerConnection;
+@@ -27,8 +30,10 @@ import com.facebook.react.modules.core.RCTNativeAppEventEmitter;
+ 
+ import java.io.ByteArrayOutputStream;
+ import java.io.File;
++import java.io.FileDescriptor;
+ import java.io.FileInputStream;
+ import java.io.FileNotFoundException;
++import java.io.FileOutputStream;
+ import java.io.IOException;
+ import java.io.InputStream;
+ import java.io.OutputStream;
+@@ -119,7 +124,9 @@ public class RNFSManager extends ReactContextBaseJavaModule {
+     Uri uri = getFileUri(filepath, false);
+     OutputStream stream;
+     try {
+-      stream = reactContext.getContentResolver().openOutputStream(uri, append ? "wa" : "w");
++      // Valu Wallet: "wt", not "w". Since Android 10, "w" no longer truncates a file, so a shorter
++      // write (writeFile, copyFile, the copy of moveFile) left the end of the old content behind.
++      stream = reactContext.getContentResolver().openOutputStream(uri, append ? "wa" : "wt");
+     } catch (FileNotFoundException ex) {
+       throw new IORejectionException("ENOENT", "ENOENT: " + ex.getMessage() + ", open '" + filepath + "'");
+     }
+@@ -153,9 +160,23 @@ public class RNFSManager extends ReactContextBaseJavaModule {
+   public void writeFile(String filepath, String base64Content, ReadableMap options, Promise promise) {
+     try {
+       byte[] bytes = Base64.decode(base64Content, Base64.DEFAULT);
++      // Valu Wallet: writeFile(path, text, {sync: true}) puts the bytes on storage (fsync) before
++      // the promise resolves, so a later rename never makes an empty file live after a power loss.
++      // A file path opens as a FileOutputStream (ParcelFileDescriptor.AutoCloseOutputStream); any
++      // other stream cannot be synced, and the write fails.
++      boolean sync = options != null && options.hasKey("sync") && options.getBoolean("sync");
+ 
+       OutputStream outputStream = getOutputStream(filepath, false);
+       outputStream.write(bytes);
++      if (sync) {
++        try {
++          outputStream.flush();
++          ((FileOutputStream) outputStream).getFD().sync();
++        } catch (Exception syncError) {
++          outputStream.close();
++          throw syncError;
++        }
++      }
+       outputStream.close();
+ 
+       promise.resolve(null);
+@@ -362,6 +383,27 @@ public class RNFSManager extends ReactContextBaseJavaModule {
+     try {
+       final File inFile = new File(filepath);
+ 
++      // Valu Wallet: moveFile(from, to, {sync: true}) is one rename (a failed rename rejects, never
++      // a copy), then an fsync of the directory of the target before the promise resolves, so a
++      // power loss cannot roll the rename back. A failed sync (EINVAL too) rejects: the rename is
++      // then done but not proven durable. android.system.Os: API 21+.
++      if (options != null && options.hasKey("sync") && options.getBoolean("sync")) {
++        File outFile = new File(destPath).getAbsoluteFile();
++        Os.rename(inFile.getAbsolutePath(), outFile.getPath());
++        FileDescriptor directory = Os.open(outFile.getParent(), OsConstants.O_RDONLY, 0);
++        try {
++          Os.fsync(directory);
++        } finally {
++          try {
++            Os.close(directory);
++          } catch (ErrnoException closeError) {
++            // The rename and the sync are done; a read-only descriptor holds nothing to lose.
++          }
++        }
++        promise.resolve(true);
++        return;
++      }
++
+       if (!inFile.renameTo(new File(destPath))) {
+         new CopyFileTask() {
+           @Override

@@ -14,6 +14,7 @@ import {isExpired} from './credentialFormat';
 import {isTestProfile} from '../../utils/deeplink/requestAccounts';
 import {assertRequestTimesValid, CHECK_TIME_LIMIT_MS, closeRequest, isNetworkFailure, parseRequestHex, rememberRequest, validateIncomingRequest, withTimeLimit} from './credentialRequests';
 import {buildStoreEntry, saveCredential} from './credentialStore';
+import {attestationFileErrorText} from '../../utils/nativeStore/attestationDataStorage';
 import {useLinkedIdentities} from './useLinkedIdentities';
 import IdentityPill from './IdentityPill';
 import {rememberIdentityName} from './identityNames';
@@ -197,7 +198,7 @@ export default function ReceiveCredential({navigation, route}) {
       const saveError =
         e?.code === 'ATTESTATIONS_UNREADABLE'
           ? 'The wallet could not read your saved credentials, so it saved nothing. Your saved credentials are unchanged.'
-          : 'The wallet could not save it. Try again.';
+          : attestationFileErrorText(e) ?? 'The wallet could not save it. Try again.';
       setState(s => ({...s, phase: 'ready', saveError}));
     }
   };

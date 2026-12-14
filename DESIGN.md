@@ -54,6 +54,10 @@ same subject.
 | 2026-12-11 | Android is native: each platform uses its own system patterns. On Android the tab bar is the Material 3 navigation bar, a full-screen page opens with the platform motion and has its title on the left, and a sheet is a Material 3 modal bottom sheet. This applies to every new screen. It replaces the Android Brand floating pill and the placeholder rule of 2026-11-25. See [Platform: Android](#platform-android). |
 | 2026-12-11 | In-app sheets are system sheets (Max: everything is native). Every partial sheet (`Sheet`, `SheetFrame` in `src/redesign/components/Sheet.js`) is the system sheet of its platform and fits its content. iOS 26 and later: the system sheet with dark Liquid Glass (a clear background, the dark system style, no tint of our own). iOS 15.1 to 18: the same sheet with the Valu colour `#292929`. Android: the Material 3 system bottom sheet. No half or full height detents (they cut content). The blur, the tint and the gradient border of our own are gone. See [Sheet and alert](#sheet-and-alert). |
 | 2026-12-11 | iOS glass buttons are interactive (Max): each round glass icon button (back, close, the Home scan button) uses the system press effect of Liquid Glass. See [Platform: iOS](#platform-ios). |
+| 2026-12-12 | The credential view is a sheet, not a page from the right: the user looks at one card and goes back. A page from the right is for a step deeper. It opens from Home, from the Activity list and from the Credentials tab, in the same system sheet as Receive Credential and Share Request (iOS Liquid Glass with the grabber; Android Material 3 with the handle). It closes with the X, a swipe down, and Back on Android. The content scrolls inside the sheet. |
+| 2026-12-12 | Copy button: one form in every place. Next to a value it is the round 44 px icon button with the copy icon; when the copy is the main action it is a full button with a label and the same icon. Both show a check mark and "Copied" for 1.4 s. See [Copy button](#copy-button). |
+| 2026-12-12 | Transaction details: a row of the coin's transaction list opens a sheet in the "Ledger" layout (title "Transaction", date, status badge; the amount line with the coin; one row per fact with the label above the value; "View in explorer" as a link row with the external-link icon). No Figma frame exists for it; the options are on the Design canvas "Transaction details sheet explorations". |
+| 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
 
 ### Artboards
 
@@ -524,6 +528,26 @@ Sizes are in px (pt/dp). Tokens refer to the tables above.
   edges, top 67.
 - Do not: give it a border.
 
+### Copy button
+
+Decision of 2026-12-12 (Max: the copy button is the same in every place).
+
+- Next to a value (an address, a transaction ID, a message): the round icon
+  button above, 44 × 44, fill `--color-fill-icon-button`, with the copy icon
+  (two overlapping rounded squares, 20 px, stroke 1.5). Component:
+  `CopyButton` in `src/redesign/components/CopyButton.js`. It sits at the
+  right end of the row of its value.
+- When the copy is the main action of a sheet or screen (Receive: "Copy
+  address"; Backup: "Copy"): a full button with a label and the same icon.
+- Feedback, the same in both forms: after a press the icon is a check mark
+  (and the label of a full button is "Copied") for 1.4 s, and screen readers
+  hear "Copied". Hook: `useCopy` in `src/redesign/components/useCopy.js`.
+- A copy of a secret (the recovery phrase) also clears the clipboard after
+  60 s; that screen keeps its own code for this and shows "Copied" for 2 s.
+- Do not: copy on a press of the value text alone, with no visible button.
+- Do not: put a copy button next to a name that is not an address (the own
+  place "Transparent").
+
 ### System alert buttons (05, 07)
 
 - Anatomy: two equal buttons side by side.
@@ -716,7 +740,8 @@ Rules:
 ### Full-height system sheet (iOS)
 
 Decision of 2026-12-11. The credential sheets (Scan QR code, Receive
-Credential, Share Request) are iOS system sheets at full height. Every new
+Credential, Share Request) and the credential view (`RedesignCredentialDetail`)
+are iOS system sheets at full height. Every new
 full-height sheet on iOS uses the same setup (`NATIVE_SHEET_OPTIONS` in
 `src/redesign/home/HomeShell.js`).
 
@@ -738,8 +763,8 @@ This section is about the full-height sheets. The partial sheets (in-app
 questions and choices) are system sheets too since 2026-12-11; see
 [Sheet and alert](#sheet-and-alert).
 
-Android: Receive Credential and Share Request are Material 3 modal bottom
-sheets, and Scan QR code is a full-screen page. See
+Android: Receive Credential, Share Request and the credential view are
+Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
 [Platform: Android](#platform-android).
 
 ### Card (welcome card)
@@ -860,13 +885,55 @@ Components: `GlassIconButton`, `BackButton` and `SharedBack` in
 - No press effect of our own on the glass: no opacity change, no scale.
 - Below iOS 26 there is no glass. The button is a plain circle
   (`--color-fill-icon-button`) and dims to 70 % on a press.
-- Onboarding and Backup have one shared back button above the step cards
-  (`SharedBack`). A step gives it the icon and the action through
-  `BackButton`. Do not put a glass view on a card that fades: the glass
-  stops (iOS 26.5).
-- A screen outside those two flows uses `BackButton` (or `TopBar`). Its
-  glass shows when the card is at rest; a plain circle stands in while the
-  card moves.
+- Back button on a pushed screen (decision of 2026-12-12): ONE glass back
+  button for a whole stack, above the cards (`SharedBack`). It never moves
+  with a screen; the screens slide under it, as in the iOS 26 navigation bar
+  of Settings. The Home stack, Onboarding and Backup each have one. Backup
+  and Add account are flows inside the Home stack: their screens give their
+  button to the one of the Home stack, so there is never a second button.
+- A screen gives the fixed button its icon, label and action through
+  `BackButton` or `TopBar`, and keeps an empty 44 × 44 place for it in its
+  top bar. A screen never draws a back button of its own. A test fails when
+  a screen does (`components/__tests__/backButtonGuard.unit.test.js`).
+- Between two screens with a back button the button stays as it is in every
+  frame: same place, same glass, same icon. A screen with another icon (close
+  X on a full page, for example Add account and Scan QR in Onboarding) gives
+  that icon; the old icon fades out in 90 ms and the new one fades in.
+- From a screen with no back button (a tab): the glass materializes in place
+  (UIKit, 250 ms), glass from its first frame; the chevron fades in after
+  80 ms (260 ms). Back to such a screen: the chevron fades out (90 ms), then
+  the glass dematerializes in place (280 ms). These times are inside the ones
+  measured in Settings on iOS 26.5 at 60 fps.
+- Never fade, scale or move the glass by an opacity or a transform: the glass
+  stops (iOS 26.5). Only the icon inside the glass fades.
+- A press closes the keyboard while the finger is down. It runs the action
+  of the screen that had the button when the finger went down; if another
+  screen took the button before the release (a scan opens the next screen),
+  the release does nothing. After a press that opens another screen, a
+  second press before the transition has nearly ended (450 ms) does nothing,
+  so a fast double tap goes back one screen. A press that stays on the screen
+  (Backup words: the previous page) locks nothing.
+- VoiceOver and UI tests find Back at the screen's empty place (label and
+  test ID), in the screen's own order; the fixed button above it is hidden
+  from VoiceOver. A tap on the place lands on the fixed button.
+- Swipe back: while the finger drags, the button keeps the icon of the screen
+  that the finger moves. When the swipe completes, the button changes as for
+  Back (16 ms after the release). A cancelled swipe changes nothing. (Settings
+  fades the chevron with the drag when the screen below has no back button;
+  the fixed button changes only at the release.)
+- A drag that starts on the button swipes back too, as in Settings: the
+  screen follows the finger and completes or springs back as for an edge
+  swipe. The glass shows its press effect at the touch and ends it when the
+  drag starts; the release runs no Back. The drag follows the rules of a
+  press: it moves only the screen that had the button at the touch start,
+  only its own card, and nothing during the lock after a Back. A screen with
+  the swipe off (`gestureEnabled: false`), the first screen of a flow
+  (Backup) and a card still in its transition do not move; a screen that
+  loses the button during the drag springs back.
+- The close button on an iOS system sheet (`SheetScreen`, Scan QR) keeps its
+  own glass (`BackButton systemSheet`), from the first frame. iOS moves the
+  whole sheet as one layer, so no other glass overlaps it during the slide.
+  At the close the plain circle stands in at once.
 - New round glass button: use `GlassIconButton` or `BackButton`. Do not
   set `interactive={false}` on a glass that the user can press, and do not
   draw the icon in a layer above the glass.
@@ -968,11 +1035,13 @@ below).
   (`src/redesign/components/systemSheet.js`) at each redesigned root (the
   new Home, onboarding) draws it over the window. A new redesigned root
   that opens sheets must have a `SheetHost`.
-- The full-height sheets (Receive Credential, Share Request) are system
+- The full-height sheets (Receive Credential, Share Request, the credential view) are system
   sheets of the native stack (`ANDROID_SHEET_OPTIONS` in
   `src/redesign/home/HomeShell.js`, screen `credentials/SheetScreen.js`).
   They stop at 93 % of the height, so the screen behind stays in view.
-  Fill `#1F1F1F`.
+  Fill `#292929`, as the partial sheets (Max, 2026-12-12): the scrim
+  darkens the page behind to about `#1A1A1A`, and `#1F1F1F` did not stand
+  apart from it. iOS keeps `#1F1F1F`.
 - New sheet: use one of these two components. Do not build a third.
 
 ### Back button and close mark (Material 3 icon button)
@@ -981,6 +1050,10 @@ Component: `BackButton` in `src/redesign/components/Layout.js`. Decision of
 2026-12-11 (Max).
 
 - A plain white icon in a 48 dp touch area. No circle, no fill, no glass.
+- The arrow has no fill, so scrolling content must not pass under it: on a
+  page that scrolls, the scroll area starts below the top bar (coin screen,
+  Money details; decision of 2026-12-12). On iOS the glass back button
+  floats over the content.
 - Back is the Material 3 arrow; close is the X.
 - Press: a round ripple, radius 20. No opacity change.
 - Do not: draw the iOS glass circle or the chevron on Android.

@@ -7,7 +7,7 @@ import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BackButton, BACK_SIZE} from '../components/Layout';
 import {BackdropSourceContext} from '../components/backdropSource';
-import {NATIVE_SHEET, NATIVE_SHEET_TOP} from '../components/nativeSheet';
+import {FULL_SHEET_FILL, NATIVE_SHEET, NATIVE_SHEET_TOP} from '../components/nativeSheet';
 import {colors, type} from '../theme/tokens';
 
 export default function SheetScreen({title, onClose, children, footer, testID}) {
@@ -23,7 +23,7 @@ export default function SheetScreen({title, onClose, children, footer, testID}) 
         </View>
       )}
       <View style={styles.top}>
-        <BackButton onPress={onClose} icon="close" label="Close" testID={`${testID}-close`} ownGlass />
+        <BackButton onPress={onClose} icon="close" label="Close" testID={`${testID}-close`} systemSheet={NATIVE_SHEET} />
         <Text style={[type.label, styles.title]} accessibilityRole="header" numberOfLines={1}>
           {title}
         </Text>
@@ -47,7 +47,7 @@ export default function SheetScreen({title, onClose, children, footer, testID}) 
 }
 
 const styles = StyleSheet.create({
-  root: {flex: 1, backgroundColor: colors.surfaceCard},
+  root: {flex: 1, backgroundColor: FULL_SHEET_FILL},
   // Material 3 drag handle: 32 x 4, in a row that is 36 high.
   handleRow: {height: 36, alignItems: 'center', justifyContent: 'center'},
   handle: {width: 32, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF66'},

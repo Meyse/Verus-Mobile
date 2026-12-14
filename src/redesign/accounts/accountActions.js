@@ -35,11 +35,8 @@ import {setWidgets} from '../../actions/actionCreators';
 import {setDeeplinkData} from '../../actions/actions/deeplink/creators/deeplink';
 import {deleteUserFromCoin} from '../../utils/asyncStore/coinStorage';
 import {deleteAddressBookForUser} from '../../utils/asyncStore/addressBookStorage';
-import {
-  ATTESTATION_PARSE_ERROR,
-  deleteAttestationDataForUser,
-  loadAttestationData,
-} from '../../utils/nativeStore/attestationDataStorage';
+import {deleteAttestationDataForUser} from '../../utils/nativeStore/attestationDataStorage';
+import {clearRequests} from '../credentials/credentialRequests';
 import {clearBackupRecord} from '../state/backupState';
 import {removeWelcome} from '../state/welcomeState';
 import {accountAfterRemoval, canRemoveAccount} from './accountList';
@@ -82,16 +79,10 @@ export const defaultDeps = () => ({
 export async function clearAccountLeftovers(accountHash, userName = null) {
   if (typeof userName === 'string' && userName.length > 0) await deleteUserFromCoin(userName, null);
   await deleteAddressBookForUser(accountHash);
-  let attestations = null;
-  try {
-    attestations = await loadAttestationData();
-  } catch (e) {
-    if (e?.code !== ATTESTATION_PARSE_ERROR) throw e;
-    attestations = null;
-  }
-  if (attestations != null && attestations[accountHash] != null) {
-    await deleteAttestationDataForUser(accountHash);
-  }
+  // One read and the delete under the file lock: a read between the steps of another write never
+  // counts as "no entry". A damaged file with no complete copy reads as empty (no entry), and
+  // nothing is written; a file that could not be read throws.
+  await deleteAttestationDataForUser(accountHash);
 }
 
 const withDeps = deps => ({...defaultDeps(), ...(deps || {})});
@@ -207,6 +198,9 @@ export const clearClosedAccountState = deps => {
   d.store.dispatch(scopeSessionAction(setWidgets({}), scope));
   d.store.dispatch(scopeSessionAction({type: ACCOUNT_CLOSED}, scope));
   d.store.dispatch(scopeSessionAction({type: SIGN_OUT_COMPLETE}, scope));
+  // The open requests and the Shared rows of Home activity (memory only) belong to the closed
+  // account: Home stays mounted through a switch, so they are cleared here, not on unmount only.
+  clearRequests();
 };
 
 // A switch, a removal or Add account: the pending deeplink (URL, parsed request, passthrough) of

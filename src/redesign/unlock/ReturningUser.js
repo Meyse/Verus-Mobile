@@ -23,10 +23,10 @@ import {
 import {useDispatch, useSelector} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import {setSuppressUnlockAutoBiometrics} from '../../actions/actionCreators';
-import {getSupportedBiometryType} from '../../utils/keychain/keychain';
 import {getUnlockBiometricPassword} from '../../utils/keychain/biometrics';
 import {isBiometricPasswordNotFoundError} from '../../utils/keychain/keychain';
 import {
+  accountsWithOwnPassword,
   adoptUnlockPassword,
   clearUnlockNotice,
   isWrongPasswordError,
@@ -42,6 +42,7 @@ import ValuButton, {TextLink} from '../components/ValuButton';
 import {ErrorText, useBottomGap, useColumnWidth, useTopBarTop} from '../components/Layout';
 import Icon from '../components/Icon';
 import {biometryName} from '../logic/biometry';
+import {clearKept, refreshBiometry, scheduleKeptRead} from '../logic/biometryCache';
 import {setRedesignEnabled} from '../state/redesignState';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors, type} from '../theme/tokens';
@@ -108,7 +109,8 @@ export default function ReturningUser({navigation}) {
 
   useEffect(() => {
     background.fadeTo(1, 900);
-    getSupportedBiometryType()
+    // Also fills the biometry cache (logic/biometryCache.js) for the Account tab and Security.
+    refreshBiometry()
       .then(setBiometry)
       .catch(() => setBiometry({biometry: false}));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -128,6 +130,10 @@ export default function ReturningUser({navigation}) {
         const opened = await unlockWithPassword(account.accountHash, key, {typed: !fromBiometrics});
         dispatch(setSuppressUnlockAutoBiometrics(false));
         clearUnlockNotice();
+        // Fills the cache of "which accounts keep their own password" for the Security screen. Only
+        // scheduled (after Home's first frames), never awaited: the read is slow.
+        clearKept();
+        scheduleKeptRead((accounts ?? []).map(a => a.accountHash).join(','), accountsWithOwnPassword);
         // The same rule for the account that opened: a typed password that opened an account with
         // Face ID on, after Face ID gave a wrong password, becomes the one entry.
         if (!fromBiometrics && bioStale.current && opened.biometry) {
@@ -149,7 +155,7 @@ export default function ReturningUser({navigation}) {
         setBusy(false);
       }
     },
-    [account, dispatch],
+    [account, accounts, dispatch],
   );
 
   const canBio = !!account?.biometry && !!biometry?.biometry;

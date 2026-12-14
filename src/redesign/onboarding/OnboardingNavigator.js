@@ -14,7 +14,7 @@ import {SheetHost} from '../components/systemSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import {ContentFadeContext, SharedBack} from '../components/Layout';
 import {ROUTES} from '../logic/steps';
-import {getSupportedBiometryType} from '../../utils/keychain/keychain';
+import {refreshBiometry} from '../logic/biometryCache';
 import {OnboardingProvider, useOnboarding} from './OnboardingContext';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {useHoldOnboarding} from '../state/redesignState';
@@ -48,7 +48,8 @@ function BiometryProbe() {
   const ob = useOnboarding();
   useEffect(() => {
     let alive = true;
-    getSupportedBiometryType()
+    // Also fills the biometry cache (logic/biometryCache.js) for the Account tab and Security.
+    refreshBiometry()
       .then(r => alive && ob.setBiometry(r))
       .catch(() => alive && ob.setBiometry({biometry: false}));
     return () => {
@@ -72,7 +73,7 @@ function TextFieldWarmup() {
 }
 
 // Steps without the back button: the shared glass circle hides there.
-const NO_BACK = [ROUTES.welcome, ROUTES.creating, ROUTES.scanQr];
+const NO_BACK = [ROUTES.welcome, ROUTES.creating];
 
 function Screens({background, onRoute, add, path}) {
   // The glow starts with the card. "focus" comes before the card starts to move (the new screen

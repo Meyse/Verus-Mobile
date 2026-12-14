@@ -119,7 +119,12 @@ export default function ScanRequest({navigation}) {
   return (
     <View style={styles.root} testID="scan-request">
       {device && focused && hasPermission ? (
-        <Camera style={StyleSheet.absoluteFill} device={device} isActive={focused} codeScanner={scanner} />
+        <Camera
+          style={StyleSheet.absoluteFill}
+          device={device}
+          isActive={focused}
+          codeScanner={scanner}
+        />
       ) : null}
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Path
@@ -139,7 +144,7 @@ export default function ScanRequest({navigation}) {
       {/* Figma "Scan QR code": a dark band on top with the close mark, the title and the hint. */}
       <View style={[styles.band, {paddingTop: top}]} onLayout={e => setBandHeight(Math.round(e.nativeEvent.layout.height))}>
         <View style={styles.bandRow}>
-          <BackButton onPress={leave} icon="close" label="Close" testID="scan-request-close" ownGlass />
+          <BackButton onPress={leave} icon="close" label="Close" testID="scan-request-close" systemSheet={NATIVE_SHEET} />
           <Text style={[type.label, styles.title, TITLE_LEFT && styles.titleLeft]} accessibilityRole="header" numberOfLines={1}>
             Scan QR code
           </Text>

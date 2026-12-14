@@ -15,9 +15,10 @@ import {createNativeBottomTabNavigator} from '@react-navigation/bottom-tabs/unst
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors} from '../theme/tokens';
-import {NATIVE_SHEET} from '../components/nativeSheet';
+import {FULL_SHEET_FILL, NATIVE_SHEET} from '../components/nativeSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import {SheetHost} from '../components/systemSheet';
+import {SharedBack} from '../components/Layout';
 import BackupNavigator from '../backup/BackupNavigator';
 import AndroidTabBar from './AndroidTabBar';
 import HomeScreen from './HomeScreen';
@@ -108,7 +109,7 @@ const ANDROID_SHEET_OPTIONS = {
   presentation: 'formSheet',
   sheetAllowedDetents: [0.93],
   sheetCornerRadius: 28,
-  contentStyle: {backgroundColor: colors.surfaceCard},
+  contentStyle: {backgroundColor: FULL_SHEET_FILL},
 };
 const SHEET_OPTIONS = IS_IOS ? IOS_SHEET_OPTIONS : ANDROID_SHEET_OPTIONS;
 
@@ -120,6 +121,8 @@ function credentialSheets() {
       {NATIVE_SHEET ? <SheetStack.Screen name="RedesignScanRequest" component={ScanRequest} /> : null}
       <SheetStack.Screen name="RedesignReceiveCredential" component={ReceiveCredential} getId={requestIdOf} />
       <SheetStack.Screen name="RedesignShareRequest" component={ShareRequest} getId={requestIdOf} />
+      {/* The credential view: the user looks at one card and goes back. */}
+      <SheetStack.Screen name="RedesignCredentialDetail" component={CredentialDetail} />
     </SheetStack.Group>
   );
 }
@@ -179,23 +182,27 @@ export default function HomeShell({navigation}) {
 }
 
 // Every screen of the new Home. Android: also Scan QR, a full-screen page with the platform motion.
+// iOS: one fixed glass back button above the stack (SharedBack); each pushed screen gives it its
+// icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add account
+// give theirs to it too.
 function MainStack() {
   return (
-    <Stack.Navigator
-      screenOptions={{headerShown: false, cardStyle: {backgroundColor: colors.surface}}}
-      layout={({children, navigation: stack}) => <AccountsProvider navigation={stack}>{children}</AccountsProvider>}>
-      <Stack.Screen name="RedesignTabs" component={Tabs} />
-      <Stack.Screen name="RedesignSettings" component={SettingsScreen} />
-      <Stack.Screen name="RedesignMoneyDetails" component={MoneyDetailsScreen} />
-      <Stack.Screen name="RedesignCoin" component={CoinDetailScreen} />
-      <Stack.Screen name="RedesignBackup" component={BackupNavigator} options={BACKUP_OPTIONS} />
-      <Stack.Screen name="RedesignManageAccounts" component={ManageAccounts} />
-      <Stack.Screen name="RedesignSecurity" component={SecurityScreen} />
-      <Stack.Screen name="RedesignChangePassword" component={ChangePassword} />
-      <Stack.Screen name="RedesignAddAccount" component={AddAccount} options={{gestureEnabled: false}} />
-      {NATIVE_SHEET ? null : <Stack.Screen name="RedesignScanRequest" component={ScanRequest} />}
-      <Stack.Screen name="RedesignCredentialDetail" component={CredentialDetail} />
-      <Stack.Screen name="RedesignActivity" component={ActivityScreen} />
-    </Stack.Navigator>
+    <SharedBack>
+      <Stack.Navigator
+        screenOptions={{headerShown: false, cardStyle: {backgroundColor: colors.surface}}}
+        layout={({children, navigation: stack}) => <AccountsProvider navigation={stack}>{children}</AccountsProvider>}>
+        <Stack.Screen name="RedesignTabs" component={Tabs} />
+        <Stack.Screen name="RedesignSettings" component={SettingsScreen} />
+        <Stack.Screen name="RedesignMoneyDetails" component={MoneyDetailsScreen} />
+        <Stack.Screen name="RedesignCoin" component={CoinDetailScreen} />
+        <Stack.Screen name="RedesignBackup" component={BackupNavigator} options={BACKUP_OPTIONS} />
+        <Stack.Screen name="RedesignManageAccounts" component={ManageAccounts} />
+        <Stack.Screen name="RedesignSecurity" component={SecurityScreen} />
+        <Stack.Screen name="RedesignChangePassword" component={ChangePassword} />
+        <Stack.Screen name="RedesignAddAccount" component={AddAccount} options={{gestureEnabled: false}} />
+        {NATIVE_SHEET ? null : <Stack.Screen name="RedesignScanRequest" component={ScanRequest} />}
+        <Stack.Screen name="RedesignActivity" component={ActivityScreen} />
+      </Stack.Navigator>
+    </SharedBack>
   );
 }

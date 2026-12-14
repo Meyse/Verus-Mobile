@@ -28,6 +28,10 @@ const {deriveKeyPair} = require('../../keys');
 const {createProfileFromSeed} = require('../../profile/createProfileFromSeed');
 const {decryptkey} = require('../../seedCrypt');
 const {BIOMETRIC_AUTH} = require('../../constants/storeType');
+const {installMemoryFiles} = require('../../../tests/helpers/accountFixtures');
+
+// The attestation file (a new account clears a leftover entry of its name): an in-memory file system.
+beforeEach(() => installMemoryFiles());
 
 const profileName = 'Biometric import fixture';
 const password = 'fixture password';

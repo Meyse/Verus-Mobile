@@ -35,7 +35,7 @@ import {
 } from '../keychain/secureStore';
 import { Alert } from 'react-native';
 import {
-  loadAttestationData,
+  loadAttestationDataUnlocked,
   storeAttestationData,
   withAttestationLock,
 } from '../nativeStore/attestationDataStorage';
@@ -43,6 +43,7 @@ import { SUSPICIOUS_UNICODE_CHARACTER_TEST } from '../constants/regex';
 import { INCORRECT_PASSWORD_DELAY_ERROR_MS } from '../constants/errors';
 import { setPersonalData } from '../../actions/actions/personal/creators/personal';
 import { setServiceStored } from '../../actions/actions/services/creators/services';
+import { setAttestationData } from '../../actions/actions/attestations/creators/attestations';
 import {
   queuePasswordProtectedStorageMigration,
   queueUserStorageWrite,
@@ -480,8 +481,10 @@ const recoverPasswordMigrationUnlocked = async () => {
   return true;
 };
 
+// Under the attestation file lock (a prepared journal writes its copy of that file back): no save
+// can run between its read and this write. Lock order: the attestation file first, then the roots.
 export const recoverPasswordMigration = () =>
-  queuePasswordProtectedStorageMigration(recoverPasswordMigrationUnlocked);
+  withAttestationLock(() => queuePasswordProtectedStorageMigration(recoverPasswordMigrationUnlocked));
 
 const parseStoredObject = (storedValue, recordName) => {
   if (storedValue == null) return {};
@@ -503,8 +506,10 @@ const parseStoredObject = (storedValue, recordName) => {
 // keepOpenableWith (redesign): a password; the removal goes ahead only when the primary seed of
 // another stored account opens with it (a damaged or unreadable record, or one with only a service
 // credential, never counts as the account that stays).
+// Its journal recovery can write the attestation file back: it holds that file's lock too.
+// Lock order: the attestation file first, then the password roots.
 export const deleteUser = (accountHash, {refuseLast = false, assertOwner = null, keepOpenableWith = null} = {}) =>
-  queuePasswordProtectedStorageMigration(async () => {
+  withAttestationLock(() => queuePasswordProtectedStorageMigration(async () => {
     if (assertOwner) assertOwner();
     await recoverPasswordMigrationUnlocked();
 
@@ -598,7 +603,7 @@ export const deleteUser = (accountHash, {refuseLast = false, assertOwner = null,
       console.warn(cleanupError);
     }
     return users;
-  });
+  }));
 
 const reencryptRecord = async (record, oldPwd, newPwd, recordName) => {
   const nextRecord = {...record};
@@ -678,7 +683,7 @@ const readMigrationSnapshotUnlocked = async () => {
 // that cannot be read throws, and the password change stops before any write. Runs under
 // withAttestationLock (see resetUserPwd and reencryptAccountPassword).
 const prepareAttestationMigration = async (accountHashes, oldPwd, newPwd) => {
-  const all = await loadAttestationData();
+  const all = await loadAttestationDataUnlocked();
   if (all == null || typeof all !== 'object' || Array.isArray(all)) return null;
   const next = {...all};
   let changed = false;
@@ -906,9 +911,8 @@ const resetUserPwdTransaction = async (
     [PERSONAL_DATA_STORAGE_INTERNAL_KEY]: JSON.stringify(personalRecord),
     [SERVICE_STORAGE_INTERNAL_KEY]: JSON.stringify(serviceRecord),
   };
-  const attestations = allAccounts
-    ? await prepareAttestationMigration(targets.map(t => t.accountHash), oldPwd, newPwd)
-    : null;
+  // Also the change of one account (old wallet UI): its attestations follow its password.
+  const attestations = await prepareAttestationMigration(targets.map(t => t.accountHash), oldPwd, newPwd);
 
   const journal = {
     version: journalVersion(attestations),
@@ -974,6 +978,15 @@ const resetUserPwdTransaction = async (
     if (store.getState().services.stored !== nextServiceData) {
       throw new Error('Failed to publish migrated service data');
     }
+    // The open account's attestations in the store, as now encrypted with the new password.
+    const nextAttestationData = attestations ? JSON.parse(attestations.after)[accountHash] : null;
+    if (nextAttestationData != null) {
+      store.dispatch(scopeSessionAction(
+        setAttestationData(nextAttestationData),
+        postResetSessionScope,
+      ));
+      assertResetSessionCurrent(postResetSessionScope);
+    }
 
     try {
       await SecureStorage.removeItem(PASSWORD_MIGRATION_STORAGE_INTERNAL_KEY);
@@ -1034,9 +1047,10 @@ export const resetUserPwd = (
       options,
     ),
   );
-  // The change for all accounts also rewrites the attestation file: it holds that file's lock from
-  // its copy to its commit. Lock order: the attestation file first, then the password roots.
-  const run = options.allAccounts ? () => withAttestationLock(transaction) : transaction;
+  // The change also rewrites the attestation file (all accounts, or the one account of the old
+  // wallet UI): it holds that file's lock from its copy to its commit, and its startup recovery.
+  // Lock order: the attestation file first, then the password roots.
+  const run = () => withAttestationLock(transaction);
   const migration = passwordMigrationQueue.then(run, run);
 
   passwordMigrationQueue = migration.catch(() => {});

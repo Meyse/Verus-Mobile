@@ -1,7 +1,8 @@
 // Shared layout parts of the redesigned onboarding (Paper p-2-0; Android Brand p-3-0).
 import React, {createContext, useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import {NavigationContext} from '@react-navigation/native';
-import {CardAnimationContext} from '@react-navigation/stack';
+import {CardAnimationContext, GestureHandlerRefContext} from '@react-navigation/stack';
+import {Gesture, GestureDetector, State} from 'react-native-gesture-handler';
 import {
   AccessibilityInfo,
   Animated,
@@ -103,63 +104,367 @@ export function GlassIconButton({onPress, onPressIn, icon, label, testID, disabl
   );
 }
 
-// Onboarding and Backup draw ONE glass back button, above the cards (SharedBack in the navigator).
-// It never moves or fades between steps. The BackButton of the step in focus gives it the icon and
-// the action, and keeps its place in the step's top bar empty. Each press closes the keyboard
-// while the finger is down: closing it costs the UI thread a few frames, and during the move that
-// shows as a stop.
-// A glass view on a card cannot do this: a faded card stops its glass, and a removed glass fades
-// out slowly over the next screen (iOS 26.5).
+// iOS: ONE glass back button for a whole stack, above the cards (DESIGN.md, Platform: iOS). It
+// never moves: the screens slide under it, as in the iOS 26 navigation bar. The BackButton of the
+// screen in focus gives it the icon, the label and the action, and keeps its place in the screen's
+// top bar empty. Used around the Home stack (HomeShell), Onboarding and Backup.
+// - From a screen with no back button: the glass materializes in place (UIKit), the icon fades in.
+// - To a screen with no back button: the icon fades out, then the glass dematerializes in place.
+// - Between two screens with a back button: nothing moves; a new icon (back to close) cross-fades.
+// - Swipe back: the button shows the icon of the screen under the finger until the stack pops
+//   (16 ms after the release); a cancelled swipe changes nothing.
+// A glass view on a card cannot do this: a faded card stops its glass, a removed glass fades out
+// slowly over the next screen, and a glass that moves with the card is a second button during
+// the move (iOS 26.5). Each press closes the keyboard while the finger is down: closing it costs
+// the UI thread a few frames, and during the move that shows as a stop.
+// A SharedBack inside another one (Backup and Add account in the Home stack) draws no button: its
+// screens give theirs to the outer one, while `visible`.
+// The button runs only the action of the screen that had it when the touch started: a scan that
+// opens the next screen while Close is held does not make the release go back, also when the finger
+// slides off the button and back (React Native calls onPressIn again at the return).
+// VoiceOver and UI tests find the empty place in the screen's top bar, not the fixed button: the
+// place is the accessible button, in the screen's own order (before the content, as before), and
+// a tap on it lands on the fixed button above it.
 const SharedBackContext = createContext(null);
+const SharedBackShownContext = createContext(false);
 
-export function SharedBack({visible, children}) {
-  const top = useTopBarTop();
-  const [entry, setEntry] = useState(null);
-  const owner = useRef(null);
+// iOS 26 Settings, measured at 60 fps (2026-12-12): from a screen with no back button the disc is
+// full after 200 to 370 ms and the chevron is in after 300 to 450 ms; back to such a screen the
+// chevron is gone after 70 to 120 ms and the disc after about 370 ms.
+const DISC_IN_MS = 250;
+const ICON_IN_DELAY_MS = 80;
+const ICON_IN_MS = 260;
+const ICON_OUT_MS = 90;
+const DISC_OUT_MS = 280;
+// The next screen claims the button in the same pass of effects as the blur of the last one, or
+// soon after: the button waits this long before it goes.
+const RELEASE_MS = 32;
+// A press that starts a transition (its screen loses focus) locks the screen it moved to until the
+// transition has nearly ended: a fast second tap does not go back two screens. A press that stays
+// on the screen (Backup words: the previous page) locks nothing, and a screen that another control
+// opens after that (or a button that empties) ends the lock.
+export const PRESS_LOCK_MS = 450;
+const NO_LOCK = {from: null, to: null, until: 0};
+
+export function SharedBack({visible = true, children}) {
+  const outer = useContext(SharedBackContext);
+  if (IS_ANDROID) return children;
+  if (outer) {
+    return (
+      <NestedBack outer={outer} visible={visible}>
+        {children}
+      </NestedBack>
+    );
+  }
+  return <FixedBack visible={visible}>{children}</FixedBack>;
+}
+
+function NestedBack({outer, visible, children}) {
+  const claim = useRef(null);
+  const shown = useRef(visible);
+  const outerShown = useContext(SharedBackShownContext);
   const api = useMemo(
     () => ({
       set: (id, next) => {
+        claim.current = {id, next};
+        if (shown.current) outer.set(id, next);
+      },
+      clear: id => {
+        if (claim.current?.id !== id) return;
+        claim.current = null;
+        outer.clear(id);
+      },
+      press: id => shown.current && outer.press(id),
+    }),
+    [outer],
+  );
+  useEffect(() => {
+    shown.current = visible;
+    const c = claim.current;
+    if (!c) return;
+    if (visible) outer.set(c.id, c.next);
+    else outer.clear(c.id);
+  }, [visible, outer]);
+  return (
+    <SharedBackContext.Provider value={api}>
+      <SharedBackShownContext.Provider value={outerShown && visible}>{children}</SharedBackShownContext.Provider>
+    </SharedBackContext.Provider>
+  );
+}
+
+function FixedBack({visible, children}) {
+  const top = useTopBarTop();
+  const [entry, setEntry] = useState(null);
+  const owner = useRef(null);
+  const latest = useRef(null);
+  const release = useRef(null);
+  const mounted = useRef(true);
+  // The screen that had the button when the touch started.
+  const touchOwner = useRef(null);
+  // The last press that moved: its screen, the screen it moved to (the next to claim the button)
+  // and the end of its lock.
+  const lock = useRef(NO_LOCK);
+  const api = useMemo(() => {
+    // Screen `id` still has the button and still has focus. The focus comes from the navigation
+    // state, which changes at once: a second tap that comes before React has handled the first one
+    // (the JS thread is busy with the transition) does nothing.
+    const holds = id => id != null && owner.current === id && !!latest.current?.focused();
+    // An earlier press (or swipe) moved to this screen: wait for the end of its transition.
+    const locked = id => Date.now() < lock.current.until && lock.current.to === id;
+    return {
+      set: (id, next) => {
+        const l = lock.current;
+        if (id !== l.from && Date.now() < l.until) {
+          if (l.to === null) lock.current = {...l, to: id};
+          else if (l.to !== id) lock.current = NO_LOCK;
+        }
+        clearTimeout(release.current);
         owner.current = id;
+        latest.current = next;
         setEntry(next);
       },
       clear: id => {
         if (owner.current !== id) return;
         owner.current = null;
-        setEntry(null);
+        latest.current = null;
+        clearTimeout(release.current);
+        // The screens unmount after the stack: no timer then.
+        if (!mounted.current) return;
+        release.current = setTimeout(() => {
+          if (owner.current !== null) return;
+          setEntry(null);
+          lock.current = NO_LOCK;
+        }, RELEASE_MS);
       },
+      // Runs the action of screen `id` if it holds the button and is not locked.
+      press: id => {
+        if (!holds(id) || locked(id)) return;
+        const l = lock.current;
+        lock.current = {from: id, to: null, until: Date.now() + PRESS_LOCK_MS};
+        latest.current.press();
+        // The press stayed on its screen: no lock.
+        if (holds(id)) lock.current = l;
+      },
+      // A drag on the button, under the same rules as a press: the swipe of the card of screen
+      // `id`, or null (the drag does nothing).
+      drag: id => (holds(id) && !locked(id) ? cardSwipe(latest.current.card) : null),
+      holds,
+      // A completed swipe locks the screen it uncovers, as a press that moved does. If the stack
+      // springs the card back instead, the lock holds nothing (its screen is `from`).
+      swiped: id => {
+        lock.current = {from: id, to: null, until: Date.now() + PRESS_LOCK_MS};
+      },
+    };
+  }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimeout(release.current);
+    };
+  }, []);
+  // Once per touch, when it starts: onPressIn comes again when the finger returns onto the button.
+  // A second finger that lands while another is down takes nothing from the first one's screen:
+  // that touch runs no action.
+  const touchStart = useCallback(e => {
+    touchOwner.current = e?.nativeEvent?.touches?.length > 1 ? null : owner.current;
+  }, []);
+  const press = useCallback(() => api.press(touchOwner.current), [api]);
+  // A drag belongs to the screen that had the button at the touch start. The touch is the drag's
+  // from its start: its release runs no Back (iOS cancels the press then too).
+  const drag = useMemo(
+    () => ({
+      start: () => {
+        const id = touchOwner.current;
+        touchOwner.current = null;
+        const swipe = api.drag(id);
+        return swipe && {...swipe, id};
+      },
+      holds: api.holds,
+      swiped: api.swiped,
     }),
-    [],
+    [api],
   );
-  if (IS_ANDROID) return children;
   return (
     <SharedBackContext.Provider value={api}>
-      {children}
-      {visible ? (
-        <View pointerEvents="box-none" style={[styles.sharedGlass, {top}]}>
-          <GlassIconButton
-            onPress={() => entry?.press()}
-            onPressIn={Keyboard.dismiss}
-            icon={entry?.icon}
-            label={entry?.label}
-            testID={entry?.testID}
-            disabled={!entry}
-          />
-        </View>
-      ) : null}
+      <SharedBackShownContext.Provider value={visible}>{children}</SharedBackShownContext.Provider>
+      <FixedBackButton
+        entry={visible ? entry : null}
+        top={top}
+        onTouchStart={touchStart}
+        onPress={press}
+        drag={drag}
+      />
     </SharedBackContext.Provider>
   );
 }
 
-// Outside onboarding (Home settings) and on the camera screen the button has its own glass. It
-// shows once the card stops, so two glass buttons never overlap during a transition. While the
-// card moves, a plain circle stands in.
-function useAtRest(navigation) {
-  // A new card is not at rest yet: its transition starts right after the mount.
-  const [rest, setRest] = useState(!navigation);
+// The card swipe of the stack (its PanGestureHandler) gets only the touches that start on the card.
+// The fixed button is above the cards, so a drag that starts on it would move nothing. As in
+// Settings, the drag moves the screen: the button passes its pan to the card's own handler, which
+// decides as for an edge swipe (the same distance and speed to complete, the same spring back).
+// Only the screen's own card, read when the drag starts: its swipe must be on then (not
+// gestureEnabled: false, not the first screen of a stack), it must move from left to right and it
+// must be at rest (no transition of its own runs). Anything else, the drag does nothing. A flow in
+// the Home stack (Backup) is never moved as a whole: on its first screen the drag does nothing.
+// The card handler's callback and its gesture value are not a public API of
+// @react-navigation/stack: cardSwipe returns null when they are not there or not of the expected
+// shape (stackSwipe.unit.test.js checks them on the installed version).
+export function cardSwipe(card) {
+  const props = card?.current?.props;
+  // activeOffsetX 5: a card that the stack moves from left to right, not a modal that moves down.
+  if (props?.enabled !== true || !(props.activeOffsetX > 0)) return null;
+  const value = props.onGestureEvent?._argMapping?.[0]?.nativeEvent?.translationX;
+  const onState = props.onHandlerStateChange;
+  if (typeof value?.setValue !== 'function' || typeof value.__getValue !== 'function') return null;
+  if (typeof onState !== 'function' || !(Math.abs(value.__getValue()) < 1)) return null;
+  return {value, onState};
+}
+
+function useButtonSwipe(drag, enabled, onDrag) {
+  const swipe = useRef(null);
+  return useMemo(() => {
+    // Ends the drag on the card: END lets the stack decide as after an edge swipe, CANCELLED springs
+    // the card back. Later events of the touch do nothing.
+    const finish = (state, e) => {
+      const s = swipe.current;
+      swipe.current = null;
+      if (!s) return;
+      onDrag(false);
+      s.onState({
+        nativeEvent: {
+          state,
+          translationX: e.translationX,
+          translationY: e.translationY,
+          velocityX: e.velocityX,
+          velocityY: e.velocityY,
+        },
+      });
+    };
+    // The screen of the drag lost the button or its focus (a scan opened the next screen): its card
+    // goes back.
+    const holds = e => {
+      if (swipe.current && !drag.holds(swipe.current.id)) finish(State.CANCELLED, e);
+      return swipe.current;
+    };
+    // The activation of the stack's card pan (gestureActivationCriteria, left to right): a touch
+    // that ends before 5 points to the right is a tap.
+    return Gesture.Pan()
+      .withTestId('fixed-back-swipe')
+      .enabled(enabled)
+      .runOnJS(true)
+      .activeOffsetX(5)
+      .failOffsetY([-20, 20])
+      // One finger: a second one fails the pan before it starts.
+      .maxPointers(1)
+      .onStart(e => {
+        swipe.current = drag.start();
+        if (!swipe.current) return;
+        onDrag(true);
+        swipe.current.onState({nativeEvent: {state: State.ACTIVE, translationX: e.translationX, translationY: e.translationY}});
+      })
+      .onUpdate(e => holds(e)?.value.setValue(e.translationX))
+      .onEnd((e, success) => {
+        const s = holds(e);
+        if (s && success) drag.swiped(s.id);
+        finish(success ? State.END : State.CANCELLED, e);
+      })
+      .onFinalize(e => finish(State.CANCELLED, e));
+  }, [drag, enabled, onDrag]);
+}
+
+function FixedBackButton({entry, top, onTouchStart, onPress, drag}) {
+  const on = !!entry;
+  // While the card moves with the finger, the glass is not interactive: iOS ends its press state, as
+  // Settings does when the drag takes over. It is interactive again at the release, before the
+  // stack pops (16 ms later) and so before the glass can go.
+  const [dragged, setDragged] = useState(false);
+  // On while the button is: whether the card can swipe is read when a drag starts.
+  const pan = useButtonSwipe(drag, on, setDragged);
+  // While it goes, the button keeps the icon and the label it had.
+  const last = useRef(entry);
+  if (entry) last.current = entry;
+  const shown = last.current;
+  const [glass, setGlass] = useState(on);
+  const [icon, setIcon] = useState(shown?.icon);
+  const iconOpacity = useRef(new Animated.Value(on ? 1 : 0)).current;
+  // Below iOS 26 the disc is a plain circle: it can fade.
+  const disc = useRef(new Animated.Value(on ? 1 : 0)).current;
+  const glassRef = useRef(glass);
+  glassRef.current = glass;
+  const nextIcon = shown?.icon;
   useEffect(() => {
-    if (!navigation) return undefined;
-    // Fallback when the card opens without a transition.
-    let timer = navigation.isFocused() ? setTimeout(() => setRest(true), 550) : undefined;
+    let timer;
+    const fade = (value, toValue, duration, delay = 0) =>
+      Animated.timing(value, {toValue, duration, delay, useNativeDriver: true});
+    if (on && !glassRef.current) {
+      setIcon(nextIcon);
+      setGlass(true);
+      if (!GLASS_SUPPORTED) fade(disc, 1, DISC_IN_MS).start();
+      fade(iconOpacity, 1, ICON_IN_MS, ICON_IN_DELAY_MS).start();
+    } else if (on) {
+      if (nextIcon === icon) {
+        fade(iconOpacity, 1, ICON_IN_MS).start();
+      } else {
+        fade(iconOpacity, 0, ICON_OUT_MS).start(({finished}) => {
+          if (!finished) return;
+          setIcon(nextIcon);
+          fade(iconOpacity, 1, ICON_IN_MS).start();
+        });
+      }
+    } else if (glassRef.current) {
+      fade(iconOpacity, 0, ICON_OUT_MS).start();
+      timer = setTimeout(() => {
+        setGlass(false);
+        if (!GLASS_SUPPORTED) fade(disc, 0, DISC_OUT_MS).start();
+      }, ICON_OUT_MS);
+    }
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, nextIcon]);
+  // Hidden from VoiceOver: the screen's empty place is the accessible button (BackButton).
+  return (
+    <Animated.View
+      pointerEvents={on ? 'box-none' : 'none'}
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={[styles.sharedGlass, {top}, !GLASS_SUPPORTED && {opacity: disc}]}>
+      <GestureDetector gesture={pan}>
+        <Pressable
+          onPress={onPress}
+          onPressIn={Keyboard.dismiss}
+          onTouchStart={onTouchStart}
+          disabled={!on}
+          accessibilityRole="button"
+          accessibilityLabel={shown?.label}
+          hitSlop={4}
+          style={({pressed}) => [styles.backHit, pressed && !GLASS_SUPPORTED && {opacity: 0.7}]}>
+          <GlassSurface
+            style={styles.back}
+            on={glass}
+            interactive={!dragged}
+            duration={glass ? DISC_IN_MS : DISC_OUT_MS}>
+            {icon ? (
+              <Animated.View style={{opacity: iconOpacity}}>
+                <Icon name={icon} />
+              </Animated.View>
+            ) : null}
+          </GlassSurface>
+        </Pressable>
+      </GestureDetector>
+    </Animated.View>
+  );
+}
+
+// The close button of an iOS system sheet: iOS moves the whole sheet as one layer and the glass
+// renders while it slides, so the glass shows from the first frame of the open. At the close the
+// plain circle stands in at once: with the glass kept during the close, the Scan QR sheet (live
+// camera behind the glass) started to close almost 1 s late on an iPhone (2026-12-12).
+function useSheetGlass(navigation, sheet) {
+  const [rest, setRest] = useState(true);
+  useEffect(() => {
+    if (!navigation || !sheet) return undefined;
+    let timer;
     const settle = () => {
       clearTimeout(timer);
       setRest(true);
@@ -169,23 +474,23 @@ function useAtRest(navigation) {
       setRest(false);
     };
     const offs = [
-      navigation.addListener('transitionStart', move),
+      navigation.addListener('transitionStart', e => e.data?.closing && move()),
       navigation.addListener('transitionEnd', e => (e.data?.closing ? move() : settle())),
       navigation.addListener('gestureStart', move),
       navigation.addListener('gestureCancel', settle),
       navigation.addListener('blur', move),
-      // A screen uncovered by Back gets no transition event of its own.
+      // A sheet uncovered by another one gets no transition event of its own.
       navigation.addListener('focus', () => {
         clearTimeout(timer);
-        timer = setTimeout(() => setRest(true), 550);
+        timer = setTimeout(settle, 550);
       }),
     ];
     return () => {
       clearTimeout(timer);
       offs.forEach(off => off());
     };
-  }, [navigation]);
-  return rest;
+  }, [navigation, sheet]);
+  return rest || !sheet;
 }
 
 // Opens the keyboard once the screen has arrived. Focus during the move loads the keyboard while
@@ -208,18 +513,25 @@ export function useFocusOnArrival(focus) {
   }, [navigation]);
 }
 
-export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', ownGlass = false}) {
+// The back (or close) button of a screen. iOS: in a stack with a SharedBack, the screen gives the
+// shared button its icon and action and keeps an empty place for it. systemSheet: the close button
+// of an iOS system sheet (a formSheet screen); it keeps its own glass (useSheetGlass). Android: a
+// Material 3 icon button with the ripple, on the screen.
+export function BackButton({onPress, icon = 'back', label = 'Back', testID = 'redesign-back', systemSheet = false}) {
   const navigation = useContext(NavigationContext);
   const sharedBack = useContext(SharedBackContext);
-  const shared = !ownGlass && sharedBack;
-  const rest = useAtRest(navigation);
+  const sharedShown = useContext(SharedBackShownContext);
+  const card = useContext(GestureHandlerRefContext);
+  const shared = !systemSheet && sharedBack;
+  const glass = useSheetGlass(navigation, systemSheet);
   const press = useRef(onPress);
   press.current = onPress;
-  // The shared button shows this step's icon and runs its action while the step has focus.
+  // The shared button shows this screen's icon and runs its action while the screen has focus.
   useEffect(() => {
     if (!shared) return undefined;
     const id = press;
-    const claim = () => shared.set(id, {icon, label, testID, press: () => press.current?.()});
+    const focused = () => !navigation || navigation.isFocused();
+    const claim = () => shared.set(id, {icon, label, testID, focused, card, press: () => press.current?.()});
     if (!navigation || navigation.isFocused()) claim();
     const offs = navigation
       ? [navigation.addListener('focus', claim), navigation.addListener('blur', () => shared.clear(id))]
@@ -228,9 +540,22 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
       offs.forEach(off => off());
       shared.clear(id);
     };
-  }, [shared, navigation, icon, label, testID]);
-  if (shared) return <View style={styles.backHit} />;
-  if (!IS_ANDROID && rest) {
+  }, [shared, navigation, icon, label, testID, card]);
+  // The test ID moves with the card: a UI test that taps it by its place taps after the move ends.
+  if (shared) {
+    return (
+      <View
+        style={styles.backHit}
+        accessible={sharedShown}
+        accessibilityElementsHidden={!sharedShown}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={sharedShown ? testID : undefined}
+        onAccessibilityTap={() => shared.press(press)}
+      />
+    );
+  }
+  if (!IS_ANDROID && glass) {
     return <GlassIconButton onPress={onPress} onPressIn={Keyboard.dismiss} icon={icon} label={label} testID={testID} />;
   }
   return (
@@ -280,7 +605,7 @@ export function PillButton({icon, label, onPress, testID}) {
 }
 
 // Back button + thin progress bar (+ an optional pill at the right).
-export function TopBar({onBack, progress, right, backIcon, backLabel}) {
+export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID}) {
   const top = useTopBarTop();
   const {width} = useWindowDimensions();
   // Paper: bar from x 80; iOS ends 80 from the right edge (W242 on 402), Android 16 (W316 on 412).
@@ -289,7 +614,11 @@ export function TopBar({onBack, progress, right, backIcon, backLabel}) {
   const barWidth = Math.max(40, width - 80 - rightGap);
   return (
     <View style={[styles.topBar, {top}]} pointerEvents="box-none">
-      {onBack ? <BackButton onPress={onBack} icon={backIcon} label={backLabel} /> : <View style={{width: BACK_SIZE}} />}
+      {onBack ? (
+        <BackButton onPress={onBack} icon={backIcon} label={backLabel} testID={backTestID} />
+      ) : (
+        <View style={{width: BACK_SIZE}} />
+      )}
       {progress ? (
         <FadeView style={{position: 'absolute', left: 80 - SIDE, width: barWidth}}>
           <ProgressBar done={progress[0]} total={progress[1]} />
@@ -687,7 +1016,7 @@ const styles = StyleSheet.create({
   },
   // Android: the icon alone, centred in the 48 dp touch area.
   backAndroid: {width: 48, height: 48},
-  // Shown on iOS while cards move, in place of the glass.
+  // iOS: the close button of a system sheet while the sheet closes.
   backPlain: {backgroundColor: colors.fillIconButton},
   sharedGlass: {position: 'absolute', left: SIDE, width: 44, height: 44},
   track: {height: 4, borderRadius: 2, backgroundColor: colors.progressTrack, overflow: 'hidden'},

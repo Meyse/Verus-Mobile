@@ -3,7 +3,7 @@ import { deleteAttestationDataForUser, loadAttestationDataForUser, storeAttestat
 import { requestPassword } from "../../../../utils/auth/authBox"
 import { encryptkey, decryptkey } from "../../../../utils/seedCrypt"
 import { setAttestationData } from "../creators/attestations"
-import { captureSessionScope, sessionScopeIsCurrent } from "../../updates/sessionRequests"
+import { captureSessionScope, scopeSessionAction, sessionScopeIsCurrent } from "../../updates/sessionRequests"
 
 // The session of this account when a save starts. Its result reaches the store only while that
 // session is still the open one: a save that ends after a switch, a lock or a password change
@@ -151,22 +151,32 @@ export const replaceAttestationDataForUser = async (data = {}, dataType, account
   }
 }
 
-export const initAttestationDataForUser = async (accountHash) => {
-  try {
-    const attestationData = await loadAttestationDataForUser(accountHash)
-    store.dispatch(setAttestationData(attestationData))
-    return attestationData
-  } catch (error) {
-    console.error('Failed to initialize attestation data, attempting to clear corrupted data:', error.message);
-    const cleared = await clearCorruptedAttestationDataForUser(accountHash);
-    if (cleared) {
-      const defaultData = { attestations_provisioned: null };
-      store.dispatch(setAttestationData(defaultData))
-      return defaultData;
-    } else {
-      throw error;
-    }
-  }
+// Changes one data type of the open account from the stored data as it is under the file lock
+// (never from a list a screen read earlier: a credential accepted since then stays). build(existing)
+// returns the new data of the type. Stored data that does not decrypt or parse: nothing is written
+// (ATTESTATIONS_UNREADABLE). Returns the new data.
+export const updateAttestationTypeForUser = async (accountHash, dataType, build) => {
+  if (!accountHash) throw new Error('Account hash is required')
+  if (!dataType) throw new Error('Data type is required')
+  return writeAttestationType(accountHash, dataType, build, { merge: true })
+}
+
+// Removes keys from one data type of the open account (see updateAttestationTypeForUser).
+export const removeAttestationKeysForUser = (keys = [], dataType, accountHash) =>
+  updateAttestationTypeForUser(accountHash, dataType, existingTypeData => {
+    const next = { ...existingTypeData }
+    for (const key of keys) delete next[key]
+    return next
+  })
+
+// scope: the session of the account load (initializeAccountData); the entry reaches the store only
+// while it is the open one, so a read that ends after a switch or a lock never shows this account's
+// entry to the next one. loadAttestationDataForUser does not throw (a file that cannot be read gives
+// the default and stays as it is); any other error is passed on and never removes stored data.
+export const initAttestationDataForUser = async (accountHash, scope = scopeOf(accountHash)) => {
+  const attestationData = await loadAttestationDataForUser(accountHash)
+  dispatchIfCurrent(scope, scopeSessionAction(setAttestationData(attestationData), scope))
+  return attestationData
 }
 
 export const clearCorruptedAttestationData = async (accountHash) => {
