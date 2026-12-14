@@ -24,6 +24,7 @@ import {useAccountRows, useAccounts} from './AccountsContext';
 import {RIPPLE, RIPPLE_ICON, pressedStyle, rippleClip} from '../components/press';
 
 const IS_ANDROID = Platform.OS === 'android';
+const ORDER_NOT_SAVED = 'The order was not saved. Try again.';
 // The least slot of a row (its height at the default text size, with room around it).
 const ROW = 60;
 const GAP = 12;
@@ -163,15 +164,16 @@ export default function ManageAccounts({navigation}) {
     const next = moveAccount(order, from, to);
     setOrder(next);
     setError(null);
-    // Screen readers hear the new place (TalkBack round, 2026-12-14): the move button keeps the
-    // focus and says nothing new. The same for the handle's actions and a drag.
+    // Screen readers hear the new place once it is saved (TalkBack round, 2026-12-14): the move
+    // button keeps the focus and says nothing new. The same for the handle's actions and a drag.
     const name = byHash[order[from]]?.name;
-    if (name) AccessibilityInfo.announceForAccessibility?.(movedText(name, to, next.length));
     try {
       dispatch(setAccounts(await setAccountOrder(next)));
+      if (name) AccessibilityInfo.announceForAccessibility?.(movedText(name, to, next.length));
     } catch (e) {
       setOrder(rows.map(r => r.accountHash));
-      setError('The order was not saved. Try again.');
+      setError(ORDER_NOT_SAVED);
+      AccessibilityInfo.announceForAccessibility?.(ORDER_NOT_SAVED);
     }
   };
 

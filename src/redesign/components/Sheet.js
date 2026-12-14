@@ -10,10 +10,10 @@
 // Keyboard: the system sheet (and the drawn sheet) rises above the keyboard. On a short phone, when
 // the sheet and the keyboard do not fit on the screen, the content takes its tight form
 // (SheetTightContext; Question below).
-import React, {createContext, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {NavigationContext} from '@react-navigation/native';
 import {AccessibilityInfo, BackHandler, Keyboard, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
-import {Text} from './Text';
+import {HeaderRegisterContext, Text} from './Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
 import ValuButton from './ValuButton';
@@ -67,10 +67,7 @@ let sheetCount = 0;
 // Android: the time from `open` to the end of the slide in of the sheet (system and drawn), after
 // which the screen reader focus moves into the sheet.
 const SHEET_FOCUS_MS = 600;
-// A visible sheet title that is a header gives its ref here (Question): the screen reader focus goes
-// to it when the sheet opens.
-const SheetTitleRefContext = createContext(null);
-export const useSheetTitleRef = () => useContext(SheetTitleRefContext);
+
 // Android: the keyboard slides down in 0.34 s at most (system default) after keyboardDidHide.
 const KEYBOARD_LEAVE_MS = 450;
 
@@ -239,10 +236,15 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
 
   const close = () => !held() && latest.current.onClose?.();
   // Screen readers (TalkBack round, 2026-12-14). Android: when the sheet opens, the focus moves into
-  // it: to its visible title (useSheetTitleRef), else to the `title` header, else to its first
+  // it: to its visible title (the first header Text inside it, components/Text.js), else to the
+  // `title` header, else to its first
   // element (the handle, "Close"). The scrim of the system sheet is no element (patch of
   // react-native-screens, DimmingView). iOS moves the VoiceOver focus into a presented sheet itself.
   const titleRef = useRef(null);
+  const registerTitle = useCallback((node, on) => {
+    if (on && !titleRef.current) titleRef.current = node;
+    else if (!on && titleRef.current === node) titleRef.current = null;
+  }, []);
   const srTitleRef = useRef(null);
   const handleRef = useRef(null);
   useEffect(() => {
@@ -321,7 +323,7 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
           sheet that brings its own ScrollView keeps the behaviour it always had. */}
       {IOS ? <View collapsable={fit} style={[styles.grabberSpace, title && styles.grabberSpaceAfterTitle]} /> : srTitle}
       {IOS ? srTitle : handle}
-      <SheetTitleRefContext.Provider value={titleRef}>
+      <HeaderRegisterContext.Provider value={registerTitle}>
         {fit || ownScroll ? (
           <View collapsable={false} style={[cardStyle, tightForm && tightCardStyle, styles.fitBody]}>
             <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
@@ -331,7 +333,7 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
             <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
           </SheetScroll>
         )}
-      </SheetTitleRefContext.Provider>
+      </HeaderRegisterContext.Provider>
     </View>
   );
   if (drawn) {
@@ -409,13 +411,12 @@ function HostedSheet({host, id, sheet}) {
 // before the keyboard opened; it comes back when the keyboard closes.
 function Question({icon, title, body, children, buttons}) {
   const tight = useContext(SheetTightContext);
-  const titleRef = useSheetTitleRef();
   return (
     <>
       <SheetScroll contentContainerStyle={styles.top}>
         {icon && !tight ? <View style={styles.icon}>{icon}</View> : null}
         <View style={styles.texts}>
-          <Text ref={titleRef} style={[type.titleCard, styles.title]} accessibilityRole="header">
+          <Text style={[type.titleCard, styles.title]} accessibilityRole="header">
             {title}
           </Text>
           {body && !tight ? <Text style={[type.body, styles.body]}>{body}</Text> : null}

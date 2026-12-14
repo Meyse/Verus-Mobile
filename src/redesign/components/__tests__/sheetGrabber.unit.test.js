@@ -267,3 +267,27 @@ it('Android: a sheet title is a header before the handle and takes the focus whe
   expect(String(last[0]?.testID ?? last[0]?.props?.testID)).toBe('sheet-title');
   focus.mockRestore();
 });
+
+it('Android: a visible header text in the sheet takes the focus when the sheet opens', () => {
+  const {React, renderer, SheetFrame} = load('android');
+  const {AccessibilityInfo} = require('react-native');
+  const {Text: SheetText} = require('../Text');
+  const focus = jest.spyOn(AccessibilityInfo, 'sendAccessibilityEvent').mockImplementation(() => {});
+  renderer.act(() => {
+    renderer.create(
+      <SheetFrame visible grabber onClose={jest.fn()}>
+        <SheetText accessibilityRole="header" testID="own-title">
+          Select account
+        </SheetText>
+      </SheetFrame>,
+      {createNodeMock: element => ({testID: element.props.testID})},
+    );
+  });
+  renderer.act(() => jest.runOnlyPendingTimers());
+  renderer.act(() => jest.runOnlyPendingTimers());
+  renderer.act(() => jest.advanceTimersByTime(2000));
+  const last = focus.mock.calls[focus.mock.calls.length - 1] ?? [];
+  expect(last[1]).toBe('focus');
+  expect(String(last[0]?.testID ?? last[0]?.props?.testID)).toBe('own-title');
+  focus.mockRestore();
+});

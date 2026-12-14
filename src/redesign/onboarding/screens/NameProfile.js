@@ -8,7 +8,7 @@
 // account that holds it opens instead, with A5, and the name step is skipped.
 import React, {useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Platform, Pressable, StyleSheet, View} from 'react-native';
-import {FIELD_LABEL, Text, TextInput} from '../../components/Text';
+import {TEXT_FIELD_LABEL, Text, TextInput} from '../../components/Text';
 import {readStoredAccounts} from '../../../utils/asyncStore/authDataStorage';
 import {publicIdsForSecret} from '../../accounts/walletIdentity';
 import {accountHoldingWallet} from '../../accounts/accountList';
@@ -161,7 +161,7 @@ export default function NameProfile({navigation, route}) {
             </Text>
           ) : null}
           <View style={styles.group}>
-            <Text {...FIELD_LABEL} style={[type.labelSmall, styles.label]}>Account name</Text>
+            <Text {...TEXT_FIELD_LABEL} style={[type.labelSmall, styles.label]}>Account name</Text>
             <View style={[styles.field, focused && styles.focused, duplicate && styles.error]}>
               <TextInput
                 ref={input}

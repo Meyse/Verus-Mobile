@@ -1,7 +1,7 @@
 // R03e Import private key and R03f invalid key.
 import React, {useRef, useState} from 'react';
 import {Platform, StyleSheet, View} from 'react-native';
-import {FIELD_LABEL, Text, TextInput} from '../../components/Text';
+import {TEXT_FIELD_LABEL, Text, TextInput} from '../../components/Text';
 // Same clipboard API as the rest of the app (SendWizardRecipient, AddressBook).
 import {Clipboard} from 'react-native';
 import ValuButton, {TextLink} from '../../components/ValuButton';
@@ -72,7 +72,7 @@ export default function ImportKey({navigation}) {
               body="Type or paste the key of your wallet."
             />
             <View>
-              <Text {...FIELD_LABEL} style={[type.bodyStrong, styles.label]}>Private key</Text>
+              <Text {...TEXT_FIELD_LABEL} style={[type.bodyStrong, styles.label]}>Private key</Text>
               <View style={[styles.field, focused && styles.focused, invalid && styles.error]}>
                 <TextInput
                   ref={input}
