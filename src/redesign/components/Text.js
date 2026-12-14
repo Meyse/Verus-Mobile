@@ -10,17 +10,72 @@
 // nothing), and a part that cannot grow, which says so with `fixedLines` and an "a11y-reason:"
 // comment (the gate lists them). A part that cannot grow also caps its size with
 // maxFontSizeMultiplier and an "a11y-reason:" comment.
+//
+// Caps (round 3). The default cap is 200 %: WCAG 1.4.4 asks for 200 % without loss of content or
+// function, and the iOS accessibility sizes go to about 310 %, where a word no longer fits a phone
+// column. Display text (DISPLAY_SIZE and up: screen and sheet titles, balances) is capped at 150 %:
+// it is already large text (WCAG: 24 px and up), and at 150 % a 28 title is 42, three times the 14
+// body text, while a 200 % title split single words ("Credenti / als"). A caller's own lower cap
+// wins.
 import React from 'react';
-import {Text as NativeText, TextInput as NativeTextInput, useWindowDimensions} from 'react-native';
+import {PixelRatio, StyleSheet, Text as NativeText, TextInput as NativeTextInput, useWindowDimensions} from 'react-native';
 
-export function Text({fixedLines = false, numberOfLines, ...props}) {
+// a11y-reason: WCAG 1.4.4 asks for 200 %; past it the text keeps its 200 % size.
+export const MAX_TEXT_SCALE = 2;
+// a11y-reason: display text (24 and up) is large text already; 150 % keeps whole words on a phone.
+export const DISPLAY_TEXT_SCALE = 1.5;
+export const DISPLAY_SIZE = 24;
+// From this system text size on (iOS: the largest normal size "XXXL" is 135 %, Android: 130 %),
+// parts that sit side by side in a row stack (label above value, title above badge) and two-column
+// grids take one column, so no column gets too narrow for a word. Below it the layout is the
+// design's. At the default size (100 %) nothing changes.
+export const STACK_SCALE = 1.3;
+
+const capFor = (style, own) => {
+  const size = StyleSheet.flatten(style)?.fontSize ?? 14;
+  const cap = size >= DISPLAY_SIZE ? DISPLAY_TEXT_SCALE : MAX_TEXT_SCALE;
+  return own != null ? Math.min(own, cap) : cap;
+};
+
+// The system text scale as the text uses it (capped at 200 %).
+export function useTextScale() {
   const {fontScale} = useWindowDimensions();
-  const wraps = fontScale > 1 && !fixedLines && !props.adjustsFontSizeToFit;
-  return <NativeText {...props} numberOfLines={wraps ? undefined : numberOfLines} allowFontScaling />;
+  return Math.min(fontScale, MAX_TEXT_SCALE);
 }
 
-export function TextInput(props) {
-  return <NativeTextInput {...props} allowFontScaling />;
+// true from STACK_SCALE on: shared rows, tiles and headers stack their parts.
+export function useStacked() {
+  return useWindowDimensions().fontScale >= STACK_SCALE;
+}
+
+// Styles for a row that stacks (useStacked): the row becomes a column; a part that had a share of the
+// row (flex: 1) takes its content's height and the whole width.
+export const stackStyles = StyleSheet.create({
+  column: {flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start'},
+  part: {flexGrow: 0, flexShrink: 0, flexBasis: 'auto', alignSelf: 'stretch', maxWidth: '100%'},
+  start: {alignItems: 'flex-start'},
+});
+
+// The same outside a component (a style computed once); prefer useStacked, which follows a change.
+export const isStacked = () => PixelRatio.getFontScale() >= STACK_SCALE;
+
+export function Text({fixedLines = false, numberOfLines, maxFontSizeMultiplier, ...props}) {
+  const {fontScale} = useWindowDimensions();
+  const wraps = fontScale > 1 && !fixedLines && !props.adjustsFontSizeToFit;
+  return (
+    // a11y-reason: the default caps of this file (200 %, display text 150 %), see the top.
+    <NativeText
+      {...props}
+      numberOfLines={wraps ? undefined : numberOfLines}
+      maxFontSizeMultiplier={capFor(props.style, maxFontSizeMultiplier)}
+      allowFontScaling
+    />
+  );
+}
+
+export function TextInput({maxFontSizeMultiplier, ...props}) {
+  // a11y-reason: the default caps of this file (200 %, display text 150 %), see the top.
+  return <NativeTextInput {...props} maxFontSizeMultiplier={capFor(props.style, maxFontSizeMultiplier)} allowFontScaling />;
 }
 
 // Focus helpers (TextInput.State.currentlyFocusedInput) stay where the code expects them.

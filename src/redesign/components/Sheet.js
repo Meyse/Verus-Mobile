@@ -12,7 +12,7 @@
 // (SheetTightContext; Question below).
 import React, {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {NavigationContext} from '@react-navigation/native';
-import {BackHandler, Keyboard, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {BackHandler, Keyboard, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
 import {Text} from './Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
@@ -31,6 +31,32 @@ export function SheetDragArea({children, style}) {
   return <View style={style}>{children}</View>;
 }
 
+// The scrolling body of a sheet (accessibility rule 6: large system text). A sheet is at most as
+// high as the screen leaves room for (SheetFrame); when its content is taller, this part shrinks and
+// scrolls, and what is outside it (the buttons of a question) stays on the screen. Scrolling is on
+// only while the content does not fit, so a sheet that fits (every sheet at the default text size)
+// drags and looks as before. Android: nestedScrollEnabled, inside the bottom sheet's drag.
+export function SheetScroll({children, style, contentContainerStyle, testID}) {
+  const [box, setBox] = useState(0);
+  const [inner, setInner] = useState(0);
+  const scrolls = inner > box + 1;
+  return (
+    <ScrollView
+      style={[styles.scroll, style]}
+      contentContainerStyle={contentContainerStyle}
+      scrollEnabled={scrolls}
+      showsVerticalScrollIndicator={scrolls}
+      bounces={false}
+      nestedScrollEnabled
+      keyboardShouldPersistTaps="handled"
+      onLayout={e => setBox(Math.round(e.nativeEvent.layout.height))}
+      onContentSizeChange={(w, h) => setInner(Math.round(h))}
+      testID={testID}>
+      {children}
+    </ScrollView>
+  );
+}
+
 let sheetCount = 0;
 // Android: the keyboard slides down in 0.34 s at most (system default) after keyboardDidHide.
 const KEYBOARD_LEAVE_MS = 450;
@@ -45,19 +71,22 @@ const KEYBOARD_LEAVE_MS = 450;
 // result. Android: the sheet is drawn by the app from open to close (drawnSheet.js), as the system
 // sheet's drag is native and hides it during the action. The look is the same. iOS: no change.
 // grabber: kept for the callers; a sheet that can close by a drag always shows its handle.
-// fit: the sheet is at most as high as the screen leaves room for; a child with flexShrink (a
-// ScrollView, with nestedScrollEnabled on Android) shrinks and scrolls.
+// fit: the content brings its own scroll: a child with flexShrink (a ScrollView, with
+// nestedScrollEnabled on Android) shrinks and scrolls. Without fit the content is inside a
+// SheetScroll. Either way the sheet is at most as high as the screen leaves room for (with the keyboard
+// open in the tight form: the room above the keyboard), so its content can always be reached.
+// ownScroll: (Sheet's question) the content places its own SheetScroll, so its buttons stay outside.
 // cardStyle: padding and gap of the content.
 // onDismiss: once the sheet is gone (the next sheet may open then; components/useAfterDismiss.js).
 // onBack: Android Back, when it steps back inside the sheet instead of closing it (default onClose).
 // tightCardStyle: added to cardStyle while the content has its tight form (keyboard open, short phone).
 // eslint-disable-next-line no-unused-vars
-export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe = true, holdsAction = false, fit = false, cardStyle, tightCardStyle, children, testID}) {
+export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe = true, holdsAction = false, fit = false, ownScroll = false, cardStyle, tightCardStyle, children, testID}) {
   const drawn = !IOS && holdsAction;
   const host = useSheetHost();
   const navigation = useContext(NavigationContext);
   const insets = useSafeAreaInsets();
-  const {height: screenH} = useWindowDimensions();
+  const {height: screenH, fontScale} = useWindowDimensions();
   const [id] = useState(() => `valu-sheet-${++sheetCount}`);
   // Each presentation gets its own screen id.
   const [round, setRound] = useState(0);
@@ -70,7 +99,7 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
   const open = !!visible && !gone;
   const screenId = `${id}-${round}`;
   const latest = useRef({});
-  latest.current = {onClose, onBack, onDismiss, dismissible, screenId, drawn};
+  latest.current = {onClose, onBack, onDismiss, dismissible, screenId, drawn, largeText: fontScale > 1};
   // Android system sheet: the presentation that the stack shows (it is on the screen or slides in).
   const shown = useRef(null);
   // Android drawn sheet: a touch ended on the sheet and its commit has not come yet. The touch can
@@ -140,7 +169,8 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
       }),
       Keyboard.addListener(IOS ? 'keyboardWillHide' : 'keyboardDidHide', () => {
         clearTimeout(later);
-        if (IOS || !tightNow.current) setKeyboard(0);
+        // Larger text: the limit above (room above the keyboard) grows back, as the tight form does.
+        if (IOS || !(tightNow.current || latest.current.largeText)) setKeyboard(0);
         else later = setTimeout(() => setKeyboard(0), KEYBOARD_LEAVE_MS);
       }),
     ];
@@ -210,12 +240,20 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
   ) : (
     <View style={styles.handleRow} />
   );
-  const renderContent = tightForm => (
+  // The highest the content may be: the room under the status bar (the limit `fit` had), and in the
+  // tight form the room above the keyboard that the tight form was made for. With a larger system
+  // text size also the room above the keyboard (the content scrolls there). A sheet at the default
+  // text size outside the tight form is lower than this, so the limit changes nothing for it.
+  const limitFor = (tightForm, keyboardHeight) => {
+    const room = tightForm ? screenH - insets.top - 8 : screenH - insets.top - 16;
+    return Math.max(120, room - (tightForm || fontScale > 1 ? keyboardHeight : 0));
+  };
+  const renderContent = (tightForm, limit = limitFor(tightForm, keyboard)) => (
     // collapsable={false}: a list inside the sheet must not become a direct child of the system
     // sheet; react-native-screens would take it for the sheet's own scroll view and resize it.
     <View
       collapsable={false}
-      style={[IOS ? styles.bodyIos : {paddingBottom: Math.max(16, insets.bottom)}, fit && {maxHeight: screenH - insets.top - 16}]}
+      style={[IOS ? styles.bodyIos : {paddingBottom: Math.max(16, insets.bottom)}, {maxHeight: limit}]}
       onTouchEndCapture={
         drawn
           ? () => {
@@ -233,9 +271,15 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
       }
       testID={testID}>
       {IOS ? <View style={styles.grabberSpace} /> : handle}
-      <View collapsable={false} style={[cardStyle, tightForm && tightCardStyle, fit && styles.fitBody]}>
-        <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
-      </View>
+      {fit || ownScroll ? (
+        <View collapsable={false} style={[cardStyle, tightForm && tightCardStyle, styles.fitBody]}>
+          <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
+        </View>
+      ) : (
+        <SheetScroll contentContainerStyle={[cardStyle, tightForm && tightCardStyle]}>
+          <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
+        </SheetScroll>
+      )}
     </View>
   );
   if (drawn) {
@@ -244,7 +288,7 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
         open={open}
         free={dismissible}
         fit={fit}
-        render={renderContent}
+        render={(tightForm, keyboardHeight) => renderContent(tightForm, limitFor(tightForm, keyboardHeight))}
         testID={testID}
         onBack={back}
         onScrim={close}
@@ -315,7 +359,7 @@ function Question({icon, title, body, children, buttons}) {
   const tight = useContext(SheetTightContext);
   return (
     <>
-      <View style={styles.top}>
+      <SheetScroll contentContainerStyle={styles.top}>
         {icon && !tight ? <View style={styles.icon}>{icon}</View> : null}
         <View style={styles.texts}>
           <Text style={[type.titleCard, styles.title]} accessibilityRole="header">
@@ -324,7 +368,7 @@ function Question({icon, title, body, children, buttons}) {
           {body && !tight ? <Text style={[type.body, styles.body]}>{body}</Text> : null}
         </View>
         {children}
-      </View>
+      </SheetScroll>
       {buttons.length > 0 ? (
         <View style={[styles.buttons, tight && buttons.length === 2 && styles.buttonsTight]}>
           {buttons.map(b => (
@@ -348,7 +392,7 @@ function Question({icon, title, body, children, buttons}) {
 // swipe: false while the sheet is in the middle of an action; holdsAction: see SheetFrame.
 export default function Sheet({visible, onClose, onDismiss, icon, title, body, children, buttons = [], testID, grabber, swipe = true, holdsAction = false}) {
   return (
-    <SheetFrame visible={visible} onClose={onClose} onDismiss={onDismiss} testID={testID} grabber={grabber} swipe={swipe} holdsAction={holdsAction} cardStyle={styles.question} tightCardStyle={styles.questionTight}>
+    <SheetFrame visible={visible} onClose={onClose} onDismiss={onDismiss} testID={testID} grabber={grabber} swipe={swipe} holdsAction={holdsAction} ownScroll cardStyle={styles.question} tightCardStyle={styles.questionTight}>
       <Question icon={icon} title={title} body={body} buttons={buttons}>
         {children}
       </Question>
@@ -365,8 +409,9 @@ const styles = StyleSheet.create({
   // Material 3 drag handle: 32 x 4 in a 36 high row.
   handleRow: {height: 36, alignItems: 'center', justifyContent: 'center'},
   handle: {width: 32, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF66'},
-  // With `fit`, the content shrinks inside the sheet.
+  // The content shrinks inside the sheet when it is higher than the room (then it scrolls).
   fitBody: {flexShrink: 1},
+  scroll: {flexGrow: 0, flexShrink: 1},
   question: {padding: 24, gap: 48},
   questionTight: {paddingTop: 16, paddingBottom: 16, gap: 16},
   buttonsTight: {flexDirection: 'row-reverse'},

@@ -5,7 +5,7 @@
 // the transaction's details (TxSheet.js).
 import React, {useRef, useState} from 'react';
 import {FlatList, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
-import {Text} from '../components/Text';
+import {Text, stackStyles, useStacked} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';
@@ -78,6 +78,8 @@ function TxRow({tx, detail, first, last, onPress}) {
   const icon = incoming ? 'txIn' : tx.kind === 'self' ? 'txFee' : 'txOut';
   const time = txTime(tx.timestamp);
   const amount = detail.showBalance ? `${tx.sign}${formatCrypto(tx.amount)} ${tx.ticker ?? detail.ticker}` : '***';
+  // Large system text: the amount under the title, so neither column is too narrow for a word.
+  const stacked = useStacked();
   return (
     <Pressable
       onPress={onPress}
@@ -91,21 +93,23 @@ function TxRow({tx, detail, first, last, onPress}) {
         <View style={styles.txIcon}>
           <MoneyIcon name={icon} />
         </View>
-        <View style={styles.txMid}>
-          <Text style={[type.label, styles.white]} numberOfLines={1}>
-            {tx.title}
-          </Text>
-          {time ? <Text style={[styles.small, styles.quiet]}>{time}</Text> : null}
-        </View>
-        <View style={styles.txRight}>
-          <Text style={[styles.smallStrong, {color: incoming ? colors.successSoft : colors.text}]} numberOfLines={1}>
-            {amount}
-          </Text>
-          {tx.pending ? (
-            <Text style={[styles.smallStrong, {color: colors.highlight}]}>Pending</Text>
-          ) : otherCurrency ? null : (
-            <Text style={[styles.small, styles.quiet]}>{detail.showBalance ? fiatText(detail.symbol, fiat) : '***'}</Text>
-          )}
+        <View style={[styles.txPair, stacked && styles.txPairStacked]}>
+          <View style={[styles.txMid, stacked && stackStyles.part]}>
+            <Text style={[type.label, styles.white]} numberOfLines={1}>
+              {tx.title}
+            </Text>
+            {time ? <Text style={[styles.small, styles.quiet]}>{time}</Text> : null}
+          </View>
+          <View style={[styles.txRight, stacked && [stackStyles.part, stackStyles.start]]}>
+            <Text style={[styles.smallStrong, {color: incoming ? colors.successSoft : colors.text}]} numberOfLines={1}>
+              {amount}
+            </Text>
+            {tx.pending ? (
+              <Text style={[styles.smallStrong, {color: colors.highlight}]}>Pending</Text>
+            ) : otherCurrency ? null : (
+              <Text style={[styles.small, styles.quiet]}>{detail.showBalance ? fiatText(detail.symbol, fiat) : '***'}</Text>
+            )}
+          </View>
         </View>
       </View>
     </Pressable>
@@ -295,6 +299,9 @@ const styles = StyleSheet.create({
   tx: {flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 14},
   divider: {borderBottomWidth: 1, borderBottomColor: colors.borderSubtle},
   txIcon: {width: 40, height: 40, borderRadius: 20, backgroundColor: colors.fillIconButton, alignItems: 'center', justifyContent: 'center'},
+  // The title and the amount side by side (the same layout as when they were parts of the row).
+  txPair: {flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 16},
+  txPairStacked: {flexDirection: 'column', alignItems: 'flex-start', gap: 4},
   txMid: {flex: 1, minWidth: 0},
   txRight: {alignItems: 'flex-end', flexShrink: 1, maxWidth: '50%'},
   empty: {alignItems: 'center', gap: 12, paddingVertical: 36, paddingHorizontal: 16},

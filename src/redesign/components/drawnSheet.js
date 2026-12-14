@@ -29,7 +29,8 @@ export const isTight = ({keyboard, fit, full, room}) => !fit && keyboard > 0 && 
 // that ends on the sheet stops the drag until the next commit: the touch can start the action, and
 // its lock comes with that commit (Sheet.js forces one). onBack: Back. onScrim: a tap on the scrim.
 // onDragClose: a drag down far or fast enough; it returns false when the sheet stays (it then
-// springs back). onGone: the sheet left. render: tight => the sheet's content, with its handle row.
+// springs back). onGone: the sheet left. render: (tight, keyboard height) => the sheet's content, with
+// its handle row (Sheet.js limits its height by both).
 export function DrawnSheet({open, free, onBack, onScrim, onDragClose, onGone, fit, render, testID}) {
   const insets = useSafeAreaInsets();
   const {width: screenW, height: screenH} = useWindowDimensions();
@@ -142,7 +143,7 @@ export function DrawnSheet({open, free, onBack, onScrim, onDragClose, onGone, fi
                   canDrag.value = false;
                 }}
                 testID={testID ? `${testID}-drawn` : undefined}>
-                {render(tight)}
+                {render(tight, keyboard)}
                 {/* The sheet colour goes on below the sheet to the bottom edge. keyboardDidShow comes
                     when the keyboard starts to slide up (and keyboardDidHide after it is gone), so the
                     raised sheet waits above the keyboard for a moment: the gap shows the sheet, not

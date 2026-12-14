@@ -1,7 +1,7 @@
 // Parts shared by the three Money screens (approved Money mockup, Figma "Screens V3").
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {PanResponder, Pressable, StyleSheet, View} from 'react-native';
-import {Text} from '../components/Text';
+import {Text, useStacked} from '../components/Text';
 import Svg, {Defs, LinearGradient, Rect, Stop, SvgXml} from 'react-native-svg';
 import {getSimpleLogo} from '../../utils/CoinData/Graphics';
 import {assetPresentation} from '../logic/assetPresentation';
@@ -230,6 +230,8 @@ export function ActionTile({kind, onPress, testID}) {
   return (
     <CardShell onPress={onPress} style={[styles.card, styles.tile]} testID={testID} label={action.title}>
       <Disc action={action} />
+      {/* a11y-reason: a one-word title that shrinks a little to fit its tile; at large text the
+          tiles take two columns (ActionRow), so it keeps its size there. */}
       <Text style={[styles.tileTitle, styles.white]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
         {action.title}
       </Text>
@@ -239,10 +241,12 @@ export function ActionTile({kind, onPress, testID}) {
 }
 
 // Money tab: two columns, 16 apart; cards of one row take the height of the taller one.
+// Large system text (components/Text.js, STACK_SCALE): one column, so a title keeps whole words.
 // handlers: {[kind]: onPress} for the cards that respond.
 export function ActionGrid({kinds, handlers = {}, testID}) {
+  const per = useStacked() ? 1 : 2;
   const rows = [];
-  for (let i = 0; i < kinds.length; i += 2) rows.push(kinds.slice(i, i + 2));
+  for (let i = 0; i < kinds.length; i += per) rows.push(kinds.slice(i, i + per));
   return (
     <View style={styles.grid} testID={testID}>
       {rows.map(row => (
@@ -252,7 +256,7 @@ export function ActionGrid({kinds, handlers = {}, testID}) {
               <ActionCard kind={kind} onPress={handlers[kind]} testID={testID ? `${testID}-${kind}` : undefined} />
             </View>
           ))}
-          {row.length === 1 ? <View style={styles.gridCell} /> : null}
+          {row.length < per ? <View style={styles.gridCell} /> : null}
         </View>
       ))}
     </View>
@@ -260,12 +264,30 @@ export function ActionGrid({kinds, handlers = {}, testID}) {
 }
 
 // Coin detail: every action on one row, in equal columns 8 apart (3 or 4 fit a 360 wide phone).
+// Large system text (components/Text.js, STACK_SCALE): two columns, rows 8 apart.
 export function ActionRow({kinds, handlers = {}, testID}) {
+  const stacked = useStacked();
+  const rows = [];
+  if (stacked) for (let i = 0; i < kinds.length; i += 2) rows.push(kinds.slice(i, i + 2));
+  else rows.push(kinds);
+  const cell = kind => (
+    <View key={kind} style={styles.gridCell}>
+      <ActionTile kind={kind} onPress={handlers[kind]} testID={testID ? `${testID}-${kind}` : undefined} />
+    </View>
+  );
+  if (!stacked) {
+    return (
+      <View style={styles.actionRow} testID={testID}>
+        {kinds.map(cell)}
+      </View>
+    );
+  }
   return (
-    <View style={styles.actionRow} testID={testID}>
-      {kinds.map(kind => (
-        <View key={kind} style={styles.gridCell}>
-          <ActionTile kind={kind} onPress={handlers[kind]} testID={testID ? `${testID}-${kind}` : undefined} />
+    <View style={styles.actionRows} testID={testID}>
+      {rows.map(row => (
+        <View key={row.join('-')} style={styles.actionRow}>
+          {row.map(cell)}
+          {row.length < 2 ? <View style={styles.gridCell} /> : null}
         </View>
       ))}
     </View>
@@ -292,6 +314,7 @@ export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount,
           </>
         )}
       </View>
+      {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
       <Text style={[type.display, styles.white]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} testID={testID ? `${testID}-amount` : undefined}>
         {amount}
       </Text>
@@ -427,6 +450,7 @@ const styles = StyleSheet.create({
   tileTitle: {fontFamily: fonts.semibold, fontSize: 13, lineHeight: 16, textAlign: 'center', alignSelf: 'stretch'},
   grid: {gap: 16},
   actionRow: {flexDirection: 'row', gap: 8},
+  actionRows: {gap: 8},
   gridRow: {flexDirection: 'row', gap: 16},
   gridCell: {flex: 1},
   balance: {alignItems: 'center', gap: 12, paddingVertical: 24},

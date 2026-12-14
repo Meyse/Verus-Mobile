@@ -35,11 +35,25 @@ describe('rule 6: redesign text follows the system text size', () => {
     expect(fails(`${head}const A = () => <Text maxFontSizeMultiplier={1.5}>a</Text>;\n`).map((f) => f.rule)).toEqual([6]);
   });
 
+  it('lists a shrink-to-fit text with its reason, and fails one without', () => {
+    const withReason = check(`${head}const A = () => (\n  // a11y-reason: a balance on one line\n  <Text numberOfLines={1} adjustsFontSizeToFit>a</Text>\n);\n`);
+    expect(withReason.filter((f) => f.rule === 6)).toEqual([expect.objectContaining({level: 'warn', message: expect.stringContaining('a balance on one line')})]);
+    expect(fails(`${head}const A = () => <Text numberOfLines={1} adjustsFontSizeToFit>a</Text>;\n`).map((f) => f.rule)).toEqual([6]);
+    expect(fails(`${head}const A = () => <Text adjustsFontSizeToFit={false}>a</Text>;\n`)).toEqual([]);
+  });
+
+  it('fails a sheet that brings its own scroll in a file with no scroll', () => {
+    const frame = `import {SheetFrame} from '../components/Sheet';\n`;
+    expect(fails(`${head}${frame}const A = () => <SheetFrame fit><Text>a</Text></SheetFrame>;\n`).map((f) => f.rule)).toEqual([6]);
+    expect(fails(`${head}${frame}import {ScrollView} from 'react-native';\nconst A = () => <SheetFrame fit><ScrollView><Text>a</Text></ScrollView></SheetFrame>;\n`)).toEqual([]);
+    expect(fails(`${head}${frame}const A = () => <SheetFrame><Text>a</Text></SheetFrame>;\n`)).toEqual([]);
+  });
+
   it('fails when components/Text.js no longer turns font scaling on', () => {
     const file = path.join(SRC, 'components/Text.js');
     const real = fs.readFileSync(file, 'utf8');
     expect(fails(real, file)).toEqual([]);
-    const broken = real.replace('allowFontScaling />;\n}\n\nexport function TextInput', '/>;\n}\n\nexport function TextInput');
+    const broken = real.replace('allowFontScaling />;\n}\n\n// Focus', '/>;\n}\n\n// Focus');
     expect(broken).not.toBe(real);
     expect(fails(broken, file).map((f) => f.rule)).toEqual([6]);
   });

@@ -229,6 +229,7 @@ export default function HomeScreen({navigation}) {
         {showBalances ? (
           <View style={styles.balance} testID="home-balance">
             <Text style={[type.labelSmall, styles.text]}>Total Balance</Text>
+            {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
             <Text style={[type.display, styles.text]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
               {!showBalance ? (
                 '***'

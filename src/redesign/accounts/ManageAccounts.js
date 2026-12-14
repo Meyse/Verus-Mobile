@@ -10,6 +10,7 @@ import {Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {useDispatch} from 'react-redux';
 import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Animated, {runOnJS, useAnimatedStyle, useSharedValue, withSpring} from 'react-native-reanimated';
 import {setAccounts} from '../../actions/actionCreators';
 import {setAccountOrder} from '../../utils/asyncStore/authDataStorage';
@@ -129,6 +130,7 @@ function DraggableRow({row, index, count, step, dragFrom, dragTo, onDrop, onMove
 
 export default function ManageAccounts({navigation}) {
   const top = useTopBarTop();
+  const insets = useSafeAreaInsets();
   const dispatch = useDispatch();
   const ctx = useAccounts();
   const rows = useAccountRows();
@@ -163,7 +165,9 @@ export default function ManageAccounts({navigation}) {
 
   return (
     <GestureHandlerRootView style={styles.root}>
-      <ScrollView contentContainerStyle={{paddingTop: top + BACK_SIZE + 24, paddingHorizontal: 16, paddingBottom: 48}}>
+      {/* The scroll area starts under the status bar, so the title never scrolls under the clock
+          (same place at rest). */}
+      <ScrollView style={{marginTop: insets.top}} contentContainerStyle={{paddingTop: top - insets.top + BACK_SIZE + 24, paddingHorizontal: 16, paddingBottom: 48}}>
         <View style={styles.head}>
           <View style={styles.badge}>
             <Icon name="personCheckWhite" />

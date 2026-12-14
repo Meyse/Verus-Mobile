@@ -1,7 +1,7 @@
 // Recovery phrase grid (R03, R11): 2 columns, gap 8, slot H52, radius 24, fill #00000052.
 import React, {forwardRef} from 'react';
 import {Platform, Pressable, StyleSheet, View} from 'react-native';
-import {Text, TextInput} from './Text';
+import {Text, TextInput, useStacked} from './Text';
 import {colors, radius, type} from '../theme/tokens';
 import {RIPPLE, rippleClip} from './press';
 
@@ -61,11 +61,13 @@ export function WordCell({index, word}) {
   );
 }
 
-// Lays out children two per row.
+// Lays out children two per row. Large system text (components/Text.js, STACK_SCALE): one per row, so
+// a typed word shows whole next to its number (accessibility rule 6).
 export function Grid({children}) {
+  const per = useStacked() ? 1 : 2;
   const items = React.Children.toArray(children);
   const rows = [];
-  for (let i = 0; i < items.length; i += 2) rows.push(items.slice(i, i + 2));
+  for (let i = 0; i < items.length; i += per) rows.push(items.slice(i, i + per));
   return (
     <View style={styles.grid}>
       {rows.map((row, i) => (

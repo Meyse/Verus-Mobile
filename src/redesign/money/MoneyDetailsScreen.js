@@ -3,7 +3,7 @@
 // coin detail.
 import React, {useState} from 'react';
 import {Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
-import {Text} from '../components/Text';
+import {Text, stackStyles, useStacked} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {formatCrypto} from '../logic/balances';
@@ -21,6 +21,10 @@ function AssetRow({asset, symbol, showBalance, divider, onPress}) {
   const fiat = fiatText(symbol, asset.fiat);
   const amount = `${asset.known ? formatCrypto(asset.crypto) : '—'} ${asset.ticker}`;
   const funded = asset.fiat != null && asset.fiat.isGreaterThan(0);
+  // Large system text: the value under the name, and the name wraps instead of shrinking (it would
+  // get smaller while the values grow).
+  const stacked = useStacked();
+  const {fontScale} = useWindowDimensions();
   return (
     <Pressable
       onPress={onPress}
@@ -33,11 +37,12 @@ function AssetRow({asset, symbol, showBalance, divider, onPress}) {
         <CoinAvatar coin={asset.coin} />
       </View>
       <View style={[styles.rowBody, divider && styles.divider]}>
-        <View style={styles.rowTop}>
-          <Text style={[type.label, styles.white, styles.shrink]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
+        <View style={[styles.rowTop, stacked && stackStyles.column]}>
+          {/* a11y-reason: shrinks to fit at the default text size only; larger text wraps the name. */}
+          <Text style={[type.label, styles.white, styles.shrink]} numberOfLines={1} adjustsFontSizeToFit={fontScale <= 1} minimumFontScale={0.75}>
             {asset.name}
           </Text>
-          <View style={styles.rowRight}>
+          <View style={[styles.rowRight, stacked && styles.rowRightStacked]}>
             <Text style={[styles.small, styles.shrink, {color: funded && showBalance ? colors.text : colors.textSecondary}]} numberOfLines={1}>
               {showBalance ? fiat : '***'}
             </Text>
@@ -129,6 +134,7 @@ const styles = StyleSheet.create({
   divider: {borderBottomWidth: 1, borderBottomColor: colors.borderSubtle},
   rowTop: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, minHeight: 24},
   rowRight: {flexDirection: 'row', alignItems: 'center', flexShrink: 0, maxWidth: '60%', minHeight: 24},
+  rowRightStacked: {maxWidth: '100%', flexShrink: 1},
   small: {fontFamily: type.body.fontFamily, fontSize: 13, lineHeight: 16},
   quiet: {color: colors.textSecondary, opacity: 0.8},
 });

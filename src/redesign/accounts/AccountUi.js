@@ -3,7 +3,7 @@
 // account row of the sheet and of Manage, the close button of a sheet.
 import React, {useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
-import {Text} from '../components/Text';
+import {Text, useStacked} from '../components/Text';
 import {useSelector} from 'react-redux';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import Icon from '../components/Icon';
@@ -85,8 +85,11 @@ export function AccountTile({initial, size = 32, active = false, style}) {
 // lines under the second line (the cloud backup list). trailingControls: `trailing` holds its own
 // buttons (Manage accounts), so the texts, not the whole row, are one screen reader element (an
 // element inside an accessible view cannot be reached).
+// Large system text (components/Text.js, STACK_SCALE): own buttons in `trailing` go to a line of their
+// own under the name, so the name column keeps its width (accessibility rule 6).
 export function AccountRow({row, onPress, onLongPress, leading, trailing, trailingControls = false, showBackup = true, disabled, testID, style}) {
   const notes = row.notes ?? [];
+  const below = useStacked() && trailingControls && trailing;
   const label = [
     row.name,
     row.line,
@@ -116,7 +119,9 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, traili
           </Text>
         ))}
       </View>
-      {trailing ??
+      {below ? (
+        <View style={styles.trailingBelow}>{trailing}</View>
+      ) : trailing ??
         (row.open ? (
           <Icon name="checkDisc" />
         ) : showBackup && row.notBackedUp ? (
@@ -127,7 +132,7 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, traili
   );
   if (!onPress && !onLongPress) {
     return (
-      <View style={[styles.row, style]} testID={testID} accessible={!trailingControls} accessibilityLabel={trailingControls ? undefined : label}>
+      <View style={[styles.row, below && styles.rowWrap, style]} testID={testID} accessible={!trailingControls} accessibilityLabel={trailingControls ? undefined : label}>
         {Body}
       </View>
     );
@@ -142,7 +147,7 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, traili
       accessibilityState={{selected: !!row.open, disabled: !!disabled}}
       testID={testID}
       android_ripple={RIPPLE}
-      style={({pressed}) => [rippleClip, styles.row, style, pressedStyle(pressed, styles.pressed)]}>
+      style={({pressed}) => [rippleClip, styles.row, below && styles.rowWrap, style, pressedStyle(pressed, styles.pressed)]}>
       {Body}
     </Pressable>
   );
@@ -167,6 +172,9 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
   },
   texts: {flex: 1, gap: 2},
+  rowWrap: {flexWrap: 'wrap'},
+  // A line of its own (the row wraps), the buttons at its right end.
+  trailingBelow: {flexBasis: '100%', flexDirection: 'row', justifyContent: 'flex-end'},
   name: {color: colors.text},
   line: {color: colors.textSecondary},
   warn: {color: colors.highlight},

@@ -3,9 +3,8 @@
 // and the small tiles "Write on paper" and "To NFC chip". The NFC tile is left out on a phone
 // without NFC, as the chip row of the screen without cloud.
 import React from 'react';
-import {View} from 'react-native';
 import {SheetFrame} from '../components/Sheet';
-import {BigTile, SmallTile, sheetStyles} from '../onboarding/import/ImportWaySheet';
+import {BigTile, SmallTile, SmallTileRow} from '../onboarding/import/ImportWaySheet';
 
 // pending: the cloud tile is being checked; the sheet stays open and takes no other choice.
 // onDismiss: iOS only, once the sheet is gone (SheetFrame).
@@ -27,10 +26,10 @@ export default function BackupWaySheet({visible, onClose, onDismiss, onChoose, c
         onPress={() => pick('cloud')}
         testID="backup-way-cloud"
       />
-      <View style={sheetStyles.row}>
+      <SmallTileRow>
         <SmallTile icon="wayPaper" label="Write on paper" onPress={() => pick('words')} testID="backup-way-words" />
         {nfc ? <SmallTile icon="wayNfc" label="To NFC chip" onPress={() => pick('nfc')} testID="backup-way-nfc" /> : null}
-      </View>
+      </SmallTileRow>
     </SheetFrame>
   );
 }

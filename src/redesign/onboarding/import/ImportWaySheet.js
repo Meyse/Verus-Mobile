@@ -7,13 +7,14 @@
 // The tiles are shared with the backup sheet (BackupWaySheet).
 import React from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
-import {Text} from '../../components/Text';
+import {Text, useStacked} from '../../components/Text';
 import {SheetFrame} from '../../components/Sheet';
 import Icon from '../../components/Icon';
 import {colors, radius, type} from '../../theme/tokens';
 import {RIPPLE, RIPPLE_ON_LIGHT, pressedStyle, rippleClip} from '../../components/press';
 
 export function SmallTile({icon, label, onPress, testID}) {
+  const stacked = useStacked();
   return (
     <Pressable
       onPress={onPress}
@@ -21,7 +22,7 @@ export function SmallTile({icon, label, onPress, testID}) {
       accessibilityLabel={label}
       testID={testID}
       android_ripple={RIPPLE}
-      style={({pressed}) => [rippleClip, styles.small, pressedStyle(pressed, styles.smallPressed)]}>
+      style={({pressed}) => [rippleClip, styles.small, stacked && styles.smallStacked, pressedStyle(pressed, styles.smallPressed)]}>
       <Icon name={icon} />
       <Text style={[type.label, styles.smallLabel]}>{label}</Text>
     </Pressable>
@@ -71,6 +72,13 @@ export function RowTile({icon, title, body, onPress, testID}) {
   );
 }
 
+// The two small tiles side by side. Large system text (components/Text.js, STACK_SCALE): one above
+// the other, so a label keeps whole words (accessibility rule 6).
+export function SmallTileRow({children}) {
+  const stacked = useStacked();
+  return <View style={[sheetStyles.row, stacked && styles.rowStacked]}>{children}</View>;
+}
+
 // cloud: null for the sheet without cloud, else {title, body} of the cloud tile.
 export default function ImportWaySheet({visible, onClose, onChoose, cloud = null}) {
   return (
@@ -101,10 +109,10 @@ export default function ImportWaySheet({visible, onClose, onChoose, cloud = null
           testID="import-way-phrase"
         />
       )}
-      <View style={styles.row}>
+      <SmallTileRow>
         <SmallTile icon="wayQr" label="Scan QR" onPress={() => onChoose('qr')} testID="import-way-qr" />
         <SmallTile icon="wayNfc" label="From NFC chip" onPress={() => onChoose('nfc')} testID="import-way-nfc" />
-      </View>
+      </SmallTileRow>
     </SheetFrame>
   );
 }
@@ -128,7 +136,7 @@ const styles = StyleSheet.create({
   bigTexts: {gap: 4},
   bigTitle: {color: colors.textOnPrimary},
   bigBody: {color: '#525252'},
-  row: sheetStyles.row,
+  rowStacked: {flexDirection: 'column'},
   small: {
     flex: 1,
     minHeight: 104,
@@ -139,6 +147,8 @@ const styles = StyleSheet.create({
     borderColor: colors.borderSubtle,
     justifyContent: 'space-between',
   },
+  // Stacked: the tile takes the height of its content, not a share of the row.
+  smallStacked: {flexGrow: 0, flexShrink: 0, flexBasis: 'auto'},
   smallPressed: {backgroundColor: '#FFFFFF14'},
   smallLabel: {color: colors.text},
   rowTile: {
@@ -152,6 +162,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.borderSubtle,
   },
-  rowTexts: {gap: 2},
+  rowTexts: {gap: 2, flexShrink: 1},
   rowBody: {color: '#EBEBEB'},
 });

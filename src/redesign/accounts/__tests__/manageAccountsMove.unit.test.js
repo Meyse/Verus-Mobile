@@ -21,6 +21,7 @@ jest.mock('react-native-gesture-handler', () => {
   const chain = new Proxy({}, {get: () => () => chain});
   return {Gesture: {Pan: () => chain}, GestureDetector: ({children}) => children, GestureHandlerRootView: View};
 });
+jest.mock('react-native-safe-area-context', () => ({useSafeAreaInsets: () => ({top: 0, bottom: 0, left: 0, right: 0})}));
 jest.mock('react-redux', () => ({useDispatch: () => jest.fn()}));
 jest.mock('../../../utils/asyncStore/authDataStorage', () => ({setAccountOrder: jest.fn(async order => order)}));
 jest.mock('../../components/Layout', () => ({BACK_SIZE: 44, TopBar: () => null, useTopBarTop: () => 0}));

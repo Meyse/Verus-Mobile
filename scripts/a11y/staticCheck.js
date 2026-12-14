@@ -13,6 +13,13 @@
 //   rule 6  every maxFontSizeMultiplier cap below 2 with its reason (the list)      warn
 //   rule 6  fixedLines (a line limit kept at large text) without "a11y-reason:"     fail
 //           with its reason (the list)                                            warn
+//   rule 6  adjustsFontSizeToFit (text that shrinks instead of growing) without
+//           "a11y-reason:"                                                         fail
+//           with its reason (the list)                                            warn
+//   rule 6  a sheet whose content brings its own scroll (SheetFrame `fit` or
+//           `ownScroll`) in a file with no ScrollView, SheetScroll or list:
+//           content taller than the sheet could not be reached                     fail
+//           (numberOfLines is not checked: components/Text.js lifts it at large text)
 //   rule 7  line height below 1.5 x font size on text of 17 or less (AAA target)   warn
 //   rule 8  a touchable with no screen reader name (no label, no text inside)      fail
 //   rule 1, 2  a text colour (Text, TextInput style `color`, `placeholderTextColor`) or an
@@ -332,6 +339,9 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
     }
   }
   const TEXTS = new Set(['Text', 'TextInput']);
+  // Rule 6: a sheet that brings its own scroll needs one in its file (a sheet without `fit` gets the
+  // scroll of SheetFrame).
+  const hasScroll = /<(ScrollView|SheetScroll|FlatList|SectionList)\b/.test(code);
 
   // `import * as RN from 'react-native'` or a default import: <RN.Text> skips components/Text.js.
   const nativeNamespaces = new Set();
@@ -393,6 +403,16 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
         const reason = reasonText(el.loc.start.line, fixed.loc.start.line);
         if (reason) add('warn', 6, fixed, fixed.value ? src(attrExpr(fixed)) : 'true', `line limit kept at large text (a11y-reason: ${reason})`);
         else add('fail', 6, fixed, 'fixedLines', 'fixedLines (a line limit kept at large text) with no "a11y-reason:" comment');
+      }
+      const shrink = attr(el, 'adjustsFontSizeToFit');
+      if (TEXTS.has(name) && shrink && !(attrExpr(shrink)?.type === 'BooleanLiteral' && !attrExpr(shrink).value)) {
+        const reason = reasonText(el.loc.start.line, shrink.loc.start.line);
+        if (reason) add('warn', 6, shrink, shrink.value ? src(attrExpr(shrink)) : 'true', `shrinks to fit instead of growing (a11y-reason: ${reason})`);
+        else add('fail', 6, shrink, 'adjustsFontSizeToFit', 'adjustsFontSizeToFit (text that shrinks at large text) with no "a11y-reason:" comment');
+      }
+      if (name === 'SheetFrame' && !hasScroll) {
+        const own = ['fit', 'ownScroll'].map((n) => attr(el, n)).find((a) => a && !(attrExpr(a)?.type === 'BooleanLiteral' && !attrExpr(a).value));
+        if (own) add('fail', 6, own, own.name.name, `SheetFrame ${own.name.name}: the content brings its own scroll, but this file has no ScrollView or SheetScroll`);
       }
       const maxScale = attr(el, 'maxFontSizeMultiplier');
       const ms = maxScale && num(attrExpr(maxScale));

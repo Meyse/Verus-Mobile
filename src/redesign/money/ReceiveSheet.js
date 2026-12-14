@@ -87,6 +87,7 @@ export function ReceiveQr({value, size, qrRef, testID}) {
 // A row of a choice list (Select account look): the selected row has the soft fill, the full
 // gradient outline and the blue check.
 function ChoiceRow({title, sub, leading, selected, chevron, ellipsize = 'tail', onPress, testID}) {
+  const {fontScale} = useWindowDimensions();
   return (
     <Pressable
       onPress={onPress}
@@ -98,11 +99,12 @@ function ChoiceRow({title, sub, leading, selected, chevron, ellipsize = 'tail', 
       style={({pressed}) => [rippleClip, styles.row, pressedStyle(pressed, styles.pressed)]}>
       {leading}
       <View style={styles.rowTexts}>
+        {/* a11y-reason: shrinks to fit at the default text size only; larger text wraps the name. */}
         <Text
           style={[type.label, styles.white]}
           numberOfLines={1}
           ellipsizeMode={ellipsize}
-          adjustsFontSizeToFit
+          adjustsFontSizeToFit={fontScale <= 1}
           minimumFontScale={0.75}>
           {title}
         </Text>
@@ -131,7 +133,7 @@ function ListTitle({children}) {
 // visible, onClose; coinId: the coin (coin detail), or null (Money tab: the asset step first).
 // assets: the Money overview rows (Money tab), in their order.
 export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = null, assets = [], showBalance = true}) {
-  const {width: screenW, height: screenH} = useWindowDimensions();
+  const {width: screenW, height: screenH, fontScale} = useWindowDimensions();
   const coins = useObjectSelector(state => state.coins.activeCoinsForUser ?? []);
   const subWallets = useObjectSelector(state => extractDisplaySubWallets(state));
   const accountHash = useSelector(state => state.authentication.activeAccount?.accountHash);
@@ -370,11 +372,12 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
     const lines = address ? (
       <View style={styles.addressTexts}>
         {name ? (
+          // a11y-reason: shrinks to fit at the default text size only; larger text wraps the name.
           <Text
             style={[type.label, styles.white]}
             numberOfLines={1}
             ellipsizeMode="middle"
-            adjustsFontSizeToFit
+            adjustsFontSizeToFit={fontScale <= 1}
             minimumFontScale={0.75}
             testID="receive-name">
             {name}
@@ -480,6 +483,7 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
               <CoinAvatar coin={coin} size={32} badge={false} />
             </View>
           ) : null}
+          {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
           <Text style={[styles.requestAmount, styles.shrink]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.4} testID="receive-request-amount">
             {request.amount}
           </Text>
