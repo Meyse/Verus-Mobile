@@ -18,23 +18,40 @@ const THEME = path.join(ROOT, 'src/redesign/theme');
 const MD = process.argv.includes('--md');
 const rel = (f) => path.relative(ROOT, f);
 
-function contrast() {
+// Every pair of the table with its ratio and level: 'fail' (below MINIMUM), 'floor' (below TARGET),
+// 'top' (at TARGET, or at MINIMUM for a kind with no target). The matrix (matrix.js) reads it too.
+function pairResults() {
   const {colors} = load(path.join(THEME, 'tokens.js'));
   const {pairRatio} = load(path.join(THEME, 'contrast.js'));
   const pairsFile = path.join(THEME, 'contrastPairs.js');
   const {PAIRS, MINIMUM, TARGET} = load(pairsFile);
   const lines = fs.readFileSync(pairsFile, 'utf8').split('\n');
-  const out = [];
-  for (const p of PAIRS) {
-    const r = Math.floor(pairRatio(p.fg, p.bg, colors) * 100) / 100;
+  return PAIRS.map((p) => {
+    const ratio = Math.floor(pairRatio(p.fg, p.bg, colors) * 100) / 100;
     const fg = typeof p.fg === 'string' ? p.fg : `${p.fg.color} at ${p.fg.opacity * 100} %`;
-    const line = lines.findIndex((l) => l.includes(p.where)) + 1;
-    const base = {rule: p.kind === 'graphic' ? 2 : 1, file: rel(pairsFile), line, value: `${r.toFixed(2)}:1`};
-    const what = `${fg} on ${p.bg.join(' + ')} (${p.kind}): ${p.where}`;
-    if (r < MINIMUM[p.kind]) out.push({...base, level: 'fail', message: `needs ${MINIMUM[p.kind]}:1. ${what}`});
-    else if (TARGET[p.kind] && r < TARGET[p.kind]) out.push({...base, level: 'warn', message: `target ${TARGET[p.kind]}:1. ${what}`});
-  }
-  return out;
+    const level = ratio < MINIMUM[p.kind] ? 'fail' : TARGET[p.kind] && ratio < TARGET[p.kind] ? 'floor' : 'top';
+    return {
+      ...p,
+      ratio,
+      level,
+      minimum: MINIMUM[p.kind],
+      target: TARGET[p.kind],
+      line: lines.findIndex((l) => l.includes(p.where)) + 1,
+      file: rel(pairsFile),
+      what: `${fg} on ${p.bg.join(' + ')} (${p.kind}): ${p.where}`,
+    };
+  });
+}
+
+function contrast() {
+  return pairResults()
+    .filter((p) => p.level !== 'top')
+    .map((p) => {
+      const base = {rule: p.kind === 'graphic' ? 2 : 1, file: p.file, line: p.line, value: `${p.ratio.toFixed(2)}:1`};
+      return p.level === 'fail'
+        ? {...base, level: 'fail', message: `needs ${p.minimum}:1. ${p.what}`}
+        : {...base, level: 'warn', message: `target ${p.target}:1. ${p.what}`};
+    });
 }
 
 // The Jest test is the gate for contrast: it must pass, whatever the report above computes.
@@ -101,4 +118,6 @@ function main() {
   process.exit(fails.length || fromReport ? 1 : 0);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = {pairResults, contrastTest, lint};
