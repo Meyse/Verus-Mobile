@@ -66,8 +66,8 @@ function CornerSign({kind, ink}) {
   );
 }
 
-// The issuer mark in the Figma soft square. The image is a white mark: it is drawn in the card text
-// colour, so it reads on pale cards too. Without an image, the logo text sits in the square. The
+// The issuer mark in the Figma soft square. A white mark on transparent is drawn in the card text
+// colour, so it reads on pale cards too; an opaque image (JPEG, PNG without alpha) keeps its colours. Without an image, the logo text sits in the square. The
 // full card also shows the logo text next to the image (Figma "Review Credential": "DVLA").
 function Logo({card, ink, full}) {
   const [broken, setBroken] = useState(false);
@@ -81,7 +81,7 @@ function Logo({card, ink, full}) {
           // Decorative: the card name says whose card it is (the logo text is read where it shows).
           <Image
             source={{uri: `data:${image.mimetype};base64,${image.base64}`}}
-            style={[styles.logoImage, {tintColor: ink}]}
+            style={[styles.logoImage, image.transparent && {tintColor: ink}]}
             onError={() => setBroken(true)}
             accessibilityIgnoresInvertColors
             accessibilityElementsHidden
@@ -212,7 +212,7 @@ export default function CredentialCard({
       )}
       {footer ? (
         <View style={styles.footer}>
-          {dateLine ? <Dates card={card} ink={ink} /> : <View />}
+          {dateLine ? <Dates card={card} ink={ink} /> : null}
           {corner ? <CornerSign kind={corner} ink={ink} /> : null}
         </View>
       ) : null}
@@ -274,7 +274,8 @@ const styles = StyleSheet.create({
   // At a large system text size the expiry date wraps under the issue date (rule 6).
   dates: {flexShrink: 1, flexDirection: 'row', flexWrap: 'wrap', columnGap: 24, rowGap: 4},
   dateLabel: {fontFamily: fonts.semibold},
-  sign: {width: 24, height: 24},
+  // marginStart auto: the sign stays at the trailing edge also when there are no dates.
+  sign: {width: 24, height: 24, marginStart: 'auto'},
   expiredWrap: {...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center'},
   markClip: {borderRadius: radius.sm, overflow: 'hidden'},
   expired: {

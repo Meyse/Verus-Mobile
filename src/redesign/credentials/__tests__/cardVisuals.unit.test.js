@@ -21,7 +21,7 @@ describe('issuer logo image', () => {
   it('reads a signed PNG leaf as the logo, keeps the photo, and lists it in what a share sends', () => {
     const mmr = withLeaves(mmrOf('gym-membership-none'), signedLeaf(GYM_LOGO));
     const card = describeCredential(mmr);
-    expect(card.logoImage).toEqual({mimetype: 'image/png', base64: GYM_LOGO.toString('base64')});
+    expect(card.logoImage).toEqual({mimetype: 'image/png', base64: GYM_LOGO.toString('base64'), transparent: true});
     expect(card.logo).toBe('GM');
     expect(card.photo.base64).not.toBe(GYM_LOGO.toString('base64'));
     expect(card.fields.some(f => f.key === DERIVED_KEYS.issuerLogoImage)).toBe(false);
@@ -44,6 +44,21 @@ describe('issuer logo image', () => {
     expect(describeCredential(withLeaves(mmrOf('gym-membership-none'), signedLeaf(jpeg, 'image/jpeg'))).logoImage?.mimetype).toBe('image/jpeg');
     const atLimit = Buffer.concat([PNG_START, Buffer.alloc(LOGO_IMAGE_MAX_BYTES - 8)]);
     expect(describeCredential(withLeaves(mmrOf('gym-membership-none'), signedLeaf(atLimit))).logoImage).not.toBeNull();
+  });
+
+  it('marks only an image with transparency for tinting', () => {
+    const png = type => {
+      const b = Buffer.concat([PNG_START, Buffer.alloc(20)]);
+      b.write('IHDR', 12, 'latin1');
+      b[25] = type;
+      return b;
+    };
+    const transparent = bytes => describeCredential(withLeaves(mmrOf('gym-membership-none'), signedLeaf(bytes))).logoImage.transparent;
+    expect([0, 2, 3, 4, 6].map(t => transparent(png(t)))).toEqual([false, false, false, true, true]);
+    // Too short for a header: opaque.
+    expect(transparent(Buffer.concat([PNG_START, Buffer.alloc(4)]))).toBe(false);
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(100)]);
+    expect(describeCredential(withLeaves(mmrOf('gym-membership-none'), signedLeaf(jpeg, 'image/jpeg'))).logoImage.transparent).toBe(false);
   });
 
   it('falls back to the logo text for a missing, unsigned, too large or wrong-type logo', () => {
@@ -92,5 +107,18 @@ describe('card surface', () => {
     }
     expect(cardPalette(TEST_COLOURS.pink).ink).toBe('#141414');
     expect(cardPalette(TEST_COLOURS.green).ink).toBe('#FFFFFF');
+  });
+
+  it('keeps the text at 4.5:1 along the whole gradient, not only at its ends', () => {
+    // sRGB steps between the stops, as the gradient renders. #FF2000 with dark text fell to 4.20:1 at #CE4C54.
+    const lerp = (a, b, t) => {
+      const c = shift => Math.round(((parseInt(a.slice(1), 16) >> shift) & 255) * (1 - t) + ((parseInt(b.slice(1), 16) >> shift) & 255) * t);
+      return `#${[16, 8, 0].map(sh => c(sh).toString(16).padStart(2, '0')).join('')}`;
+    };
+    for (const colour of ['#FF2000', ...Object.values(TEST_COLOURS), ...HARD_COLOURS]) {
+      const {ink, start, end} = cardPalette(colour);
+      const lowest = Math.min(...Array.from({length: 101}, (_, i) => contrastRatio(ink, lerp(start, end, i / 100))));
+      expect([colour, lowest >= 4.5]).toEqual([colour, true]);
+    }
   });
 });

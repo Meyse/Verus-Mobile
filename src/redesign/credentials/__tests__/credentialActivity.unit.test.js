@@ -210,3 +210,41 @@ describe('the last read kept for a sheet that opens later', () => {
     expect(stored.items[0].expired).toBe(true);
   });
 });
+
+it('shows the neutral tile, not the issuer colour or logo image, for a stored item that fails its check', async () => {
+  const {decodeHostedPacket, hostedBytes} = require('../credentialOffer');
+  const {buildStoreEntry, listCredentials} = require('../credentialStore');
+  const {describeCredential} = require('../credentialFormat');
+  const f = require('./fixtures/gym-membership-none.json');
+  const {mmrDescriptor, signatureData} = decodeHostedPacket(hostedBytes(f.dataHex));
+  const store = buildStoreEntry({mmrDescriptor, signatureData, card: describeCredential(mmrDescriptor), recipientId: f.recipient});
+  const good = listCredentials(store);
+  expect(good[0].verified).toBe(true);
+  // Change one byte inside the signed data: the stored text still parses, the MMR check fails.
+  const [id, entry] = Object.entries(store)[0];
+  const tampered = {[id]: {...entry, data: entry.data.slice(0, 600) + (entry.data[600] === '0' ? '1' : '0') + entry.data.slice(601)}};
+  const bad = listCredentials(tampered);
+  expect(bad.length === 1 && bad[0].verified).toBe(false);
+  mockState.attestation = {[ATTESTATIONS_PROVISIONED]: 'encrypted-tampered'};
+  await act(async () => {
+    create(<Probe />);
+  });
+  await act(async () => mockFinish(tampered));
+  expect(seen.rows[0].tile.logoImage).toBeUndefined();
+  expect(seen.rows[0].tile.colour).toBeUndefined();
+});
+
+it('shows the logo text in the Home tile when the logo image cannot be decoded, and does not tint an opaque image', () => {
+  const {Image} = require('react-native');
+  const {CredentialTile} = require('../HomeRequests');
+  const logoImage = {mimetype: 'image/png', base64: 'AAAA', transparent: false};
+  let tree;
+  act(() => {
+    tree = create(<CredentialTile logo="GM" logoImage={logoImage} />);
+  });
+  const image = tree.root.findByType(Image);
+  expect(image.props.style.some(s => s && s.tintColor)).toBe(false);
+  act(() => image.props.onError());
+  expect(tree.root.findAllByType(Image)).toHaveLength(0);
+  expect(JSON.stringify(tree.toJSON())).toContain('GM');
+});

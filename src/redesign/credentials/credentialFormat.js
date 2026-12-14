@@ -167,7 +167,18 @@ export function readLogoImage(leaves) {
       : null;
   if (!magic || leaf.bytes.length > LOGO_IMAGE_MAX_BYTES || leaf.bytes.length <= magic.length) return null;
   if (!leaf.bytes.subarray(0, magic.length).equals(magic)) return null;
-  return {mimetype: leaf.mimetype, base64: leaf.bytes.toString('base64')};
+  return {mimetype: leaf.mimetype, base64: leaf.bytes.toString('base64'), transparent: hasAlpha(leaf.mimetype, leaf.bytes)};
+}
+
+// Only an image with transparency is drawn as a mark in the card text colour (tintColor recolours
+// every opaque pixel, so an opaque image would become a solid rectangle). JPEG has no alpha. A PNG
+// has it for IHDR colour type 4 (grey + alpha) and 6 (RGBA); any other type (grey, RGB, palette) or
+// an unreadable header counts as opaque.
+function hasAlpha(mimetype, bytes) {
+  if (mimetype !== 'image/png' || bytes.length < 26) return false;
+  if (bytes.toString('latin1', 12, 16) !== 'IHDR') return false;
+  const colourType = bytes[25];
+  return colourType === 4 || colourType === 6;
 }
 
 // Everything the wallet shows of one credential or pass, from its signed leaves.
@@ -328,6 +339,7 @@ export const cardTextColour = (colour, darkerShade) => {
 // and on the far end. When the full gradient breaks that, it gets weaker; a colour on which
 // neither text colour reads is first made a little darker or lighter.
 export const MIN_CARD_CONTRAST = 4.5;
+const GRADIENT_SAMPLES = 20;
 const COOL_DARK = '#2B2E5C';
 const COOL_LIGHT = '#8B88C8';
 const mix = (a, b, t) => {
@@ -346,6 +358,12 @@ export function cardPalette(colour) {
   const reads = c => contrastRatio(ink, c) >= MIN_CARD_CONTRAST;
   // A middle colour on which neither text colour reads: move it away from the text colour.
   for (let k = 0.05; !reads(start) && k <= 1; k += 0.05) start = mix(start, darkInk ? '#FFFFFF' : '#000000', k);
-  const end = GRADIENT_STEPS[darkInk ? 'dark' : 'light'].map(t => mix(start, darkInk ? COOL_LIGHT : COOL_DARK, t)).find(reads) ?? start;
+  // The text must read along the whole gradient, not only at its two stops: the gradient renders in
+  // sRGB, the same space as mix(), so the points between the stops are sampled with it.
+  const readsAll = end => Array.from({length: GRADIENT_SAMPLES + 1}, (_, i) => mix(start, end, i / GRADIENT_SAMPLES)).every(reads);
+  const end =
+    GRADIENT_STEPS[darkInk ? 'dark' : 'light']
+      .map(t => mix(start, darkInk ? COOL_LIGHT : COOL_DARK, t))
+      .find(c => reads(c) && readsAll(c)) ?? start;
   return {ink, start, end};
 }

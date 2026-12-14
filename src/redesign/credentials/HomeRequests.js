@@ -1,7 +1,7 @@
 // Home parts of the credential flows (Figma "Home"): the open requests of this session as cards
 // (issuer, what it is, time, Dismiss and See more), the "Requests & Credentials" empty state, and
 // the activity rows of accepted credentials and passes.
-import React from 'react';
+import React, {useState} from 'react';
 import {Image, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {SvgXml} from 'react-native-svg';
@@ -23,13 +23,16 @@ const KIND_TAG = {offer: 'Credential', pass: 'Pass', credential: 'Credential', s
 // text; dark or light, whichever reads better on that colour.
 export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo, logoImage}) {
   const ink = cardTextColour(colour);
+  // An image the system cannot decode (for example a truncated PNG) shows the logo text, as the card does.
+  const [broken, setBroken] = useState(false);
   return (
     <View style={[styles.tile, {backgroundColor: colour}]}>
-      {logoImage ? (
+      {logoImage && !broken ? (
         // Decorative: the row title names the card.
         <Image
           source={{uri: `data:${logoImage.mimetype};base64,${logoImage.base64}`}}
-          style={[styles.tileImage, {tintColor: ink}]}
+          style={[styles.tileImage, logoImage.transparent && {tintColor: ink}]}
+          onError={() => setBroken(true)}
           accessibilityIgnoresInvertColors
           accessibilityElementsHidden
           importantForAccessibility="no"
@@ -127,7 +130,10 @@ export function useCredentialActivity() {
       at: i.receivedAt,
       title: i.card.name,
       body: i.card.kind === 'pass' ? 'Pass Accepted' : 'You accepted a credential',
-      tile: {colour: i.card.colour, logo: i.card.logo, logoImage: i.card.logoImage},
+      // Data that fails its integrity check is not issuer-branded: the neutral tile, no issuer colour or logo image.
+      tile: i.verified
+        ? {colour: i.card.colour, logo: i.card.logo, logoImage: i.card.logoImage}
+        : {logo: (i.card.name || '').charAt(0).toUpperCase()},
     }))
     .concat(sharedRows);
   // count: every stored item, also one without a time (it has no activity row but is real content), and each Shared row.
