@@ -130,7 +130,7 @@ const metrics = {
   sectionHeaderAlignment: 'left',
 
   buttonCornerRadius: 24,
-  buttonHeight: 50,
+  buttonHeight: 50, // ValuButton minHeight 50 (iOS points; Android: see androidMetrics)
   buttonBorderWidth: 0, // otherwise the secondary button gets a white outline
 
   fieldCornerRadius: 24,
@@ -158,9 +158,17 @@ const iosMetrics = {
   preferredCloseBarItemStyle: 'icon',
 };
 
+// Android: the SDK primary button is a MaterialComponents button (material 1.12.0) with
+// insetTop and insetBottom of 6 dp. buttonHeight sets the whole view height in dp
+// (SNSPrimaryButton.onMeasure, EXACTLY), so the visible fill is buttonHeight - 12. At 50 the
+// device showed a 38 dp fill. 62 gives the 50 dp of ValuButton (minHeight 50).
+// The agreement card key is agreementItemCardStyle on Android too (SNSMetricElement
+// AGREEMENT_CARD_STYLE has that value); agreementCardStyle was ignored.
+const ANDROID_BUTTON_INSETS = 12;
 const androidMetrics = {
   bottomSheetCornerRadius: 28, // M3 modal bottom sheet
-  agreementCardStyle: 'bordered',
+  agreementItemCardStyle: 'bordered',
+  buttonHeight: 50 + ANDROID_BUTTON_INSETS,
 };
 
 const SEMIBOLD = 'Inter18pt-SemiBold';

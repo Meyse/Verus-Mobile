@@ -109,7 +109,9 @@ const IOS_METRICS = [
   'respectsPreferredContentSizeCategory',
 ];
 
-const ANDROID_METRICS = [...COMMON_METRICS, 'agreementCardStyle'];
+// Android SNSMetricElement values (decompiled SDK 1.47.0): the enum AGREEMENT_CARD_STYLE has the
+// value agreementItemCardStyle; the parser looks keys up by that value.
+const ANDROID_METRICS = [...COMMON_METRICS, 'agreementItemCardStyle'];
 
 const FONT_ROLES = ['headline1', 'headline2', 'subtitle1', 'subtitle2', 'body', 'caption'];
 
@@ -182,6 +184,18 @@ describe('Sumsub theme', () => {
     sumsubTheme.android.fonts.assets.forEach(({file}) => {
       expect(rawNames).toContain(sdkRawName(file));
     });
+  });
+
+  // ValuButton minHeight 50. iOS takes buttonHeight as the button height in points. Android sets
+  // the view height to buttonHeight dp and draws the fill 6 dp in from the top and the bottom
+  // (MaterialComponents button insets), so the Android value is 12 more.
+  it('gives the Sumsub primary button the height of ValuButton on both platforms', () => {
+    const VALU_BUTTON_HEIGHT = 50;
+    const MATERIAL_BUTTON_INSETS = 12;
+    const iosHeight = sumsubTheme.ios.metrics.buttonHeight ?? sumsubTheme.universal.metrics.buttonHeight;
+    const androidHeight = sumsubTheme.android.metrics.buttonHeight ?? sumsubTheme.universal.metrics.buttonHeight;
+    expect(iosHeight).toBe(VALU_BUTTON_HEIGHT);
+    expect(androidHeight - MATERIAL_BUTTON_INSETS).toBe(VALU_BUTTON_HEIGHT);
   });
 
   it('builds the res/raw name the way the SDK does', () => {
