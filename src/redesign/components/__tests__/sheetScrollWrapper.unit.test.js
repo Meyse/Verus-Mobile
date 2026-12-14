@@ -1,7 +1,10 @@
-// A ScrollView inside the iOS system sheet moved the content by the padding of the card (round 3,
-// seen on a simulator). At the default text size iOS keeps the layout of before round 3: no scroll
-// wrapper, padding on the card. Larger text: the scrolling body. What the sheet looks like can only
-// be seen on a device.
+// The question content of a sheet scrolls at every text size (a ScrollView, on iOS and Android).
+// iOS: react-native-screens takes the first ScrollView on the first-subview path of a form sheet for
+// the sheet's own scroll and sets its frame to the frame of the sheet, which drops the offset the
+// ScrollView has in its parent (the padding of a question, the space of the grabber; simulator,
+// round 3b). A real view (collapsable={false}) before the ScrollView ends that path, so the padding
+// stays. A `fit` sheet that brings its own ScrollView keeps its old tree. What the sheet looks like
+// can only be seen on a device; these tests hold the tree that was seen to be right.
 /* eslint-disable global-require */
 jest.mock('react-native-safe-area-context', () => ({useSafeAreaInsets: () => ({top: 0, bottom: 0, left: 0, right: 0})}));
 jest.mock('react-native-screens', () => {
@@ -15,34 +18,52 @@ jest.mock('react-native-screens', () => {
 jest.mock('react-native-reanimated', () => ({__esModule: true, default: {View: require('react-native').View}}));
 jest.mock('react-native-gesture-handler', () => ({}));
 
-function render(os, fontScale) {
+function render(os, fontScale, fit = false) {
   jest.resetModules();
   const RN = require('react-native');
   RN.Platform.OS = os;
   jest.spyOn(RN, 'useWindowDimensions').mockReturnValue({width: 390, height: 800, scale: 3, fontScale});
   const React = require('react');
   const renderer = require('react-test-renderer');
-  const Sheet = require('../Sheet').default;
+  const {default: Sheet, SheetFrame} = require('../Sheet');
   let tree;
   renderer.act(() => {
-    tree = renderer.create(<Sheet visible title="Remove Alice?" onClose={() => {}} />);
+    tree = renderer.create(fit ? <SheetFrame visible fit onClose={() => {}} /> : <Sheet visible title="Remove Alice?" onClose={() => {}} />);
   });
   renderer.act(() => jest.runOnlyPendingTimers());
   renderer.act(() => jest.runOnlyPendingTimers());
   return {tree, RN};
 }
 
+const styleOf = n => Object.assign({}, ...[].concat(n.props.style || []).flat(Infinity).filter(Boolean));
+const viewsWith = (tree, test) => tree.root.findAll(n => typeof n.type === 'string' && test(styleOf(n)));
+
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 
-it('iOS at the default text size: the question content has no ScrollView and the card keeps its padding', () => {
-  const {tree, RN} = render('ios', 1);
-  expect(tree.root.findAllByType(RN.ScrollView)).toHaveLength(0);
-  const card = tree.root.findAll(n => typeof n.type === 'string' && [].concat(n.props.style || []).flat().some(s => s && s.padding === 24));
-  expect(card.length).toBeGreaterThan(0);
+it.each([1, 2])('iOS, text scale %s: the question content scrolls and the card keeps its padding', fontScale => {
+  const {tree, RN} = render('ios', fontScale);
+  expect(tree.root.findAllByType(RN.ScrollView)).toHaveLength(1);
+  expect(viewsWith(tree, s => s.padding === 24).length).toBeGreaterThan(0);
 });
 
-it('iOS with larger text: the question content scrolls', () => {
-  const {tree, RN} = render('ios', 2);
+it.each([1, 2])('iOS, text scale %s: the grabber space is a real view, so the system finds no ScrollView first', fontScale => {
+  const {tree} = render('ios', fontScale);
+  const space = viewsWith(tree, s => s.height === 14);
+  expect(space).toHaveLength(1);
+  expect(space[0].props.collapsable).toBe(false);
+});
+
+it('iOS: a `fit` sheet keeps its old tree (its grabber space may collapse)', () => {
+  const {tree} = render('ios', 1, true);
+  const space = viewsWith(tree, s => s.height === 14);
+  expect(space).toHaveLength(1);
+  expect(space[0].props.collapsable).toBe(true);
+});
+
+it('Android: no grabber space, the drawn handle instead, and the content scrolls', () => {
+  const {tree, RN} = render('android', 1);
+  expect(viewsWith(tree, s => s.height === 14)).toHaveLength(0);
+  expect(viewsWith(tree, s => s.height === 36).length).toBeGreaterThan(0);
   expect(tree.root.findAllByType(RN.ScrollView)).toHaveLength(1);
 });
