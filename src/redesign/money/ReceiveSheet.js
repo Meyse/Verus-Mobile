@@ -30,7 +30,6 @@ import {SheetDragArea, SheetFrame} from '../components/Sheet';
 import ValuButton from '../components/ValuButton';
 import Icon, {ICONS} from '../components/Icon';
 import {ErrorText} from '../components/Layout';
-import {GradientOutline} from '../accounts/AccountUi';
 import {assetPresentation} from '../logic/assetPresentation';
 import {formatCrypto} from '../logic/balances';
 import {colors, fonts, type} from '../theme/tokens';
@@ -115,7 +114,6 @@ function ChoiceRow({title, sub, leading, selected, chevron, ellipsize = 'tail', 
         ) : null}
       </View>
       {selected ? <Icon name="checkDisc" /> : chevron ? <MoneyIcon name="rowChevron" /> : null}
-      {selected ? <GradientOutline radius={24} /> : null}
     </Pressable>
   );
 }

@@ -306,7 +306,7 @@ describe('Android: Sign locks the confirm sheet until the result shows', () => {
           holdsAction
           title="Enter the password"
           testID="password"
-          buttons={[{label: 'Open account', onPress: submit, loading: busy, testID: 'open'}]}
+          buttons={[{label: 'Open profile', onPress: submit, loading: busy, testID: 'open'}]}
         />
       );
     }
@@ -434,7 +434,7 @@ it('Android: a sheet that holds no action stays a system sheet', () => {
   const {React, renderer, Sheet} = mods;
   let tree;
   renderer.act(() => {
-    tree = renderer.create(<Sheet visible onClose={jest.fn()} grabber title="Select account" testID="select" />);
+    tree = renderer.create(<Sheet visible onClose={jest.fn()} grabber title="Select profile" testID="select" />);
   });
   settle(renderer);
   expect(modals(tree)).toHaveLength(0);

@@ -277,7 +277,7 @@ it('Android: a visible header text in the sheet takes the focus when the sheet o
     renderer.create(
       <SheetFrame visible grabber onClose={jest.fn()}>
         <SheetText accessibilityRole="header" testID="own-title">
-          Select account
+          Select profile
         </SheetText>
       </SheetFrame>,
       {createNodeMock: element => ({testID: element.props.testID})},

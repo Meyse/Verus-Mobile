@@ -1,6 +1,6 @@
 // New Home shell: five tabs (Home, Credentials, Money, Agents, Account) and the screens they open.
 // The account switcher (accounts/AccountsContext.js) wraps the stack: its sheets open from the tab
-// bar, the Account tab and Manage accounts.
+// bar, the Account tab and Manage profiles.
 // iOS: the system tab bar (react-native-screens), which is Liquid Glass on iOS 26.
 // Android: the Material 3 navigation bar (AndroidTabBar.js).
 // The credential sheets (Receive Credential, Share Request) are system sheets from a native stack
@@ -54,9 +54,11 @@ const SheetStack = createNativeStackNavigator();
 const requestIdOf = ({params}) => params?.requestHex;
 
 const TAB_NAMES = ['Home', 'Credentials', 'Money', 'Agents', 'Account'];
+// The shown tab names. The route keeps the name "Account"; the user sees "Profile" (Max, 2026-12-14).
+const TAB_TITLES = {Account: 'Profile'};
 
 const iosOptions = (name, initial) => ({
-  title: name,
+  title: TAB_TITLES[name] ?? name,
   // The library calls this with focused true and false (@react-navigation/bottom-tabs 7.22, unstable native tabs).
   tabBarIcon: ({focused}) => iosTabIcon(name, initial, focused),
 });
@@ -146,7 +148,7 @@ function Tabs() {
           key={name}
           name={name}
           component={TAB_SCREENS[name] ?? PlaceholderScreen}
-          options={IS_IOS ? iosOptions(name, initial) : {title: name}}
+          options={IS_IOS ? iosOptions(name, initial) : {title: TAB_TITLES[name] ?? name}}
         />
       ))}
     </Tab.Navigator>
@@ -211,7 +213,7 @@ function useAndroidReduceMotion() {
 
 // Every screen of the new Home. Android: also Scan QR, a full-screen page with the platform motion.
 // iOS: one fixed glass back button above the stack (SharedBack); each pushed screen gives it its
-// icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add account
+// icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add profile
 // give theirs to it too.
 // Android: each page opens with the page motion of Android 17 (fade and grow, stackMotion.js).
 // iOS: the default slide, unchanged.
