@@ -88,3 +88,14 @@ The Home scanner shows its hint and errors in an opaque top band (`surfaceCard`)
   sit inside parent padding or gaps, but a device check should confirm.
 - Contrast on the onboarding gradient, on credential card colours and on iOS Liquid Glass sheets
   (not computable from tokens).
+
+## Round 2
+
+Corrections after the merge of `main` at 9b7cea61 (findings: `baseline.md`, "Round 2").
+
+### Size and colour (new screens)
+
+| Screen and how to reach it | Component | Before | After | Rule | Why |
+| --- | --- | --- | --- | --- | --- |
+| Money > a coin > a transaction row > transaction sheet: copy buttons next to From, To, Message, Transaction ID | `components/CopyButton.js` | 44 x 44, no hitSlop | `hitSlop={2}` (48) | 4 | Below 48 dp on Android; no visible change |
+| Money > a coin > a transaction row > transaction sheet | `money/TxSheet.js` colours | not in the contrast table | 5 pairs added to `theme/contrastPairs.js`; all pass AA (lowest 6.66:1) | 1 | No visible change |

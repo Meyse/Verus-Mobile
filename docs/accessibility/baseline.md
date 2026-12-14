@@ -73,3 +73,38 @@ for each gesture), and whether each screen reader name makes sense.
 | 7 | `src/redesign/theme/tokens.js:70` | 13/16 | type.bodySmall: line height 1.23 x, target 1.5 x |
 | 7 | `src/redesign/theme/tokens.js:71` | 12/15 | type.caption: line height 1.25 x, target 1.5 x |
 | 7 | `src/redesign/theme/tokens.js:72` | 10/12 | type.tab: line height 1.20 x, target 1.5 x |
+
+## Round 2
+
+Result of `corepack pnpm a11y` after the merge of `main` at 9b7cea61 into `accessibility`
+(merge commit 96297775, 2026-12-14), before the round 2 corrections. `main` brought the credential
+detail as a sheet, the shared iOS back button (`components/Layout.js` `SharedBack`), the transaction
+sheet (`money/TxSheet.js`, Money > a coin > a transaction row), the copy button
+(`components/CopyButton.js`) and the biometry cache.
+
+### Failures with the round 1 gate (1)
+
+| Rule | File:line | Measured | What |
+| --- | --- | --- | --- |
+| 4 | `src/redesign/components/CopyButton.js:23` | android 44 x 44 (needs 48) | touch area too small (size + hitSlop): transaction sheet copy buttons |
+
+### Found by the checks added in round 2
+
+The round 1 gate did not see these. Line numbers are those of the merge commit.
+
+| Rule | File:line | Measured | What |
+| --- | --- | --- | --- |
+| 1 | `src/redesign/money/TxSheet.js:22,28,90,93,98` | colours not in the contrast table | transaction sheet: link `#6DB4FF`, `textSecondary` at 80 % on the sheet, `successSoft` amount, "Pending" and "Confirmed" badges. Added to the table: all pass AA (lowest: `#6DB4FF` on `surface`, 6.66:1, target warning) |
+| 1 | `src/redesign/accounts/AccountTab.js:36` | `text` and `error` at 40 % | Account tab: disabled row. Not a failure (WCAG 1.4.3 exempts an inactive control); now written as `a11y-reason:` |
+| 1 | `src/redesign/credentials/CredentialCard.js:205,209` | `#FFFFFFE6`, `#141414B3` | "Expired" / "Not verified" mark on the issuer's card colour: not computable; written as `a11y-reason:` (round 1 already lists card colours as a hand check) |
+| 6 | 50 files in `src/redesign` | `Text` / `TextInput` from `react-native` | every redesign text had font scaling off through the app default (`patches/react-native+0.88.1.patch`) |
+
+### Not visible to a tool (review)
+
+| Rule | Where | Found |
+| --- | --- | --- |
+| 6 | `money/TxSheet.js` status badge | fixed `height: 30` around the "Pending" / "Confirmed" text |
+| 3 | transaction sheet status | icon and word with the colour: right |
+| 8 | transaction sheet rows, copy buttons | each fact is one element ("From, R..."); each copy button says what it copies, then "Copied ...": right |
+| 11 | shared iOS back button | fades only (glass in place, icon cross-fade): right under Reduce Motion |
+| 12 | credential detail (now a sheet), transaction sheet | the swipe down that closes has a single tap that does the same: the Close button (credential sheets), a tap outside the sheet and Android Back (transaction sheet): right |
