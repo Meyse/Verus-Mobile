@@ -82,7 +82,8 @@ export function SmallTileRow({children}) {
 // cloud: null for the sheet without cloud, else {title, body} of the cloud tile.
 export default function ImportWaySheet({visible, onClose, onChoose, cloud = null}) {
   return (
-    <SheetFrame visible={visible} onClose={onClose} grabber title="Choose a way" cardStyle={styles.card} testID="import-way-sheet">
+    <SheetFrame visible={visible} onClose={onClose} grabber cardStyle={styles.card} testID="import-way-sheet">
+      <WaySheetTitle>Recover your wallet</WaySheetTitle>
       {cloud ? (
         <>
           <BigTile
@@ -117,8 +118,19 @@ export default function ImportWaySheet({visible, onClose, onChoose, cloud = null
   );
 }
 
+// The visible title of a sheet of choices (Max, 2026-12-14): the first element, a header.
+export function WaySheetTitle({children}) {
+  return (
+    <Text style={[type.titleSmall, sheetStyles.title]} accessibilityRole="header">
+      {children}
+    </Text>
+  );
+}
+
 export const sheetStyles = StyleSheet.create({
   card: {padding: 12, gap: 8},
+  // In line with the text of the tiles (card 12 + tile 16); 12 above the first tile with the gap.
+  title: {color: colors.text, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4},
   row: {flexDirection: 'row', gap: 8},
 });
 

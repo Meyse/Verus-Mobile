@@ -479,3 +479,7 @@ gets the focus), `accounts/__tests__/manageAccountsMove.unit.test.js` (the annou
 
 - Backup "Choose a way", Import "Choose a way" and "Create or recover a wallet" show no title. The
   screen reader header is a stopgap; a visible title is a design decision.
+
+### Visible sheet titles, 2026-12-14
+
+Max asked for a visible title on the three sheets that had a header for screen readers only. Backup: "Back up your wallet". Import: "Recover your wallet". First start: "Create or recover a wallet". The title is the first element and a header (`WaySheetTitle`). The `title` prop of `SheetFrame` (header for screen readers only) has no user now.
