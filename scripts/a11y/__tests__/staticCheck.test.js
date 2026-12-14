@@ -47,6 +47,7 @@ describe('rule 6: redesign text follows the system text size', () => {
     expect(fails(`${head}${frame}const A = () => <SheetFrame fit><Text>a</Text></SheetFrame>;\n`).map((f) => f.rule)).toEqual([6]);
     expect(fails(`${head}${frame}import {ScrollView} from 'react-native';\nconst A = () => <SheetFrame fit><ScrollView><Text>a</Text></ScrollView></SheetFrame>;\n`)).toEqual([]);
     expect(fails(`${head}${frame}const A = () => <SheetFrame><Text>a</Text></SheetFrame>;\n`)).toEqual([]);
+    expect(fails(`${head}${frame}// no <ScrollView here\nconst A = () => <SheetFrame ownScroll><Text>a</Text></SheetFrame>;\n`).map((f) => f.rule)).toEqual([6]);
   });
 
   it('fails when components/Text.js no longer turns font scaling on', () => {

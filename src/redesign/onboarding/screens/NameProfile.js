@@ -184,7 +184,7 @@ export default function NameProfile({navigation, route}) {
                 {...NO_AUTOFILL}
               />
             </View>
-            <ErrorText>{duplicate ? 'An account with this name already exists. Choose a different name.' : null}</ErrorText>
+            <ErrorText reveal>{duplicate ? 'An account with this name already exists. Choose a different name.' : null}</ErrorText>
           </View>
         </View>
       </Steps>

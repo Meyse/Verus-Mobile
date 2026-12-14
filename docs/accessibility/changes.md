@@ -243,10 +243,11 @@ take one column (`useStacked`); below it the layout is the design's.
 | D05, D10, item 4 | Import phrase, Create password, Name your account, every form step (keyboard open) | `components/Layout.js` `DenseScreen` (iOS and Android) | With the keyboard open the bottom button is the end of the scrolling content, not a bar on the keyboard, so the fields keep the room and everything scrolls; "Paste" / "Use a private key" wrap to a line each (`ImportPhrase.js`) | 6 |
 | D06 | Money tab | `money/parts.js` `ActionGrid` | Cards in one column; coin actions (`ActionRow`) in two | 6 |
 | D07, D11 | Home ("Requests & Credentials"), Unlock ("Welcome back") | display cap 150 % | Whole words | 6 |
-| D08 | Account > Manage accounts | `accounts/AccountUi.js` `AccountRow` (`trailingControls`), `ManageAccounts.js` | Move up / Move down / handle on a line of their own under the name; the scroll area starts under the status bar, so the title no longer passes under the clock (same place at rest) | 6 |
+| D08 | Account > Manage accounts | `accounts/AccountUi.js` `AccountRow` (`trailingControls`), `ManageAccounts.js` | Move up / Move down / handle on a line of their own under the name; the scroll area starts under the status bar, so the large title no longer passes under the clock (same place at rest; the default size keeps its layout) | 6 |
 | D09 | Money > a coin, transaction list | `money/CoinDetailScreen.js` `TxRow` | Amount under the title | 6 |
 | D12 | Money > See details, coin list | `money/MoneyDetailsScreen.js` `AssetRow`; also `ReceiveSheet.js` choice rows and account name | The name no longer shrinks to fit at a larger text size (it wraps); the value goes under the name. At the default size it still shrinks as before | 6 |
-| D13, item 6 | Add an account > Create a new wallet, a taken name, keyboard open (any text size) | `ErrorText` in `components/Layout.js` (`RevealViewContext`) | A new or longer error under a field scrolls into view in full above the button. Visible at the default size too (the only one) | 10, 6 |
+| D13, item 6 | Add an account > Create a new wallet, a taken name, keyboard open (any text size) | `ErrorText reveal` in `components/Layout.js` (`RevealViewContext`) | A new or longer error right under the field scrolls into view in full above the button. Visible at the default size too (the only one). Opt-in (`reveal`): Name your account, Import key, Import chip password, Import cloud, and "Passwords do not match" in Create, Cloud and Change password. Not the phrase grid's error under word 24 (it would scroll away from the field being typed in) | 10, 6 |
+| (review) | Money > Receive > Request amount, keyboard open | `money/ReceiveSheet.js` | At large text the buttons scroll with the content, so the amount field keeps room on a short phone | 6 |
 | Item 3 | Name your account with the keyboard open | `DenseScreen` | More room (button in the content); the screen still scrolls the title to the top, and further only when the focused field would be hidden (the field wins) | 6 |
 
 Not changed, with the reason:
@@ -259,12 +260,23 @@ Not changed, with the reason:
 - Long addresses and transaction ids (no spaces) still break inside the address at large text:
   they are one "word" longer than any phone line.
 
+Open after review (Codex), check on a device:
+
+- Android sheet drawn by the app (`holdsAction`: wallet password, Sign) whose content scrolls at
+  large text: the sheet's drag-down sits over the whole card, so a vertical swipe on the content may
+  move the sheet instead of scrolling it. Not changed without a device to try it on.
+- A question sheet with a field that fits above the keyboard at large text and then gains an error
+  line keeps its normal form (it scrolls) instead of switching to the tight form. Everything stays
+  reachable; only the form differs.
+
 ### Gate (`scripts/a11y/staticCheck.js`)
 
 - `adjustsFontSizeToFit` on a redesign text needs an `a11y-reason:` (it shrinks instead of growing);
   the gate lists each one. A value that is literally `false` passes.
 - A `SheetFrame` with `fit` or `ownScroll` (its content brings its own scroll) fails when its file has
-  no `ScrollView`, `SheetScroll` or list. A sheet without them gets the scroll of `SheetFrame`.
+  no `ScrollView`, `SheetScroll` or list (comments do not count). A sheet without them gets the
+  scroll of `SheetFrame`. The check is per file: a scroll that belongs to another sheet of the same
+  file is not caught (a subtree check would need to follow local components; not built).
 - Not checked: `numberOfLines` (`components/Text.js` lifts it at any larger text size; `fixedLines`,
   which keeps it, already needs a reason).
 
@@ -281,6 +293,9 @@ Not changed, with the reason:
 6. Import phrase (24 words), Create password, Name your account with the keyboard open: the button
    at the end of the content, links reachable, the typed word whole.
 7. Name your account, a taken name, keyboard open, default size and largest: the whole error shows.
+   Import phrase: a wrong word 1 with the keyboard open does not scroll away from the field.
 8. Money tab, coin detail, See details: cards, actions, transaction rows, coin names.
 9. Manage accounts: buttons under each name; Move up / down; drag.
 10. Unlock and Home titles: whole words.
+11. Android drawn password sheet at 200 %: a swipe on the content scrolls it (see "Open after review").
+12. Money > Receive > Request amount at the largest size with the keyboard: field and buttons reachable.

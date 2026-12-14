@@ -1027,7 +1027,10 @@ export function StepList({done = [], next = [], children}) {
   );
 }
 
-export function ErrorText({children, style}) {
+// reveal: the error belongs to the field just above it (the field the user is in): inside a dense
+// screen a new or longer error scrolls into view in full. Not for an error far from the focused
+// field (the phrase grid's error under word 24), which would scroll away from the field.
+export function ErrorText({children, style, reveal = false}) {
   // Android reads a new error through the live region. iOS has none: announce it once, so it is
   // heard while the focus stays in the field (accessibility rule 10).
   useEffect(() => {
@@ -1035,7 +1038,8 @@ export function ErrorText({children, style}) {
   }, [children]);
   // Inside a dense screen: a new or longer error scrolls into view in full (it could end under the
   // button, cut to its first line, when the keyboard was open).
-  const revealView = useContext(RevealViewContext);
+  const context = useContext(RevealViewContext);
+  const revealView = reveal ? context : null;
   const node = useRef(null);
   if (!children) return null;
   return (

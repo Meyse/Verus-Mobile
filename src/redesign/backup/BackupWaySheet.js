@@ -4,7 +4,7 @@
 // without NFC, as the chip row of the screen without cloud.
 import React from 'react';
 import {SheetFrame} from '../components/Sheet';
-import {BigTile, SmallTile, SmallTileRow} from '../onboarding/import/ImportWaySheet';
+import {BigTile, SmallTile, SmallTileRow, sheetStyles} from '../onboarding/import/ImportWaySheet';
 
 // pending: the cloud tile is being checked; the sheet stays open and takes no other choice.
 // onDismiss: iOS only, once the sheet is gone (SheetFrame).

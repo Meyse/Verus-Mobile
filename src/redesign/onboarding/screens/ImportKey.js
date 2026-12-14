@@ -100,7 +100,7 @@ export default function ImportKey({navigation}) {
                   {...NO_AUTOFILL}
                 />
               </View>
-              <ErrorText style={{marginTop: 8}}>
+              <ErrorText reveal style={{marginTop: 8}}>
                 {invalid ? 'This key is not valid. Check it and try again.' : null}
               </ErrorText>
             </View>

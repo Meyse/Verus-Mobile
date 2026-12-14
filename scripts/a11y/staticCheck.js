@@ -341,7 +341,11 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
   const TEXTS = new Set(['Text', 'TextInput']);
   // Rule 6: a sheet that brings its own scroll needs one in its file (a sheet without `fit` gets the
   // scroll of SheetFrame).
-  const hasScroll = /<(ScrollView|SheetScroll|FlatList|SectionList)\b/.test(code);
+  // A scroll element in the code (comments do not count). The check stays per file: a sheet's content
+  // is often a component of the same file; a scroll in another sheet of the file is not caught.
+  let uncommented = code;
+  for (const c of [...(ast.comments ?? [])].sort((x, y) => y.start - x.start)) uncommented = uncommented.slice(0, c.start) + uncommented.slice(c.end);
+  const hasScroll = /<(ScrollView|SheetScroll|FlatList|SectionList)\b/.test(uncommented);
 
   // `import * as RN from 'react-native'` or a default import: <RN.Text> skips components/Text.js.
   const nativeNamespaces = new Set();

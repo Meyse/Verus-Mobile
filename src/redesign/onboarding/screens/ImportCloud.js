@@ -154,7 +154,7 @@ export default function ImportCloud({navigation}) {
                 <Icon name="eye" />
               </Pressable>
             </View>
-            <ErrorText>{message}</ErrorText>
+            <ErrorText reveal>{message}</ErrorText>
             {opening ? <Text style={[type.body, styles.note]}>Unlocking the backup.</Text> : null}
           </View>
         </View>

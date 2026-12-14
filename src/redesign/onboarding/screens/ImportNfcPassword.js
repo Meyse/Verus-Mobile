@@ -114,7 +114,7 @@ export default function ImportNfcPassword({navigation}) {
                 <Icon name="eye" />
               </Pressable>
             </View>
-            <ErrorText>{wrong ? 'This password does not unlock the chip. Check it and try again.' : null}</ErrorText>
+            <ErrorText reveal>{wrong ? 'This password does not unlock the chip. Check it and try again.' : null}</ErrorText>
             {opening ? <Text style={[type.body, styles.note]}>Unlocking the chip. This can take a minute.</Text> : null}
           </View>
           <View style={styles.links}>

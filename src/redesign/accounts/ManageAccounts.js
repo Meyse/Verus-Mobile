@@ -7,7 +7,7 @@
 // them on one step, the highest row plus the gap.
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
-import {Text} from '../components/Text';
+import {Text, useStacked} from '../components/Text';
 import {useDispatch} from 'react-redux';
 import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -131,6 +131,7 @@ function DraggableRow({row, index, count, step, dragFrom, dragTo, onDrop, onMove
 export default function ManageAccounts({navigation}) {
   const top = useTopBarTop();
   const insets = useSafeAreaInsets();
+  const stacked = useStacked();
   const dispatch = useDispatch();
   const ctx = useAccounts();
   const rows = useAccountRows();
@@ -165,9 +166,11 @@ export default function ManageAccounts({navigation}) {
 
   return (
     <GestureHandlerRootView style={styles.root}>
-      {/* The scroll area starts under the status bar, so the title never scrolls under the clock
-          (same place at rest). */}
-      <ScrollView style={{marginTop: insets.top}} contentContainerStyle={{paddingTop: top - insets.top + BACK_SIZE + 24, paddingHorizontal: 16, paddingBottom: 48}}>
+      {/* Large system text: the scroll area starts under the status bar, so the large title never
+          scrolls under the clock (same place at rest). The default size keeps its layout. */}
+      <ScrollView
+        style={stacked ? {marginTop: insets.top} : null}
+        contentContainerStyle={{paddingTop: top - (stacked ? insets.top : 0) + BACK_SIZE + 24, paddingHorizontal: 16, paddingBottom: 48}}>
         <View style={styles.head}>
           <View style={styles.badge}>
             <Icon name="personCheckWhite" />

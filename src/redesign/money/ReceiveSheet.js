@@ -15,7 +15,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import {Text, TextInput} from '../components/Text';
+import {STACK_SCALE, Text, TextInput} from '../components/Text';
 import QRCode from 'react-native-qrcode-svg';
 import RNFS from 'react-native-fs';
 import {CameraRoll} from '@react-native-camera-roll/camera-roll';
@@ -521,6 +521,9 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
   }
 
   const list = step === 'asset' || step === 'pick';
+  // Large system text: the buttons scroll with the content, so a tall keyboard on a short phone
+  // cannot leave the field no room between the title and the buttons (accessibility rule 6).
+  const buttonsInScroll = fontScale >= STACK_SCALE;
   return (
     <SheetFrame
       visible={visible}
@@ -538,8 +541,9 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
         bounces={false}
         nestedScrollEnabled>
         {body}
+        {buttons && buttonsInScroll ? <View style={[styles.buttons, step === 'amount' && styles.buttonsNear]}>{buttons}</View> : null}
       </ScrollView>
-      {buttons ? <View style={[styles.buttons, step === 'amount' && styles.buttonsNear]}>{buttons}</View> : null}
+      {buttons && !buttonsInScroll ? <View style={[styles.buttons, step === 'amount' && styles.buttonsNear]}>{buttons}</View> : null}
     </SheetFrame>
   );
 }
