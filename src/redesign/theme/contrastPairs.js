@@ -90,6 +90,6 @@ export const PAIRS = [
   // Merge of main bf6de589: the Android back and close circle (fillBackButton, 40 dp) with its white icon.
   {fg: 'text', bg: ['surface', 'fillBackButton'], kind: 'graphic', where: 'Android: back circle on a page; close circle on a tall sheet'},
   {fg: 'text', bg: ['surfaceCard', 'fillBackButton'], kind: 'graphic', where: 'Android: close circle in the Home Scan QR band'},
-  {fg: 'text', bg: ['surfaceRaised', 'fillBackButton'], kind: 'graphic', where: 'Android: close circle on Onboarding Scan QR before the camera starts'},
+  {fg: 'text', bg: ['surfaceRaised', '#00000080', 'fillBackButton'], kind: 'graphic', where: 'Android: close circle on Onboarding Scan QR before the camera starts (over the 50 % scrim)'},
   {fg: 'text', bg: ['#FFFFFF', 'fillBackButton'], kind: 'graphic', where: 'Android: back or close circle on the brightest case (a white camera frame, the light end of the onboarding gradient)'},
 ];

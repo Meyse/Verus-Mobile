@@ -9,7 +9,7 @@ import {ThemeProvider, useTheme} from '@react-navigation/native';
 import {colors} from '../theme/tokens';
 import OnboardingBackground, {useBackgroundControls} from '../components/OnboardingBackground';
 import {SCENES} from '../components/gradientMorph';
-import {glassStackOptions} from '../components/stackMotion';
+import {useGlassStackOptions} from '../components/stackMotion';
 import {BackdropSourceContext} from '../components/Sheet';
 import {SheetHost} from '../components/systemSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
@@ -77,6 +77,7 @@ function TextFieldWarmup() {
 const NO_BACK = [ROUTES.welcome, ROUTES.creating];
 
 function Screens({background, onRoute, add, path}) {
+  const stackOptions = useGlassStackOptions();
   // The glow starts with the card. "focus" comes before the card starts to move (the new screen
   // mounts first), so it only names the scene; "transitionStart" applies it. Screens that open
   // without a transition (the first screen, the end of a swipe back) apply it from the fallback.
@@ -102,7 +103,7 @@ function Screens({background, onRoute, add, path}) {
   return (
     <Stack.Navigator
       initialRouteName={ROUTES.welcome}
-      screenOptions={glassStackOptions}
+      screenOptions={stackOptions}
       screenListeners={({route}) => ({
         focus: () => onFocus(route.name),
         transitionStart: applyScene,

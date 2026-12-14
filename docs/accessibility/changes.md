@@ -384,6 +384,14 @@ resolution above corrects both. After the merge: `Failures: 0`.
   `useAndroidReduceMotion`). The onboarding and backup stacks use `fadeSlide`, which stops its
   growth with Reduce Motion. Test: `components/__tests__/stackMotion.unit.test.js`.
 
+### Found by review (Codex, merge of main)
+
+| Finding | Fix |
+| --- | --- |
+| Reduce Motion switched on while an onboarding or backup step is open: the open card still slid (iOS) or shrank (Android) on Back, because React Navigation keeps a card's style until its interpolator changes | `stackMotion.js` `useGlassStackOptions`: the onboarding and backup stacks take `glassStackOptionsStill` (a new interpolator, `fadeStill`) while the setting is on, also when it changes while the app runs |
+| Android "Remove animations" on: "Wallet backed up" still closed with the platform motion, because the Backup route sets its own transition (from before this merge, on main too) | `HomeShell.js` `BACKUP_OPTIONS_STILL`: Backup opens and closes at once while the setting is on |
+| Minor: the pair for the close circle on Onboarding Scan QR left out the 50 % black scrim under it | Pair corrected (`surfaceRaised` + `#00000080` + `fillBackButton`) |
+
 ### To check on a device
 
 1. Android, any pushed Home page (Activity, Coin detail) and the onboarding steps: the back circle
@@ -392,7 +400,9 @@ resolution above corrects both. After the merge: `Failures: 0`.
    the dark circle is clear.
 3. Android, Receive Credential and Share Request (tall sheet): at 200 % font size the title next to
    the X wraps and is not cut; the content scrolls; the X, a drag down and Back close the sheet.
-4. Android, "Remove animations" on (also switched while the app runs): Home pages change at once;
-   onboarding and backup steps change with a fade only, no growth.
-5. iOS, Reduce Motion on: onboarding and backup steps change with a fade only, no slide.
+4. Android, "Remove animations" on (also switched while the app runs, with a step open): Home pages
+   and Backup open and close at once; onboarding and backup steps change with a fade only, no
+   growth, also on Back from a step that was open when the setting changed.
+5. iOS, Reduce Motion on (also switched with a step open): onboarding and backup steps change with
+   a fade only, no slide, also on Back and on the swipe back.
 6. Android, onboarding at 200 %: the progress bar next to the back circle does not cover the circle.

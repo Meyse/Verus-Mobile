@@ -88,6 +88,8 @@ const BACKUP_OPTIONS = {
   presentation: 'transparentModal',
   cardStyle: {backgroundColor: 'transparent'},
 };
+// Reduce Motion / Remove animations: Backup opens and closes at once (accessibility rule 11).
+const BACKUP_OPTIONS_STILL = {...BACKUP_OPTIONS, transitionSpec: {open: OPEN_AT_ONCE, close: OPEN_AT_ONCE}};
 
 // Credential sheets (Figma: sheets over Home).
 // iOS: the system sheet at full height, with the system grabber; a swipe down closes it and runs
@@ -231,7 +233,7 @@ function MainStack() {
         <Stack.Screen name="RedesignSettings" component={SettingsScreen} />
         <Stack.Screen name="RedesignMoneyDetails" component={MoneyDetailsScreen} />
         <Stack.Screen name="RedesignCoin" component={CoinDetailScreen} />
-        <Stack.Screen name="RedesignBackup" component={BackupNavigator} options={BACKUP_OPTIONS} />
+        <Stack.Screen name="RedesignBackup" component={BackupNavigator} options={reduceMotion ? BACKUP_OPTIONS_STILL : BACKUP_OPTIONS} />
         <Stack.Screen name="RedesignManageAccounts" component={ManageAccounts} />
         <Stack.Screen name="RedesignSecurity" component={SecurityScreen} />
         <Stack.Screen name="RedesignChangePassword" component={ChangePassword} />
