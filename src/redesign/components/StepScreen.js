@@ -34,7 +34,7 @@ export default function StepScreen({onBack, done, icon, title, body, next, actio
           </View>
         </ScrollView>
       </FadeView>
-      <TopBar onBack={onBack} />
+      <TopBar onBack={onBack} edge={(width - column) / 2} />
     </View>
   );
 }

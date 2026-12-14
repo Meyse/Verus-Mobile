@@ -28,6 +28,9 @@ const IS_ANDROID = Platform.OS === 'android';
 // iOS: 44 pt glass circle (R03 to R13). Android: a Material 3 icon button, a plain icon in a
 // 48 dp touch area with a round ripple and no circle (DESIGN.md, Platform: Android).
 export const BACK_SIZE = IS_ANDROID ? 48 : 44;
+// Android: the soft round fill is 40 dp. The touch area is 4 dp wider on each side (hitSlop), so the
+// circle's left edge is the left edge of the button's place: put that on the content edge.
+const BACK_CIRCLE = 40;
 const SIDE = IS_ANDROID ? 16 : 20;
 
 // Top of the back-button row: 8 below the status bar, as in Paper (T62 under a 54 bar, T44 under 36).
@@ -565,8 +568,8 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
       accessibilityLabel={label}
       hitSlop={4}
       testID={testID}
-      android_ripple={{color: '#FFFFFF29', borderless: true, radius: 20}}
-      style={({pressed}) => [styles.backHit, pressed && !IS_ANDROID && {opacity: 0.7}]}>
+      android_ripple={{color: '#FFFFFF29', borderless: true, radius: BACK_CIRCLE / 2}}
+      style={({pressed}) => [IS_ANDROID ? styles.backHitAndroid : styles.backHit, pressed && !IS_ANDROID && {opacity: 0.7}]}>
       <FadeView style={[styles.back, IS_ANDROID ? styles.backAndroid : styles.backPlain]}>
         <Icon name={IS_ANDROID && icon === 'back' ? 'backAndroid' : icon} />
       </FadeView>
@@ -603,22 +606,28 @@ export function PillButton({icon, label, onPress, testID}) {
 }
 
 // Back button + thin progress bar (+ an optional pill at the right).
-export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID}) {
+// Android: the circle of the back button sits on the content edge of the screen: `edge` or the edge
+// the screen's DenseScreen gives (TopBarEdgeContext), else the 16 dp gutter. iOS: unchanged.
+export const TopBarEdgeContext = createContext(null);
+
+export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID, edge}) {
   const top = useTopBarTop();
+  const edgeFromScreen = useContext(TopBarEdgeContext);
+  const barLeft = IS_ANDROID ? edge ?? edgeFromScreen ?? SIDE : SIDE;
   const {width} = useWindowDimensions();
   // Paper: bar from x 80; iOS ends 80 from the right edge (W242 on 402), Android 16 (W316 on 412).
   // With the Scan QR pill the bar stops 36 before the pill (W176 on 402).
   const rightGap = right ? SIDE + 110 + 36 : IS_ANDROID ? 16 : 80;
   const barWidth = Math.max(40, width - 80 - rightGap);
   return (
-    <View style={[styles.topBar, {top}]} pointerEvents="box-none">
+    <View style={[styles.topBar, {top}, IS_ANDROID && {left: barLeft}]} pointerEvents="box-none">
       {onBack ? (
         <BackButton onPress={onBack} icon={backIcon} label={backLabel} testID={backTestID} />
       ) : (
-        <View style={{width: BACK_SIZE}} />
+        <View style={{width: IS_ANDROID ? BACK_CIRCLE : BACK_SIZE}} />
       )}
       {progress ? (
-        <FadeView style={{position: 'absolute', left: 80 - SIDE, width: barWidth}}>
+        <FadeView style={{position: 'absolute', left: 80 - barLeft, width: barWidth}}>
           <ProgressBar done={progress[0]} total={progress[1]} />
         </FadeView>
       ) : null}
@@ -823,6 +832,7 @@ function DenseScreenAndroid({topBar, children, footer, scrollRef}) {
   useNoWindowPan();
   const top = useTopBarTop();
   const column = useColumnWidth();
+  const {width} = useWindowDimensions();
   const keyboardOpen = useAndroidKeyboardOpen();
   // Paper: with the keyboard open, the button sits 12 above the keyboard.
   const restGap = useBottomGap();
@@ -884,7 +894,7 @@ function DenseScreenAndroid({topBar, children, footer, scrollRef}) {
           ) : null}
         </KeyboardAvoidingView>
       </FadeView>
-      {topBar}
+      <TopBarEdgeContext.Provider value={(width - column) / 2}>{topBar}</TopBarEdgeContext.Provider>
     </View>
   );
 }
@@ -1007,8 +1017,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // Android: the icon alone, centred in the 48 dp touch area.
-  backAndroid: {width: 48, height: 48},
+  // Android: the icon in a soft round fill, 40 dp; hitSlop 4 makes the 48 dp touch area.
+  backHitAndroid: {width: BACK_CIRCLE, height: BACK_CIRCLE},
+  backAndroid: {width: BACK_CIRCLE, height: BACK_CIRCLE, borderRadius: BACK_CIRCLE / 2, backgroundColor: colors.fillBackButton},
   // iOS: the close button of a system sheet while the sheet closes.
   backPlain: {backgroundColor: colors.fillIconButton},
   sharedGlass: {position: 'absolute', left: SIDE, width: 44, height: 44},

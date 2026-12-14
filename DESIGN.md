@@ -58,6 +58,7 @@ same subject.
 | 2026-12-12 | Copy button: one form in every place. Next to a value it is the round 44 px icon button with the copy icon; when the copy is the main action it is a full button with a label and the same icon. Both show a check mark and "Copied" for 1.4 s. See [Copy button](#copy-button). |
 | 2026-12-12 | Transaction details: a row of the coin's transaction list opens a sheet in the "Ledger" layout (title "Transaction", date, status badge; the amount line with the coin; one row per fact with the label above the value; "View in explorer" as a link row with the external-link icon). No Figma frame exists for it; the options are on the Design canvas "Transaction details sheet explorations". |
 | 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
+| 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 %, and its left edge is on the content edge of the screen. The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
 
 ### Artboards
 
@@ -989,8 +990,10 @@ A screen that takes the whole display for one task (Scan QR code).
 - It is a normal screen of the stack and opens with the platform motion.
   Back and the close mark close it.
 - Top row: the close mark (X) or the back arrow on the left, the title next
-  to it on the left, 22 / 28 / 600. An action, when there is one, on the
-  right.
+  to it on the left, 22 / 28 / 600 (`type.titlePage`), one line with an
+  ellipsis. An action, when there is one, on the right. The left edge of
+  the button's circle is the left edge of the content (the hint text on
+  Scan QR code).
 - A hint under the top row is left-aligned.
 - Do not: slide it up from the bottom like an iOS sheet, and do not centre
   the title.
@@ -1038,7 +1041,14 @@ below).
 - The full-height sheets (Receive Credential, Share Request, the credential view) are system
   sheets of the native stack (`ANDROID_SHEET_OPTIONS` in
   `src/redesign/home/HomeShell.js`, screen `credentials/SheetScreen.js`).
-  They stop at 93 % of the height, so the screen behind stays in view.
+  They go up to the status bar, as the Android photo picker (Max,
+  2026-12-14): detent 1.0, which react-native-screens measures from the
+  window height minus the system top inset, so the top edge is the bottom
+  of the status bar and the sheet never goes under it. The 28 dp top
+  corners and the handle stay. The top row is the full-screen page row: the
+  X on the left (its circle on the 20 dp content edge), the title next to it
+  on the left, 22 / 28 / 600, one line with an ellipsis. iOS keeps the
+  centred title.
   Fill `#292929`, as the partial sheets (Max, 2026-12-12): the scrim
   darkens the page behind to about `#1A1A1A`, and `#1F1F1F` did not stand
   apart from it. iOS keeps `#1F1F1F`.
@@ -1049,13 +1059,21 @@ below).
 Component: `BackButton` in `src/redesign/components/Layout.js`. Decision of
 2026-12-11 (Max).
 
-- A plain white icon in a 48 dp touch area. No circle, no fill, no glass.
-- The arrow has no fill, so scrolling content must not pass under it: on a
-  page that scrolls, the scroll area starts below the top bar (coin screen,
-  Money details; decision of 2026-12-12). On iOS the glass back button
-  floats over the content.
+- A white icon in a soft round fill, as Android 17 (Max, 2026-12-14): 40 dp,
+  fill white at 12 % (`#FFFFFF1F`, `colors.fillBackButton`). No glass, no
+  blur, no border. The touch area is 48 dp (4 dp past the circle on each
+  side).
+- Position: the left edge of the circle is the left edge of the content of
+  that screen (not the 16 dp screen padding): 16 on Settings, Security and
+  Manage accounts, 20 on Money details, the coin screen and the tall sheets,
+  24 on Scan QR code, the column edge on a dense or step screen.
+  `TopBar` takes `edge` (or the edge from `DenseScreen`).
+- The fill is a surface, but scrolling content still must not pass under
+  it: on a page that scrolls, the scroll area starts below the top bar
+  (coin screen, Money details; decision of 2026-12-12). On iOS the glass
+  back button floats over the content.
 - Back is the Material 3 arrow; close is the X.
-- Press: a round ripple, radius 20. No opacity change.
+- Press: a round ripple inside the circle, radius 20. No opacity change.
 - Do not: draw the iOS glass circle or the chevron on Android.
 
 ### Press feedback (Material ripple)

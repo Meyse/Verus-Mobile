@@ -36,7 +36,7 @@ export default function ActivityScreen({navigation, route}) {
 
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: colors.surface},
-  top: Platform.OS === 'ios' ? {paddingHorizontal: 20, paddingBottom: 4} : {paddingHorizontal: 16},
+  top: Platform.OS === 'ios' ? {paddingHorizontal: 20, paddingBottom: 4} : {paddingHorizontal: 16, minHeight: 48, justifyContent: 'center'},
   content: {paddingHorizontal: 16, paddingTop: 24, gap: 16},
   title: {color: colors.text, paddingHorizontal: 4},
 });
