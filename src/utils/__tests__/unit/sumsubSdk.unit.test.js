@@ -163,6 +163,15 @@ describe('launchSumsubSdk', () => {
     expect(result).toEqual({outcome: SUMSUB_OUTCOME.PENDING, status: 'Pending'});
   });
 
+  it('does not open the SDK screens when the caller says no once the token is there', async () => {
+    const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));
+
+    const result = await launchSumsubSdk(getToken, {}, {shouldLaunch: () => false});
+
+    expect(mockInit).not.toHaveBeenCalled();
+    expect(result.outcome).toBe(SUMSUB_OUTCOME.INCOMPLETE);
+  });
+
   it('throws the 404 from the token route so the caller can use the web flow', async () => {
     const getToken = jest.fn().mockRejectedValue(Object.assign(new Error('Not Found'), {status: 404}));
 

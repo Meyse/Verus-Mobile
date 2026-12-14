@@ -10,9 +10,12 @@ const mockStatus = jest.fn();
 const mockOffer = jest.fn();
 const mockDeeplink = jest.fn();
 const mockOldUi = jest.fn();
-const mockState = {authentication: {activeAccount: {testnetOverrides: {VRSC: 'VRSCTEST'}}}, channelStore_verusid: {pendingIds: {}}};
+const mockState = {
+  authentication: {signedIn: true, sessionEpoch: 1, activeAccount: {accountHash: 'a1', testnetOverrides: {VRSC: 'VRSCTEST'}}},
+  channelStore_verusid: {pendingIds: {}},
+};
 
-jest.mock('react-redux', () => ({useSelector: fn => fn(mockState)}));
+jest.mock('react-redux', () => ({useSelector: fn => fn(mockState), useStore: () => ({getState: () => mockState})}));
 jest.mock('@react-navigation/native', () => {
   const {useEffect} = require('react');
   return {useFocusEffect: fn => useEffect(fn, [fn])};
@@ -48,10 +51,12 @@ import {STEP, stepList, stepOfStatus} from '../proofOfPersonhoodStatus';
 
 const serverStatus = (status, extra = {}) => mockStatus.mockResolvedValue({reply: {success: true, data: {status, ...extra}}});
 
+let mockFocused = true;
+let tree;
 async function open() {
-  const navigation = {goBack: jest.fn()};
+  const navigation = {goBack: jest.fn(), isFocused: () => mockFocused};
   await act(async () => {
-    create(<ProofOfPersonhood navigation={navigation} />);
+    tree = create(<ProofOfPersonhood navigation={navigation} />);
   });
   return navigation;
 }
@@ -67,6 +72,8 @@ beforeEach(() => {
   mockStep = null;
   mockSheet = null;
   mockState.channelStore_verusid.pendingIds = {};
+  mockState.authentication.activeAccount.accountHash = 'a1';
+  mockFocused = true;
 });
 
 describe('Proof of Personhood status', () => {
@@ -114,7 +121,7 @@ describe('Proof of Personhood screen', () => {
     await open();
     mockLaunch.mockResolvedValue({outcome: 'approved', status: 'Approved'});
     await press();
-    expect(mockLaunch).toHaveBeenCalledWith(expect.any(Function), {});
+    expect(mockLaunch).toHaveBeenCalledWith(expect.any(Function), {}, {shouldLaunch: expect.any(Function)});
     expect(mockStep.title).toBe('Get your proof');
     expect(mockStep.done).toEqual(['Purchase', 'Register VerusID', 'Verify identity']);
   });
@@ -178,5 +185,43 @@ describe('Proof of Personhood screen', () => {
     mockOffer.mockResolvedValue({success: true, data: 'verus://offer'});
     await press();
     expect(mockDeeplink).toHaveBeenCalledWith('verus://offer');
+  });
+
+  it('does not dispatch a reply that is not a wallet deeplink, and shows the fixed sheet', async () => {
+    serverStatus('VALU_POL_READY');
+    await open();
+    mockOffer.mockResolvedValue({success: true, data: 'server text with data'});
+    await press();
+    expect(mockDeeplink).not.toHaveBeenCalled();
+    expect(mockSheet.visible).toBe(true);
+    expect(`${mockSheet.title} ${mockSheet.body}`).not.toMatch(/server text/);
+  });
+
+  it('does not dispatch the offer after the account changed', async () => {
+    serverStatus('VALU_POL_READY');
+    await open();
+    mockOffer.mockImplementation(async () => {
+      mockState.authentication.activeAccount.accountHash = 'a2';
+      return {success: true, data: 'verus://offer'};
+    });
+    await press();
+    expect(mockDeeplink).not.toHaveBeenCalled();
+  });
+
+  it('does not open the SDK screens when the user left while the token loaded', async () => {
+    serverStatus('VALU_POL_PENDING');
+    await open();
+    let shouldLaunch;
+    mockLaunch.mockImplementation(async (get, payload, options) => {
+      shouldLaunch = options.shouldLaunch;
+      return {outcome: 'incomplete'};
+    });
+    await press();
+    expect(shouldLaunch()).toBe(true);
+    mockFocused = false;
+    expect(shouldLaunch()).toBe(false);
+    mockFocused = true;
+    await act(async () => tree.unmount());
+    expect(shouldLaunch()).toBe(false);
   });
 });

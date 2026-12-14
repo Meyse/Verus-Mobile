@@ -109,8 +109,13 @@ const sdkHandlers = {
 // Gets a token, opens the SDK screens and resolves when they close.
 // Throws when the token request fails (check isSumsubTokenRouteMissing for the web fallback).
 // Resolves to { outcome, status, message? } once the SDK screens close.
-export const launchSumsubSdk = async (getSumsubSdkToken, payload) => {
+// shouldLaunch (optional): asked once the token is there; false (the user left the screen) skips
+// the SDK screens and resolves as INCOMPLETE.
+export const launchSumsubSdk = async (getSumsubSdkToken, payload, {shouldLaunch} = {}) => {
   const token = await fetchSumsubToken(getSumsubSdkToken, payload);
+  if (shouldLaunch && !shouldLaunch()) {
+    return {outcome: SUMSUB_OUTCOME.INCOMPLETE, status: undefined};
+  }
 
   let result;
   try {

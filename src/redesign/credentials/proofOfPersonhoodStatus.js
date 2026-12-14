@@ -2,7 +2,10 @@
 // Verify identity, Get your proof). The status comes from the same two reads as the old Valu page
 // (ValuAttestation.js, fetchData): the proof in the wallet's attestation store, else the Valu
 // server status (ValuProvider.checkAttestationStatus, a signed challenge). No other server call.
+import {URL} from 'react-native-url-polyfill';
+import {DEEPLINK_PROTOCOL_URL_STRING, VERUS_MOBILE_GENERIC_REQUEST_HANDLER_ID} from 'verus-typescript-primitives';
 import ValuProvider from '../../utils/services/ValuProvider';
+import {CALLBACK_HOST} from '../../utils/constants/constants';
 import {requestAttestationData} from '../../utils/auth/authBox';
 import {ATTESTATIONS_PROVISIONED} from '../../utils/constants/attestations';
 import {
@@ -98,3 +101,19 @@ export async function loadProofStatus() {
   }
   return {status, step: stepOfStatus(status), paymentRequired};
 }
+
+// True when the server reply is a wallet deeplink the deeplink saga takes (a verus:// request or
+// an x-callback-url link). Anything else is not dispatched: the saga would show its text.
+export const isOfferDeeplink = data => {
+  if (typeof data !== 'string' || !data) return false;
+  try {
+    const url = new URL(data);
+    return (
+      url.protocol === `${DEEPLINK_PROTOCOL_URL_STRING}:` ||
+      url.protocol === `${DEEPLINK_PROTOCOL_URL_STRING}${VERUS_MOBILE_GENERIC_REQUEST_HANDLER_ID}:` ||
+      url.host === CALLBACK_HOST
+    );
+  } catch (e) {
+    return false;
+  }
+};

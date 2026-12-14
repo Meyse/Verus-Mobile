@@ -8,7 +8,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {AccessibilityInfo} from 'react-native';
 import {useFocusEffect} from '@react-navigation/native';
-import {useSelector} from 'react-redux';
+import {useSelector, useStore} from 'react-redux';
 import StepScreen from '../components/StepScreen';
 import StepIcon from '../components/StepIcons';
 import Icon from '../components/Icon';
@@ -19,7 +19,7 @@ import {setRedesignEnabled} from '../state/redesignState';
 import ValuProvider from '../../utils/services/ValuProvider';
 import {SUMSUB_OUTCOME, isSumsubTokenRouteMissing, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
 import {updateDeeplinkUrl} from '../../actions/actions/deeplink/dispatchers/deeplinkListener';
-import {STEP, STEP_NAMES, loadProofStatus, stepList} from './proofOfPersonhoodStatus';
+import {STEP, STEP_NAMES, isOfferDeeplink, loadProofStatus, stepList} from './proofOfPersonhoodStatus';
 
 // Fixed texts only: never an SDK or server message, a token or a URL.
 const COPY = {
@@ -74,33 +74,48 @@ export default function ProofOfPersonhood({navigation}) {
   const [sheet, setSheet] = useState(null); // {title, body, retry?, oldUi?}
   const [sheetOpen, setSheetOpen] = useState(false);
   const after = useAfterDismiss();
-  const alive = useRef(true);
-  useEffect(
-    () => () => {
+  const alive = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
+  const store = useStore();
 
   const activeAccount = useSelector(state => state.authentication.activeAccount);
   const network = Object.keys(activeAccount?.testnetOverrides || {}).length > 0 ? 'VRSCTEST' : 'VRSC';
   const pendingIds = useSelector(state => state.channelStore_verusid?.pendingIds?.[network]);
   const hasPendingId = Object.keys(pendingIds || {}).length > 0;
 
+  // Each read has a number; only the latest read changes the screen (an older read that ends
+  // later would bring back an old step). Leaving the screen ends the reads in flight.
+  const readId = useRef(0);
   // quiet: a refresh behind a shown step keeps the step on a failure.
   const reload = useCallback(async ({quiet = false} = {}) => {
+    const id = ++readId.current;
     if (!quiet) setPhase('loading');
     try {
       const next = await loadProofStatus();
-      if (!alive.current) return null;
+      if (!alive.current || id !== readId.current) return null;
       setProgress({step: next.step, paymentRequired: next.paymentRequired});
       setPhase('ready');
       return next;
     } catch (e) {
-      if (alive.current && !quiet) setPhase('error');
+      if (alive.current && id === readId.current && !quiet) setPhase('error');
       return null;
     }
   }, []);
+
+  // The screen is still open, focused and on the same account and session as when an action began.
+  const sessionOf = useCallback(() => {
+    const auth = store.getState().authentication;
+    return `${auth.signedIn ? 1 : 0}:${auth.activeAccount?.accountHash}:${auth.sessionEpoch || 0}`;
+  }, [store]);
+  const stillHere = useCallback(
+    session => alive.current && navigation.isFocused?.() !== false && sessionOf() === session,
+    [navigation, sessionOf],
+  );
 
   // Read the status on open and again on each return (after the credential offer is accepted).
   const loadedOnce = useRef(false);
@@ -108,6 +123,9 @@ export default function ProofOfPersonhood({navigation}) {
     useCallback(() => {
       reload({quiet: loadedOnce.current});
       loadedOnce.current = true;
+      return () => {
+        readId.current += 1;
+      };
     }, [reload]),
   );
 
@@ -124,8 +142,8 @@ export default function ProofOfPersonhood({navigation}) {
     shownStep.current = step;
   }, [phase, step]);
   useEffect(() => {
-    if (stepNote?.text) AccessibilityInfo.announceForAccessibility?.(stepNote.text);
-  }, [stepNote]);
+    if (note?.text) AccessibilityInfo.announceForAccessibility?.(note.text);
+  }, [note]);
 
   const showError = useCallback(error => {
     setSheet(error);
@@ -135,9 +153,11 @@ export default function ProofOfPersonhood({navigation}) {
   const verify = useCallback(async () => {
     setNote(null);
     setBusy(true);
+    const session = sessionOf();
     let result;
     try {
-      result = await launchSumsubSdk(ValuProvider.getSumsubSdkToken, {});
+      // Back while the token loads: the SDK screens do not open on the screen under this one.
+      result = await launchSumsubSdk(ValuProvider.getSumsubSdkToken, {}, {shouldLaunch: () => stillHere(session)});
     } catch (error) {
       if (!alive.current) return;
       setBusy(false);
@@ -161,7 +181,7 @@ export default function ProofOfPersonhood({navigation}) {
       const outcomeNote = noteOfOutcome(result);
       setNote(outcomeNote ? {...outcomeNote, step: STEP.VERIFY} : null);
     }
-  }, [reload, showError]);
+  }, [reload, sessionOf, showError, stillHere]);
 
   const getProof = useCallback(async () => {
     setNote(null);
@@ -170,26 +190,34 @@ export default function ProofOfPersonhood({navigation}) {
       return;
     }
     setBusy(true);
+    const session = sessionOf();
     if (progress.step !== STEP.PROOF) {
       const fresh = await reload({quiet: true});
       if (!alive.current) return;
-      if (fresh?.step !== STEP.PROOF) {
+      if (!fresh) {
         setBusy(false);
-        if (fresh?.step !== STEP.DONE) setNote({text: COPY.proofNotReady, step: STEP.PROOF});
+        showError({title: COPY.proofError, body: COPY.proofErrorBody, retry: 'proof'});
+        return;
+      }
+      if (fresh.step !== STEP.PROOF) {
+        setBusy(false);
+        if (fresh.step !== STEP.DONE) setNote({text: COPY.proofNotReady, step: STEP.PROOF});
         return;
       }
     }
     try {
       // The same call as the old page: the reply is the credential offer deeplink.
       const reply = await ValuProvider.getValuAttestationStatus();
-      if (!reply || reply.success === false || !reply.data) throw new Error('offer');
+      if (!reply || reply.success === false || !isOfferDeeplink(reply.data)) throw new Error('offer');
+      // The user left, or another account or session is open now: the offer is not opened.
+      if (!stillHere(session)) return;
       updateDeeplinkUrl(reply.data);
     } catch (e) {
       if (alive.current) showError({title: COPY.proofError, body: COPY.proofErrorBody, retry: 'proof'});
     } finally {
       if (alive.current) setBusy(false);
     }
-  }, [hasPendingId, progress.step, reload, showError]);
+  }, [hasPendingId, progress.step, reload, sessionOf, showError, stillHere]);
 
   // The sheet closes first; the next step runs once it is gone (iOS drops a screen presented
   // while a sheet is still leaving, and the SDK presents its own screen).
