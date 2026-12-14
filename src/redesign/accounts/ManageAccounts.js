@@ -19,7 +19,7 @@ import {setAccountOrder} from '../../utils/asyncStore/authDataStorage';
 import {BACK_SIZE, HeaderButton, TopBar, useTopBarTop} from '../components/Layout';
 import Icon from '../components/Icon';
 import {colors, type} from '../theme/tokens';
-import {AccountRow, AccountTile} from './AccountUi';
+import {AccountRow, ProfileIcon, ProfilePhoto} from './AccountUi';
 import {moveAccount, movedText} from './accountList';
 import {useAccountRows, useAccounts} from './AccountsContext';
 import {RIPPLE_ICON, pressedStyle} from '../components/press';
@@ -102,14 +102,15 @@ function DraggableRow({row, index, count, step, dragFrom, dragTo, onDrop, onMove
   return (
     <Animated.View style={[styles.slot, style]} onLayout={e => onHeight(row.accountHash, e.nativeEvent.layout.height)}>
       <AccountRow
-        row={row}
-        leading={<AccountTile initial={row.initial} size={40} />}
+        row={{...row, line: row.valuId}}
+        leading={<ProfilePhoto size={40} />}
         showBackup={false}
         style={styles.row}
         trailingControls
         testID={`manage-row-${row.name}`}
         trailing={
           <View style={styles.trailing}>
+            <ProfileIcon icon={row.icon} size={32} />
             {reordering ? (
               <>
                 <MoveButton up name={row.name} disabled={index === 0} onPress={() => onMove(index, index - 1)} testID={`manage-up-${row.name}`} />
@@ -271,7 +272,7 @@ const styles = StyleSheet.create({
   row: {backgroundColor: 'transparent', borderWidth: 0, borderRadius: 0, paddingVertical: 16, paddingLeft: 8, paddingRight: 8, gap: 12},
   plusDisc: {width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surfaceRaised, alignItems: 'center', justifyContent: 'center'},
   error: {color: colors.error, textAlign: 'center', paddingBottom: 16},
-  trailing: {flexDirection: 'row', alignItems: 'center'},
+  trailing: {flexDirection: 'row', alignItems: 'center', gap: 4},
   move: {width: MOVE, height: MOVE, alignItems: 'center', justifyContent: 'center'},
   moveOff: {opacity: 0.4},
   movePressed: {opacity: 0.6},
