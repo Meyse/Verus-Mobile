@@ -5,6 +5,9 @@ import { Platform } from 'react-native'
 import { VALU_URL } from '../constants/constants';
 import { randomBytes } from '../crypto/randomBytes';
 
+// Shown when a call still fails with a sign-in code after the one wallet login and retry
+const WALLET_LOGIN_FAILED_MESSAGE = "Valu could not confirm your wallet sign-in. Please try again later.";
+
 // Turns an axios error into a user-facing message. The server's own message is shown for
 // 4xx responses; 500s carry generic text by design, so they are not parsed.
 const parseError = (error) => {
@@ -14,6 +17,7 @@ const parseError = (error) => {
   if (status === 429) return "Too many requests to the Valu server. Please wait a moment and try again.";
   if (status === 503) return "The Valu service is temporarily unavailable. Please try again later.";
   if (status >= 500) return "The Valu server could not complete the request. Please try again later.";
+  if (WALLET_LOGIN_CODES.includes(data?.code)) return WALLET_LOGIN_FAILED_MESSAGE;
   if (data && typeof data === 'object') {
     return data.error || data.message || error.toString();
   }
@@ -37,6 +41,7 @@ export const VALU_EVM_NETWORK_HEADER = "x-valu-evm-network";
 // 401 codes from the server's request signer (see docs/audit_api_va_mobile.md, section 4)
 export const VALU_AUTH_CODES = Object.freeze({
   UPGRADE_REQUIRED: 'AUTH_UPGRADE_REQUIRED',
+  V2_REQUIRED: 'AUTH_V2_REQUIRED',
   TIMESTAMP_REQUIRED: 'AUTH_TIMESTAMP_REQUIRED',
   STALE: 'AUTH_STALE',
   NONCE_INVALID: 'AUTH_NONCE_INVALID',
@@ -45,9 +50,21 @@ export const VALU_AUTH_CODES = Object.freeze({
   MISSING: 'AUTH_MISSING',
   CHALLENGE_INVALID: 'CHALLENGE_INVALID',
   NETWORK_MISMATCH: 'NETWORK_MISMATCH',
+  NETWORK_UNBOUND: 'NETWORK_UNBOUND',
+  ACCOUNT_CHANGED: 'ACCOUNT_CHANGED',
   LEGACY_AUTH_DISABLED: 'LEGACY_AUTH_DISABLED',
   RATE_LIMITED: 'RATE_LIMITED',
 });
+
+// Codes whose recovery is one fresh wallet login, then the call once more. A fresh login also
+// binds an unbound account to its network on the server.
+const WALLET_LOGIN_CODES = Object.freeze([
+  VALU_AUTH_CODES.UPGRADE_REQUIRED,
+  VALU_AUTH_CODES.V2_REQUIRED,
+  VALU_AUTH_CODES.NETWORK_MISMATCH,
+  VALU_AUTH_CODES.NETWORK_UNBOUND,
+  VALU_AUTH_CODES.ACCOUNT_CHANGED,
+]);
 
 // Server time minus device time, in seconds. Learned from AUTH_STALE responses.
 let clockOffsetSeconds = 0;
@@ -217,6 +234,7 @@ class ValuService {
           retry = true;
           break;
         case VALU_AUTH_CODES.UPGRADE_REQUIRED:
+        case VALU_AUTH_CODES.V2_REQUIRED:
         case VALU_AUTH_CODES.INVALID:
           // Stored credentials are stale or were never upgraded: run the wallet login again
           await this.auth.onCredentialsRejected(network, code);
@@ -226,8 +244,13 @@ class ValuService {
           // AUTH_TIMESTAMP_REQUIRED / AUTH_NONCE_INVALID / AUTH_MISSING are signer bugs
           console.warn(`Valu API rejected a signed request: ${code || 'unknown'}`);
       }
-    } else if (response.status === 409 && code === VALU_AUTH_CODES.NETWORK_MISMATCH) {
-      // The stored key belongs to the other network; get credentials for this one
+    } else if (response.status === 409 && [
+      VALU_AUTH_CODES.NETWORK_MISMATCH,
+      VALU_AUTH_CODES.NETWORK_UNBOUND,
+      VALU_AUTH_CODES.ACCOUNT_CHANGED,
+    ].includes(code)) {
+      // NETWORK_MISMATCH / NETWORK_UNBOUND / ACCOUNT_CHANGED: the stored key does not fit this
+      // network or account; a fresh wallet login gets (and binds) credentials for this one
       await this.auth.onCredentialsRejected(network, code);
       retry = true;
     } else if (response.status === 410 && code === VALU_AUTH_CODES.LEGACY_AUTH_DISABLED) {
