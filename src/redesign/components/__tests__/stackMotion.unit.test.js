@@ -44,6 +44,7 @@ describe('forFadeScaleAndroid', () => {
   it('takes about 220 ms and nothing with reduced motion', () => {
     expect(androidPageOptions(false).transitionSpec).toEqual({open: PAGE_OPEN, close: PAGE_CLOSE});
     expect(PAGE_OPEN.config.duration).toBe(220);
+    expect(PAGE_CLOSE.config.duration).toBe(200);
     expect(androidPageOptions(true).transitionSpec.open.config.duration).toBe(0);
     expect(androidPageOptions(true).transitionSpec.close.config.duration).toBe(0);
   });
