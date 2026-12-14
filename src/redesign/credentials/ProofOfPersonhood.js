@@ -278,6 +278,7 @@ export default function ProofOfPersonhood({navigation}) {
     <>
       <StepScreen
         onBack={() => navigation.goBack()}
+        pageTitle="Proof of Personhood"
         done={steps.done}
         next={steps.next}
         icon={phase === 'ready' ? ICONS[step] : null}
