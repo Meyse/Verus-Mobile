@@ -23,11 +23,11 @@
 
 const colour = (hex) => ({light: hex, dark: hex});
 
-// Contrast question q0133: Max decides #8F8F8F / #848484.
-// contentWeak #737373 on #292929 is 3.07:1 and fieldPlaceholder #777777 on #1C1C1C is 3.8:1;
-// small text needs 4.5:1 (.claude/skills/accessibility/SKILL.md rule 1). Change one line each.
-const CONTENT_WEAK = '#737373FF';
-const FIELD_PLACEHOLDER = '#777777FF'; // white at 40 % on the field fill #1C1C1C
+// Max, 2026-12-14: lighter greys so they pass 4.5:1 (contrast question q0133; small text needs
+// 4.5:1, .claude/skills/accessibility/SKILL.md rule 1). Before: #737373 on #292929 (3.07:1) and
+// #777777 on the field fill #1C1C1C (3.8:1).
+const CONTENT_WEAK = '#8F8F8FFF'; // 4.5:1 on #292929
+const FIELD_PLACEHOLDER = '#848484FF'; // 4.5:1 on the field fill #1C1C1C
 
 // The SDK draws links and info text in this colour (token androidActive, 6.7:1 on #292929).
 const LINK = '#6DB4FFFF';
