@@ -25,6 +25,7 @@ export default function CopyButton({value, label, testID}) {
       accessibilityRole="button"
       accessibilityLabel={copied ? `Copied ${label}` : `Copy ${label}`}
       testID={testID}
+      hitSlop={2}
       android_ripple={RIPPLE}
       style={({pressed}) => [rippleClip, styles.button, pressedStyle(pressed, styles.pressed)]}>
       <SvgXml xml={copied ? COPIED_ICON : COPY_ICON} width={20} height={20} />

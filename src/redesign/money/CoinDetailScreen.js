@@ -4,13 +4,14 @@
 // sheet for this coin; the others are not tappable yet), and the coin's transactions. A row opens
 // the transaction's details (TxSheet.js).
 import React, {useRef, useState} from 'react';
-import {FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {FlatList, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text, stackStyles, useStacked} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';
 import {formatCrypto} from '../logic/balances';
 import {colors, fonts, type} from '../theme/tokens';
-import {ActionRow, BalanceBlock, BarChart, CoinAvatar, MoneyIcon, RangeRow, chartWidth} from './parts';
+import {ActionRow, BalanceBlock, BarChart, useChartPoint, CoinAvatar, MoneyIcon, RangeRow, chartWidth} from './parts';
 import {fiatText, flatSeries, fundedPlaces, sampleSeries, scrubLabel, txTime} from './moneyLogic';
 import {useSampleChart} from './moneyPreview';
 import {useCoinDetail} from './useMoneyData';
@@ -77,6 +78,29 @@ function TxRow({tx, detail, first, last, onPress}) {
   const icon = incoming ? 'txIn' : tx.kind === 'self' ? 'txFee' : 'txOut';
   const time = txTime(tx.timestamp);
   const amount = detail.showBalance ? `${tx.sign}${formatCrypto(tx.amount)} ${tx.ticker ?? detail.ticker}` : '***';
+  // Large system text: the amount under the title, so neither column is too narrow for a word.
+  // The default size keeps the three parts side by side in the row (as before).
+  const stacked = useStacked();
+  const mid = (
+    <View style={[styles.txMid, stacked && stackStyles.part]}>
+      <Text style={[type.label, styles.white]} numberOfLines={1}>
+        {tx.title}
+      </Text>
+      {time ? <Text style={[styles.small, styles.quiet]}>{time}</Text> : null}
+    </View>
+  );
+  const right = (
+    <View style={[styles.txRight, stacked && [stackStyles.part, stackStyles.start]]}>
+      <Text style={[styles.smallStrong, {color: incoming ? colors.successSoft : colors.text}]} numberOfLines={1}>
+        {amount}
+      </Text>
+      {tx.pending ? (
+        <Text style={[styles.smallStrong, {color: colors.highlight}]}>Pending</Text>
+      ) : otherCurrency ? null : (
+        <Text style={[styles.small, styles.quiet]}>{detail.showBalance ? fiatText(detail.symbol, fiat) : '***'}</Text>
+      )}
+    </View>
+  );
   return (
     <Pressable
       onPress={onPress}
@@ -90,22 +114,17 @@ function TxRow({tx, detail, first, last, onPress}) {
         <View style={styles.txIcon}>
           <MoneyIcon name={icon} />
         </View>
-        <View style={styles.txMid}>
-          <Text style={[type.label, styles.white]} numberOfLines={1}>
-            {tx.title}
-          </Text>
-          {time ? <Text style={[styles.small, styles.quiet]}>{time}</Text> : null}
-        </View>
-        <View style={styles.txRight}>
-          <Text style={[styles.smallStrong, {color: incoming ? colors.successSoft : colors.text}]} numberOfLines={1}>
-            {amount}
-          </Text>
-          {tx.pending ? (
-            <Text style={[styles.smallStrong, {color: colors.highlight}]}>Pending</Text>
-          ) : otherCurrency ? null : (
-            <Text style={[styles.small, styles.quiet]}>{detail.showBalance ? fiatText(detail.symbol, fiat) : '***'}</Text>
-          )}
-        </View>
+        {stacked ? (
+          <View style={[styles.txPair, styles.txPairStacked]}>
+            {mid}
+            {right}
+          </View>
+        ) : (
+          <>
+            {mid}
+            {right}
+          </>
+        )}
       </View>
     </Pressable>
   );
@@ -138,7 +157,7 @@ export default function CoinDetailScreen({navigation, route}) {
   const detail = useCoinDetail(route.params?.coinId);
   const sample = useSampleChart();
   const [range, setRange] = useState('1D');
-  const [scrub, setScrub] = useState(null);
+  const point = useChartPoint(range, navigation);
   const [placesOpen, setPlacesOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   // The open transaction: its row at the press, and whether its sheet shows. The row stays while
@@ -161,8 +180,8 @@ export default function CoinDetailScreen({navigation, route}) {
   const hasValue = fiatTotal != null && fiatTotal.isGreaterThan(0);
   // Mockup: a coin with no value draws the flat chart, also in the sample preview.
   const series = sample && showBalance && hasValue ? sampleSeries(range, fiatTotal.toNumber()) : flatSeries();
+  const scrub = point.shown >= 0 && series.values ? {label: scrubLabel(range, point.shown), value: series.values[point.shown]} : null;
   const amount = !showBalance ? '***' : scrub ? fiatText(detail.symbol, scrub.value) : fiatText(detail.symbol, fiatTotal);
-  const onScrub = (i, value) => setScrub(i < 0 ? null : {label: scrubLabel(range, i), value});
   const actions = ['receive', 'transfer', 'convert', ...(SELLS.has(detail.ticker) ? ['sell'] : [])];
   const pending = showBalance && detail.pending?.isGreaterThan(0) ? detail.pending : null;
   // The newest data of the open transaction (a pending one confirms while the sheet shows).
@@ -196,6 +215,7 @@ export default function CoinDetailScreen({navigation, route}) {
                 trailing={null}
                 amount={amount}
                 scrubLabel={scrub?.label}
+                step={scrub ? point.step : undefined}
                 style={styles.header}
                 testID="money-coin-total"
               />
@@ -205,6 +225,7 @@ export default function CoinDetailScreen({navigation, route}) {
                 </Text>
                 {places.length > 0 && showBalance ? (
                   <Pressable
+                    hitSlop={8}
                     onPress={() => setPlacesOpen(true)}
                     accessibilityRole="button"
                     testID="money-coin-places"
@@ -226,7 +247,16 @@ export default function CoinDetailScreen({navigation, route}) {
                 ) : null}
               </View>
               <View style={styles.chart}>
-                <BarChart series={series} width={chartWidth(width)} onScrub={onScrub} label="Value over time" testID="money-coin-chart" />
+                <BarChart
+                  series={series}
+                  width={chartWidth(width)}
+                  onScrub={point.onScrub}
+                  pin={point.pin}
+                  onPin={point.setPin}
+                  label="Value over time"
+                  describe={(i, value) => `${scrubLabel(range, i)}, ${fiatText(detail.symbol, value)}`}
+                  testID="money-coin-chart"
+                />
               </View>
               <View style={styles.ranges}>
                 <RangeRow value={range} onChange={setRange} testID="money-coin-range" />
@@ -248,7 +278,7 @@ export default function CoinDetailScreen({navigation, route}) {
             paddingHorizontal: 20,
           }}
           showsVerticalScrollIndicator={false}
-          scrollEnabled={!scrub}
+          scrollEnabled={!point.dragging}
         />
         <TopBar onBack={() => navigation.goBack()} />
         <PlacesSheet visible={placesOpen} onClose={() => setPlacesOpen(false)} detail={detail} places={places} />
@@ -286,6 +316,9 @@ const styles = StyleSheet.create({
   tx: {flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 14},
   divider: {borderBottomWidth: 1, borderBottomColor: colors.borderSubtle},
   txIcon: {width: 40, height: 40, borderRadius: 20, backgroundColor: colors.fillIconButton, alignItems: 'center', justifyContent: 'center'},
+  // Large text: the title above the amount, next to the icon.
+  txPair: {flex: 1, minWidth: 0},
+  txPairStacked: {flexDirection: 'column', alignItems: 'flex-start', gap: 4},
   txMid: {flex: 1, minWidth: 0},
   txRight: {alignItems: 'flex-end', flexShrink: 1, maxWidth: '50%'},
   empty: {alignItems: 'center', gap: 12, paddingVertical: 36, paddingHorizontal: 16},

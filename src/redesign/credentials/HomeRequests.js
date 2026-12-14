@@ -1,8 +1,9 @@
 // Home parts of the credential flows (Figma "Home"): the open requests of this session as cards
 // (issuer, what it is, time, Dismiss and See more), the "Requests & Credentials" empty state, and
 // the activity rows of accepted credentials and passes.
-import React from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import React, {useState} from 'react';
+import {Image, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {SvgXml} from 'react-native-svg';
 import ValuButton from '../components/ValuButton';
 import {colors, radius, type} from '../theme/tokens';
@@ -12,14 +13,36 @@ import {useStoredCredentials} from './useStoredCredentials';
 import {cardTextColour, NEUTRAL_CARD_COLOUR} from './credentialFormat';
 import {HOME_SVG} from '../home/homeArt';
 
+// The two buttons are 40 high (design): 4 above and below reach 48 (accessibility rule 4). Not to
+// the sides: the buttons are 8 apart.
+const BUTTON_SLOP = {top: 4, bottom: 4};
+
 const KIND_TAG = {offer: 'Credential', pass: 'Pass', credential: 'Credential', share: 'Request'};
 
-// 40 x 40 tile in the card colour with the logo text (activity avatar, request card); dark or light
-// text, whichever reads better on that colour.
-export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo}) {
+// 40 x 40 tile in the card colour with the issuer mark (Figma Home "Activity") or else the logo
+// text; dark or light, whichever reads better on that colour.
+export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo, logoImage, title}) {
+  const ink = cardTextColour(colour);
+  // An image the system cannot decode (for example a truncated PNG) shows the logo text, as the card does.
+  // The state names the failed source, so a reused tile with a new source tries the new image.
+  const uri = logoImage ? `data:${logoImage.mimetype};base64,${logoImage.base64}` : null;
+  const [brokenUri, setBrokenUri] = useState(null);
+  const broken = brokenUri === uri;
   return (
     <View style={[styles.tile, {backgroundColor: colour}]}>
-      <Text style={[type.labelSmall, {color: cardTextColour(colour)}]}>{logo || ''}</Text>
+      {logoImage && !broken ? (
+        // Decorative: the row title names the card.
+        <Image
+          source={{uri}}
+          style={[styles.tileImage, logoImage.transparent && {tintColor: ink}]}
+          onError={() => setBrokenUri(uri)}
+          accessibilityIgnoresInvertColors
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+        />
+      ) : (
+        <Text style={[type.labelSmall, {color: ink}]}>{logo || (title || '').charAt(0).toUpperCase()}</Text>
+      )}
     </View>
   );
 }
@@ -53,8 +76,8 @@ function RequestCard({item, onOpen}) {
         </View>
       </View>
       <View style={styles.buttons}>
-        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} testID="home-request-dismiss" />
-        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} testID="home-request-open" />
+        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-dismiss" />
+        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-open" />
       </View>
     </View>
   );
@@ -110,7 +133,10 @@ export function useCredentialActivity() {
       at: i.receivedAt,
       title: i.card.name,
       body: i.card.kind === 'pass' ? 'Pass Accepted' : 'You accepted a credential',
-      tile: {colour: i.card.colour, logo: i.card.logo},
+      // Data that fails its integrity check is not issuer-branded: the neutral tile, no issuer colour or logo image.
+      tile: i.verified
+        ? {colour: i.card.colour, logo: i.card.logo, logoImage: i.card.logoImage, title: i.card.name}
+        : {logo: (i.card.name || '').charAt(0).toUpperCase()},
     }))
     .concat(sharedRows);
   // count: every stored item, also one without a time (it has no activity row but is real content), and each Shared row.
@@ -123,13 +149,14 @@ const styles = StyleSheet.create({
   muted: {color: colors.textSecondary},
   center: {textAlign: 'center'},
   tile: {width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center'},
+  tileImage: {width: 28, height: 28, resizeMode: 'contain'},
   list: {paddingHorizontal: 16, gap: 12, marginTop: 24},
   card: {padding: 16, gap: 20, borderRadius: radius.lg, backgroundColor: colors.surfaceCard, borderWidth: 1, borderColor: colors.border},
   cardRow: {flexDirection: 'row', gap: 12},
   cardText: {flex: 1, gap: 2},
   titleRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
   buttons: {flexDirection: 'row', gap: 8},
-  button: {flex: 1, height: 40, borderRadius: 20},
+  button: {flex: 1, minHeight: 40, borderRadius: 20},
   // Figma Home 2078:34913: header bottom at 111, "Activity" at 486, with 32 above it in HomeScreen.
   area: {minHeight: 343},
   // Icon at top 221 (110 under the header), text column 323 wide on 393.

@@ -4,7 +4,8 @@
 // the sheet lists every field that leaves the wallet (from the same function that builds the
 // response), the answering ID, and where the response goes.
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ActivityIndicator, Image, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Image, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import Sheet from '../components/Sheet';
 import {NATIVE_SHEET} from '../components/nativeSheet';
 import Icon from '../components/Icon';
@@ -145,7 +146,7 @@ function BinaryRow({label, bytes, mimetype}) {
     return (
       <View style={styles.dataRowStacked} testID="share-binary-image">
         <Text style={[type.body, styles.muted]}>{label}</Text>
-        <Image source={{uri: `data:${mimetype};base64,${bytes.toString('base64')}`}} style={styles.binaryImage} accessibilityLabel={label} onError={() => setBroken(true)} />
+        <Image source={{uri: `data:${mimetype};base64,${bytes.toString('base64')}`}} style={styles.binaryImage} accessibilityIgnoresInvertColors accessibilityLabel={label} onError={() => setBroken(true)} />
         <Text style={[type.caption, styles.muted]}>{`${mimetype}, ${size}`}</Text>
         {location ? (
           <Text style={[type.caption, styles.muted]} testID="share-photo-location">

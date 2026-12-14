@@ -2,7 +2,8 @@
 // cards from the encrypted attestation store. Every card but the last of a stack shows only its
 // header; the newest is the open front card. A tap opens the detail. Expired cards carry the EXPIRED mark.
 import React from 'react';
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import ValuButton from '../components/ValuButton';
 import {colors, type} from '../theme/tokens';
@@ -23,7 +24,7 @@ function Stack({items, onOpen, testID}) {
             accessibilityLabel={`${item.card.name}${!item.verified ? ', not verified' : item.expired ? ', expired' : ''}`}
             accessibilityHint="Opens the card"
             style={({pressed}) => [i > 0 && styles.overlap, pressed && styles.pressed]}>
-            <CredentialCard card={item.card} variant={last ? 'front' : 'strip'} expired={item.expired} notVerified={!item.verified} testID={`credential-${item.id.slice(0, 8)}`} />
+            <CredentialCard card={item.card} variant={last ? 'front' : 'strip'} corner={last ? 'info' : null} expired={item.expired} notVerified={!item.verified} testID={`credential-${item.id.slice(0, 8)}`} />
           </Pressable>
         );
       })}

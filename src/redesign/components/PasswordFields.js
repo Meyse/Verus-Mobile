@@ -1,7 +1,8 @@
 // The password field and the four-level strength meter (Paper "Strength meter", p-6-0). Shared by
 // onboarding Create password (Create 03) and the cloud backup password (Backup iCloud 05).
 import React, {useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from './Text';
 import {useRevealOnFocus} from './Layout';
 import Icon from './Icon';
 import {colors, type} from '../theme/tokens';
@@ -77,7 +78,7 @@ export function PasswordField({label, value, onChangeText, error, inputRef, onSu
         />
         <Pressable
           onPress={() => setVisible(v => !v)}
-          hitSlop={12}
+          hitSlop={14}
           android_ripple={RIPPLE_ICON}
           accessibilityRole="button"
           accessibilityLabel={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}>
@@ -95,14 +96,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 16,
+    minHeight: 52,
     paddingLeft: 20,
     paddingRight: 16,
     borderRadius: 30,
     borderWidth: 1,
     backgroundColor: '#0000000F',
   },
-  input: {flex: 1, color: colors.text, padding: 0, lineHeight: 18, height: 18},
+  // The input fills the field (52 high, grows with the system text size), so a tap anywhere on the
+  // pill focuses it and large text is not cut (accessibility rules 4 and 6).
+  input: {flex: 1, alignSelf: 'stretch', minHeight: 50, color: colors.text, padding: 0, lineHeight: 18},
   bullets: {letterSpacing: 1.9},
   meter: {flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4, paddingTop: 8},
   segments: {flex: 1, flexDirection: 'row', gap: 4},

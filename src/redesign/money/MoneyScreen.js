@@ -2,7 +2,8 @@
 // Total Balance, "See details", and the four cards Receive, Transfer, Buy, Sell. The cards keep the
 // Figma texts. Receive opens the Receive sheet (asset first); the others do nothing yet (Max).
 import React, {useRef, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
 import {TAB_BAR_CLEARANCE, TAB_BAR_IN_LAYOUT} from '../home/tabBarMetrics';

@@ -1,7 +1,8 @@
 // Settings of the new Home (not in Paper; same language as Home). Two rows for this build:
 // lock the wallet (as the old Settings "Sign out") and go back to the old wallet UI.
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useDispatch} from 'react-redux';
 import {signOut, setSuppressUnlockAutoBiometrics} from '../../actions/actionCreators';
 import {clearActiveAccountLifecycles} from '../../actions/actionDispatchers';

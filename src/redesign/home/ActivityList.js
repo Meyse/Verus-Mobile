@@ -1,7 +1,8 @@
 // The Activity card (Figma "Screens V3", Home 2078:34913): rows in one card, a line under the text
 // of each row, and "See all" at the bottom. Home shows the newest rows; the Activity page shows all.
 import React from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {SvgXml} from 'react-native-svg';
 import {Canvas, Circle, SweepGradient, vec} from '@shopify/react-native-skia';
 import Icon from '../components/Icon';

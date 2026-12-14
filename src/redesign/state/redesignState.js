@@ -1,5 +1,5 @@
 // The redesign switch and the small UI state the redesigned shell needs.
-// The switch is a UI preference only. It never touches profiles, keys or passwords.
+// The switch is a UI preference only, for one session. It never touches profiles, keys or passwords.
 import {useSyncExternalStore} from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -26,22 +26,18 @@ const subscribe = listener => {
   return () => listeners.delete(listener);
 };
 
+// The app always starts in the new UI (Max, 2026-12-14). A choice for the old UI holds only until
+// the app closes: it is not stored. A value stored by an earlier build is removed.
 export const loadRedesignFlag = async () => {
   try {
-    const stored = await AsyncStorage.getItem(STORAGE_KEY);
-    if (stored === 'true' || stored === 'false') setState({enabled: stored === 'true'});
+    await AsyncStorage.removeItem(STORAGE_KEY);
   } catch (e) {
-    // Keep the default when storage cannot be read.
+    // Nothing to do: the stored value is not read.
   }
 };
 
 export const setRedesignEnabled = async enabled => {
   setState({enabled});
-  try {
-    await AsyncStorage.setItem(STORAGE_KEY, enabled ? 'true' : 'false');
-  } catch (e) {
-    // The switch still applies for this session.
-  }
 };
 
 export const setHoldOnboarding = holdOnboarding => setState({holdOnboarding});

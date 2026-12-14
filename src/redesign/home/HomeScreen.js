@@ -4,7 +4,8 @@
 // Backup (Paper p-5-0): the first funds open a sheet one time; after "Later" a card stays on top
 // of Home until the backup is done. Neither blocks the wallet.
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Image, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useDispatch, useSelector, useStore} from 'react-redux';
@@ -190,7 +191,7 @@ export default function HomeScreen({navigation}) {
     <BackdropSourceContext.Provider value={root}>
     <View ref={root} collapsable={false} style={styles.root}>
       {/* Figma Home: the hexagon pattern stays behind the top of the screen, also behind the status bar. */}
-      <Image source={HEX_BACKGROUND.source} style={styles.hex} resizeMode="cover" accessible={false} />
+      <Image source={HEX_BACKGROUND.source} style={styles.hex} resizeMode="cover" accessible={false} accessibilityIgnoresInvertColors />
       {/* The scroll area starts under the status bar, so the balance never scrolls under the clock. */}
       <ScrollView
         style={{marginTop: insets.top}}
@@ -228,6 +229,7 @@ export default function HomeScreen({navigation}) {
         {showBalances ? (
           <View style={styles.balance} testID="home-balance">
             <Text style={[type.labelSmall, styles.text]}>Total Balance</Text>
+            {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
             <Text style={[type.display, styles.text]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
               {!showBalance ? (
                 '***'
@@ -251,7 +253,7 @@ export default function HomeScreen({navigation}) {
                     <Text style={[type.label, styles.text]} numberOfLines={1}>
                       {look.name}
                     </Text>
-                    <Text style={[type.caption, {color: colors.textSecondary, opacity: crypto.isZero() ? 0.4 : 1}]}>
+                    <Text style={[type.caption, {color: colors.textSecondary, opacity: crypto.isZero() ? 0.53 : 1}]}>
                       {showBalance ? `${known ? formatCrypto(crypto) : '—'} ${look.ticker}` : '***'}
                     </Text>
                   </View>

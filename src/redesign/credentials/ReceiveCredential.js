@@ -3,7 +3,8 @@
 // Accept. A refused offer shows why and has only Close. Accept stores it in the encrypted
 // attestation store of the open account.
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSelector} from 'react-redux';
 import ValuButton from '../components/ValuButton';
 import {colors, fonts, radius, type} from '../theme/tokens';
@@ -250,14 +251,19 @@ export default function ReceiveCredential({navigation, route}) {
       ) : null}
       {state.saveError ? <Text style={[type.body, {color: colors.error}]}>{state.saveError}</Text> : null}
       {card ? (
+        // The whole card is the one control; its info or close sign (Figma) shows that. Its name is
+        // the card's own text, so the full card reads every field.
         <Pressable
           onPress={() => setFull(f => !f)}
           accessibilityRole="button"
-          accessibilityHint={full ? 'Shows the card front' : 'Shows every field'}>
+          accessibilityState={{expanded: full}}
+          accessibilityHint={full ? 'Shows the card front' : 'Shows every field'}
+          testID="receive-card-toggle">
           {/* A refused card keeps full contrast (no fade) and carries a mark: EXPIRED, or NOT VALID (not when it could not be checked). */}
           <CredentialCard
             card={card}
             variant={full ? 'full' : 'front'}
+            corner={full ? 'close' : 'info'}
             expired={state.problem === OFFER_PROBLEM.expired || state.problem === OFFER_PROBLEM.badExpiry}
             notValid={refused && !RETRYABLE.has(state.problem)}
             testID="receive-card"

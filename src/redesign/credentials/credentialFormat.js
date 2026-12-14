@@ -2,8 +2,8 @@
 // about what makes a pass, and how a card looks (colour, logo, photo, dates), is read here only.
 // The test tool defines the same keys: ~/dev/credential-lab/src/pass-format.ts and visuals.ts.
 //  - A pass is a credential with a signed `pass.kind` leaf. Everything else is a credential.
-//  - Card colour, logo text, photo, issue and expiry dates are signed leaves. Without them the card
-//    gets a neutral default.
+//  - Card colour, logo text, logo image, photo, issue and expiry dates are signed leaves. Without
+//    them the card gets a neutral default.
 //  - Leaves: the nested shape (vdxfdata DataDescriptor with label, mimetype, objectdata) first,
 //    the flat shape ({label, objectdata}) as the old code reads it.
 //  - The issuer shown is never read from the leaves: it is the identity whose signature the wallet
@@ -27,6 +27,8 @@ export const DERIVED_KEYS = {
   passKind: 'iDTZUXv3dpJMVPuuZ9dp5uixUSeLrzxkY9',
   cardColour: 'iAbuH3xyPkxu5jn1VbVdy83ZYQhD3RboNE',
   issuerLogo: 'iJfEpQS2WbSAmJ3JzGwznV8c66Yyuz1yJH',
+  // "visual.issuerlogoimage" (credential-lab src/logos.ts): a 96 x 96 PNG, a white mark on transparent.
+  issuerLogoImage: 'iLNTBi8h6Zr97hK7hSfP53iysUxCYhMpib',
   photo: 'i4tzv15EGw5pafsuFZdRMyYQ7R8jMneVcL',
 };
 
@@ -146,13 +148,47 @@ export const parseLeafDate = value => {
 export const isExpired = (card, now = new Date()) =>
   card.expiryUnreadable === true || (card.expiryDate != null && card.expiryDate.getTime() < now.getTime());
 
+// Issuer logo image. The card shows it only when all of these hold, else it shows the logo text:
+//  - the leaf has the nested shape, so its key and mimetype are inside the signed bytes;
+//  - the mimetype is image/png or image/jpeg, and the bytes start with the signature of that type;
+//  - the bytes are at most LOGO_IMAGE_MAX_BYTES (the test tool's own limit).
+// The card draws the mark in its text colour, so a white mark also reads on a pale card.
+export const LOGO_IMAGE_MAX_BYTES = 4096;
+const IMAGE_SIGNATURES = {
+  'image/png': Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  'image/jpeg': Buffer.from([0xff, 0xd8, 0xff]),
+};
+export function readLogoImage(leaves) {
+  const leaf = leaves.find(l => l.key === DERIVED_KEYS.issuerLogoImage);
+  if (!leaf || !leaf.labelSigned || !Buffer.isBuffer(leaf.bytes)) return null;
+  const magic =
+    typeof leaf.mimetype === 'string' && Object.prototype.hasOwnProperty.call(IMAGE_SIGNATURES, leaf.mimetype)
+      ? IMAGE_SIGNATURES[leaf.mimetype]
+      : null;
+  if (!magic || leaf.bytes.length > LOGO_IMAGE_MAX_BYTES || leaf.bytes.length <= magic.length) return null;
+  if (!leaf.bytes.subarray(0, magic.length).equals(magic)) return null;
+  return {mimetype: leaf.mimetype, base64: leaf.bytes.toString('base64'), transparent: hasAlpha(leaf.mimetype, leaf.bytes)};
+}
+
+// Only an image with transparency is drawn as a mark in the card text colour (tintColor recolours
+// every opaque pixel, so an opaque image would become a solid rectangle). JPEG has no alpha. A PNG
+// has it for IHDR colour type 4 (grey + alpha) and 6 (RGBA); any other type (grey, RGB, palette) or
+// an unreadable header counts as opaque.
+function hasAlpha(mimetype, bytes) {
+  if (mimetype !== 'image/png' || bytes.length < 26) return false;
+  if (bytes.toString('latin1', 12, 16) !== 'IHDR') return false;
+  const colourType = bytes[25];
+  return colourType === 4 || colourType === 6;
+}
+
 // Everything the wallet shows of one credential or pass, from its signed leaves.
 export function describeCredential(mmrDescriptor) {
   const leaves = readLeaves(mmrDescriptor);
   const text = key => leaves.find(l => l.key === key && typeof l.text === 'string')?.text;
+  // Any other image leaf counts as the photo, but never the logo image.
   const photoLeaf =
     leaves.find(l => l.key === DERIVED_KEYS.photo && l.bytes) ||
-    leaves.find(l => l.mimetype?.startsWith('image/') && l.bytes);
+    leaves.find(l => l.key !== DERIVED_KEYS.issuerLogoImage && l.mimetype?.startsWith('image/') && l.bytes);
   const colour = text(DERIVED_KEYS.cardColour);
   const fields = leaves
     .filter(l => !META_KEYS.has(l.key) && l !== photoLeaf && typeof l.text === 'string')
@@ -175,6 +211,7 @@ export function describeCredential(mmrDescriptor) {
     colour: isHexColour(colour) ? colour : NEUTRAL_CARD_COLOUR,
     hasVisuals: isHexColour(colour),
     logo: (text(DERIVED_KEYS.issuerLogo) || '').slice(0, 3) || null,
+    logoImage: readLogoImage(leaves),
     photo: photoLeaf ? {mimetype: photoLeaf.mimetype || 'image/png', base64: photoLeaf.bytes.toString('base64')} : null,
     issueDate: parseLeafDate(text(DERIVED_KEYS.issueDate)),
     expiryDate,
@@ -200,6 +237,7 @@ const META_LABELS = {
   [DERIVED_KEYS.passKind]: 'Pass type',
   [DERIVED_KEYS.cardColour]: 'Card colour',
   [DERIVED_KEYS.issuerLogo]: 'Logo text',
+  [DERIVED_KEYS.issuerLogoImage]: 'Logo image',
   [DERIVED_KEYS.photo]: 'Photo',
 };
 
@@ -294,3 +332,38 @@ export const cardTextColour = (colour, darkerShade) => {
   const worst = ink => Math.min(...stops.map(s => contrastRatio(ink, s)));
   return worst(CARD_TEXT_DARK) > worst(CARD_TEXT_LIGHT) ? CARD_TEXT_DARK : CARD_TEXT_LIGHT;
 };
+
+// Card surface (Figma 2078:31530): a diagonal gradient from the signed colour to a darker, cooler
+// shade (the Figma card goes from pink to violet). Text is dark or light, whichever reads better
+// on the colour. Every step is checked: the text keeps at least MIN_CARD_CONTRAST on the colour
+// and on the far end. When the full gradient breaks that, it gets weaker; a colour on which
+// neither text colour reads is first made a little darker or lighter.
+export const MIN_CARD_CONTRAST = 4.5;
+const GRADIENT_SAMPLES = 256; // one per possible 8-bit step along the gradient
+const COOL_DARK = '#2B2E5C';
+const COOL_LIGHT = '#8B88C8';
+const mix = (a, b, t) => {
+  const p = parseInt(a.slice(1), 16);
+  const q = parseInt(b.slice(1), 16);
+  const c = shift => Math.round(((p >> shift) & 255) * (1 - t) + ((q >> shift) & 255) * t);
+  return `#${[16, 8, 0].map(s => c(s).toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+};
+// A pale card can take a stronger gradient (Figma: pink to violet); a dark card stays close to its colour.
+const GRADIENT_STEPS = {dark: [0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1, 0], light: [0.5, 0.4, 0.3, 0.2, 0.1, 0]};
+
+export function cardPalette(colour) {
+  let start = isHexColour(colour) ? colour.toUpperCase() : NEUTRAL_CARD_COLOUR;
+  const darkInk = contrastRatio(CARD_TEXT_DARK, start) > contrastRatio(CARD_TEXT_LIGHT, start);
+  const ink = darkInk ? CARD_TEXT_DARK : CARD_TEXT_LIGHT;
+  const reads = c => contrastRatio(ink, c) >= MIN_CARD_CONTRAST;
+  // A middle colour on which neither text colour reads: move it away from the text colour.
+  for (let k = 0.05; !reads(start) && k <= 1; k += 0.05) start = mix(start, darkInk ? '#FFFFFF' : '#000000', k);
+  // The text must read along the whole gradient, not only at its two stops: the gradient renders in
+  // sRGB, the same space as mix(), so the points between the stops are sampled with it.
+  const readsAll = end => Array.from({length: GRADIENT_SAMPLES + 1}, (_, i) => mix(start, end, i / GRADIENT_SAMPLES)).every(reads);
+  const end =
+    GRADIENT_STEPS[darkInk ? 'dark' : 'light']
+      .map(t => mix(start, darkInk ? COOL_LIGHT : COOL_DARK, t))
+      .find(c => reads(c) && readsAll(c)) ?? start;
+  return {ink, start, end};
+}

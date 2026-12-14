@@ -6,7 +6,8 @@
 // opens the transaction in the block explorer of the chain (the phone's browser).
 // Addresses and ids are sensitive: nothing here logs them.
 import React from 'react';
-import {Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text, useStacked} from '../components/Text';
 import {explorers} from '../../utils/CoinData/CoinData';
 import {openUrl} from '../../utils/linking';
 import CopyButton from '../components/CopyButton';
@@ -47,6 +48,9 @@ function Row({label, value, copy, copyLabel, mono, testID}) {
 
 // tx: a row of coinTransactions (moneyLogic.js). detail: the coin detail (useCoinDetail).
 export default function TxSheet({visible, onClose, tx, detail}) {
+  // Large system text: the status under the title, the amount under its label (no column too
+  // narrow for a word; accessibility rule 6).
+  const stacked = useStacked();
   if (!tx) return null;
   const ticker = tx.ticker ?? detail.ticker;
   const hidden = !detail.showBalance;
@@ -78,7 +82,7 @@ export default function TxSheet({visible, onClose, tx, detail}) {
 
   return (
     <SheetFrame visible={visible} onClose={onClose} grabber fit cardStyle={styles.sheet} testID="money-tx-sheet">
-      <SheetDragArea style={styles.header}>
+      <SheetDragArea style={[styles.header, stacked && styles.stacked]}>
         <View style={styles.headerText}>
           <Text style={[type.titleSmall, styles.white]} accessibilityRole="header">
             Transaction
@@ -88,10 +92,10 @@ export default function TxSheet({visible, onClose, tx, detail}) {
         {tx.status ? <StatusBadge status={tx.status} /> : null}
       </SheetDragArea>
       <ScrollView style={styles.shrink} nestedScrollEnabled showsVerticalScrollIndicator={false}>
-        <View style={styles.amount}>
+        <View style={[styles.amount, stacked && styles.amountStacked]}>
           {priced ? <CoinAvatar coin={detail.coin} size={40} ringColor={colors.surface} /> : null}
-          <Text style={[type.body, styles.quiet, styles.amountLabel]}>{tx.label}</Text>
-          <View style={styles.amountRight}>
+          <Text style={[type.body, styles.quiet, !stacked && styles.amountLabel]}>{tx.label}</Text>
+          <View style={[styles.amountRight, stacked && styles.amountRightStacked]}>
             <Text style={[type.titleSmall, {color: incoming ? colors.successSoft : colors.text}]} testID="money-tx-sheet-amount">
               {hidden ? '***' : `${tx.sign}${formatCrypto(tx.amount)} ${ticker}`}
             </Text>
@@ -128,7 +132,11 @@ const styles = StyleSheet.create({
   sheet: {paddingTop: 8, paddingHorizontal: 20, paddingBottom: 24},
   header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, paddingBottom: 20},
   headerText: {flexShrink: 1, gap: 2},
-  badge: {flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingLeft: 10, paddingRight: 12, borderRadius: 15},
+  stacked: {flexDirection: 'column', alignItems: 'flex-start', justifyContent: 'flex-start'},
+  amountStacked: {flexDirection: 'column', alignItems: 'flex-start'},
+  amountRightStacked: {alignItems: 'flex-start'},
+  // minHeight: the badge grows with the system text size (accessibility rule 6).
+  badge: {flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingVertical: 4, paddingLeft: 10, paddingRight: 12, borderRadius: 15},
   amount: {
     flexDirection: 'row',
     alignItems: 'center',

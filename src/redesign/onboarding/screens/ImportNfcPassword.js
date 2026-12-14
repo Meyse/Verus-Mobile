@@ -2,7 +2,8 @@
 // opens it with the existing decryption (nfcImport.js); then the import path goes on to Create
 // password. "Scan a different chip" goes back to Welcome with the import sheet open.
 import React, {useRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 import ValuButton, {TextLink} from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar, useFocusOnArrival} from '../../components/Layout';
 import Icon from '../../components/Icon';
@@ -80,7 +81,8 @@ export default function ImportNfcPassword({navigation}) {
             body="Enter the password you used when you wrote the chip."
           />
           <View style={styles.group}>
-            <View style={[styles.field, {borderColor: wrong ? colors.error : focused ? colors.accent : colors.border}]}>
+            <Text style={[type.bodyStrong, styles.label]}>Chip password</Text>
+            <View style={[styles.field, {borderColor: wrong ? colors.error : focused ? colors.accent : colors.borderField}]}>
               <TextInput
                 ref={input}
                 value={password}
@@ -105,14 +107,14 @@ export default function ImportNfcPassword({navigation}) {
               />
               <Pressable
                 onPress={() => setVisible(v => !v)}
-                hitSlop={12}
+                hitSlop={14}
                 android_ripple={RIPPLE_ICON}
                 accessibilityRole="button"
                 accessibilityLabel={visible ? 'Hide password' : 'Show password'}>
                 <Icon name="eye" />
               </Pressable>
             </View>
-            <ErrorText>{wrong ? 'This password does not unlock the chip. Check it and try again.' : null}</ErrorText>
+            <ErrorText reveal>{wrong ? 'This password does not unlock the chip. Check it and try again.' : null}</ErrorText>
             {opening ? <Text style={[type.body, styles.note]}>Unlocking the chip. This can take a minute.</Text> : null}
           </View>
           <View style={styles.links}>
@@ -127,6 +129,7 @@ export default function ImportNfcPassword({navigation}) {
 const styles = StyleSheet.create({
   content: {gap: 24},
   group: {gap: 8},
+  label: {color: colors.textSecondary},
   field: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -141,5 +144,5 @@ const styles = StyleSheet.create({
   input: {flex: 1, color: colors.text, padding: 0, lineHeight: 19, height: 19},
   bullets: {letterSpacing: 1.9},
   note: {color: colors.textSecondary},
-  links: {flexDirection: 'row', justifyContent: 'center', height: 44},
+  links: {flexDirection: 'row', justifyContent: 'center', minHeight: 44},
 });

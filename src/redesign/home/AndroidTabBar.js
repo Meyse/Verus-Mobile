@@ -3,8 +3,9 @@
 // pill behind the selected icon, labels always shown. Material 3 values: bar 80 high, pill 64 x 32,
 // icon 24, label 12 / 16. The bar is part of the layout: the content ends above it.
 // A newly selected tab animates: the pill grows and the icon moves (AndroidTabIcon.js).
-import React from 'react';
-import {Pressable, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import React, {useState} from 'react';
+import {Pressable, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import {colors, fonts} from '../theme/tokens';
@@ -20,27 +21,55 @@ export default function AndroidTabBar({state, descriptors, navigation}) {
   const openName = useShownAccountName();
   // Five tabs: on a phone narrower than 400 dp "Credentials" needs 11 to show in full.
   const {width} = useWindowDimensions();
-  const labelSize = width < 400 ? 11 : 12;
+  const baseSize = width < 400 ? 11 : 12;
+  const labels = state.routes.map(route => {
+    const {options} = descriptors[route.key];
+    return options.tabBarLabel ?? options.title ?? route.name;
+  });
+  // One label size for all five tabs at any text size (Android test, round 3b): the widest label,
+  // measured at the system text size (up to 150 %), sets it. When that label is wider than its tab,
+  // every label takes the size at which it fits, with LABEL_SIDE on each side. At the default size
+  // every label fits, so nothing changes.
+  const [widest, setWidest] = useState(0);
+  // `widest` holds the label's sides (styles.label); only the text part scales.
+  const room = width / Math.max(1, labels.length) - 2 * LABEL_SIDE;
+  const text = widest - 2 * LABEL_SIDE;
+  const fit = text > room ? room / text : 1;
+  const labelSize = Math.floor(baseSize * fit * 4) / 4;
   return (
     <View style={[styles.bar, {paddingBottom: insets.bottom}]} accessibilityRole="tablist">
-      {state.routes.map((route, index) => {
-        const {options} = descriptors[route.key];
-        return (
-          <Tab
-            key={route.key}
-            route={route}
-            focused={state.index === index}
-            label={options.tabBarLabel ?? options.title ?? route.name}
-            labelSize={labelSize}
-            navigation={navigation}
-            accounts={accounts}
-            openName={openName}
-          />
-        );
-      })}
+      {/* The labels at the full size, out of sight, to measure the widest. */}
+      <View
+        style={styles.measure}
+        pointerEvents="none"
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        onLayout={e => setWidest(Math.ceil(e.nativeEvent.layout.width))}>
+        {labels.map(label => (
+          // a11y-reason: measures the tab labels below (same size and cap); never shown.
+          <Text key={label} style={[styles.label, {fontSize: baseSize}]} maxFontSizeMultiplier={1.5} numberOfLines={1} fixedLines>
+            {label}
+          </Text>
+        ))}
+      </View>
+      {state.routes.map((route, index) => (
+        <Tab
+          key={route.key}
+          route={route}
+          focused={state.index === index}
+          label={labels[index]}
+          labelSize={labelSize}
+          navigation={navigation}
+          accounts={accounts}
+          openName={openName}
+        />
+      ))}
     </View>
   );
 }
+
+// Room on each side of a tab label.
+const LABEL_SIDE = 4;
 
 // One tab. The motion of the pill and the icon is in AndroidTabIcon.js.
 function Tab({route, focused, label, labelSize, navigation, accounts, openName}) {
@@ -80,13 +109,19 @@ function Tab({route, focused, label, labelSize, navigation, accounts, openName})
               <AccountTile initial={accountInitial(openName)} size={24} active={focused} />
             </Animated.View>
           ) : (
-            <AndroidTabIcon route={route.name} color={focused ? colors.androidActive : colors.text} motion={motion} />
+            <AndroidTabIcon route={route.name} color={focused ? colors.androidActive : colors.text} motion={motion} selected={focused} />
           )}
         </Pressable>
       </View>
+      {/* a11y-reason: the Material 3 navigation bar has a fixed height (80 dp, room for 150 %) and
+          five tabs share its width (72 dp each on a 360 dp phone); the labels grow up to 150 % and
+          all take the one size at which the widest ("Credentials") fits its tab (AndroidTabBar), so
+          each stays whole on one line. TalkBack reads the full name. */}
       <Text
-        style={[styles.label, {fontSize: labelSize, color: focused ? colors.androidActive : colors.textSecondary}]}
-        numberOfLines={1}>
+        style={[styles.label, {fontFamily: focused ? fonts.semibold : fonts.regular, fontSize: labelSize, color: focused ? colors.androidActive : colors.textSecondary}]}
+        maxFontSizeMultiplier={1.5}
+        numberOfLines={1}
+        fixedLines>
         {label}
       </Text>
     </Pressable>
@@ -101,5 +136,7 @@ const styles = StyleSheet.create({
   // Explicit values: React Native 0.88 has no StyleSheet.absoluteFillObject (the pill had no size).
   pillFill: {position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, borderRadius: 16, backgroundColor: colors.androidActivePill},
   pillTouch: {flex: 1, alignItems: 'center', justifyContent: 'center'},
-  label: {fontFamily: fonts.semibold, lineHeight: 16, includeFontPadding: false},
+  label: {fontFamily: fonts.semibold, lineHeight: 16, includeFontPadding: false, paddingHorizontal: LABEL_SIDE},
+  // Out of sight; its width is the widest label (alignItems: each label at its own width).
+  measure: {position: 'absolute', left: 0, top: 0, opacity: 0, alignItems: 'flex-start'},
 });
