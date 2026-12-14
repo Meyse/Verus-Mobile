@@ -18,7 +18,7 @@ import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors} from '../theme/tokens';
 import {FULL_SHEET_FILL, NATIVE_SHEET} from '../components/nativeSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
-import {SheetHost} from '../components/systemSheet';
+import {HAS_GLASS, SheetHost} from '../components/systemSheet';
 import {SharedBack} from '../components/Layout';
 import {androidPageOptions} from '../components/stackMotion';
 import BackupNavigator from '../backup/BackupNavigator';
@@ -30,7 +30,7 @@ import MoneyScreen from '../money/MoneyScreen';
 import MoneyDetailsScreen from '../money/MoneyDetailsScreen';
 import CoinDetailScreen from '../money/CoinDetailScreen';
 import {useSelector} from 'react-redux';
-import {TAB_ICONS, iosAccountSymbol} from './tabs';
+import {iosTabIcon} from './tabs';
 import {AccountsProvider} from '../accounts/AccountsContext';
 import AccountTab from '../accounts/AccountTab';
 import ManageAccounts from '../accounts/ManageAccounts';
@@ -57,10 +57,8 @@ const TAB_NAMES = ['Home', 'Credentials', 'Money', 'Agents', 'Account'];
 
 const iosOptions = (name, initial) => ({
   title: name,
-  tabBarIcon: () =>
-    name === 'Account'
-      ? {type: 'sfSymbol', name: iosAccountSymbol(initial)}
-      : {type: 'image', source: TAB_ICONS[name].image},
+  // The library calls this with focused true and false (@react-navigation/bottom-tabs 7.22, unstable native tabs).
+  tabBarIcon: ({focused}) => iosTabIcon(name, initial, focused, HAS_GLASS),
 });
 
 // Home starts again for each account: nothing of one account (backup card, welcome card) shows
