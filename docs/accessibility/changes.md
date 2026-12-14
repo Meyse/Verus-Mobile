@@ -211,3 +211,76 @@ no longer counts); a colour constant inside a component is read; the Android opa
 opacity pairs with the colour of its own style object (no false failure between two exclusive
 styles); an `a11y-reason:` counts only in the comment right above (or on) the element or style; `<RN.Text>`
 through a namespace or default import of `react-native` fails.
+
+## Round 3
+
+Corrections after the device test at the largest iOS text size (findings: the handoff
+`large-text-ios/pairs.md`, "Broken at large text" D01 to D13 and "Seen, not good" items 2, 3, 4, 6).
+The default text size looks as before, except D13 (an error now scrolls into view). WCAG 1.4.4 asks
+for 200 % without loss of content or function; the iOS accessibility sizes go to about 310 %.
+
+### Caps (rule 6)
+
+| Where | Cap | Reason |
+| --- | --- | --- |
+| Every redesign text and text field (`components/Text.js`, set once) | 200 % | WCAG 1.4.4 asks for 200 %; past it a word no longer fits a phone column ("Credenti / als") |
+| Display text: font size 24 and up (screen and sheet titles, balances) | 150 % | Already large text (WCAG: 24 px and up); at 150 % a 28 title is 42, three times the 14 body text. A 200 % title split single words |
+| Account tile letter, Android tab bar labels | 100 %, 150 % | Unchanged (round 1 and 2) |
+
+A caller's own lower cap wins. From a text scale of 130 % (`STACK_SCALE` in `components/Text.js`:
+iOS "XXXL" is 135 %, Android's third step 130 %) shared rows stack their parts and two-column grids
+take one column (`useStacked`); below it the layout is the design's.
+
+### Fixes
+
+| Defect | Screen and how to reach it | Component | At large text now | Rule |
+| --- | --- | --- | --- | --- |
+| D01, D02 and every sheet | Add an account > Recover a wallet (and Welcome > Recover); Account > Remove account; all `Sheet` and `SheetFrame` sheets | `components/Sheet.js` (`SheetScroll`, `limitFor`), `drawnSheet.js` | Every sheet is at most as high as the screen (with the keyboard open in the tight form, or at a larger text size: the room above the keyboard). The content scrolls when it is taller; scrolling is on only then, so a sheet that fits drags as before. A question sheet keeps its buttons under the scroll, always on the screen. The Android drawn sheet gets the same limit | 6 |
+| D01 | Recover-way sheet, backup-way sheet: "Scan QR" / "From NFC chip" | `ImportWaySheet.js` `SmallTileRow` (also `BackupWaySheet.js`) | The two small tiles stack | 6 |
+| D03 | Money > a coin > a transaction | `money/TxSheet.js` | Status badge under the title; the amount under its label; the rest scrolls | 6 |
+| D04, item 2 | Welcome (first onboarding step) | `onboarding/screens/Welcome.js` `WelcomeLayout` | Logo and headline above the buttons in one scrolling column; the logo (7 taps: testnet switch) can be reached | 6 |
+| D05 | Welcome > Recover > Import phrase (24 words) | `components/PhraseGrid.js` `Grid` | One word field per row, so a typed word shows whole | 6 |
+| D05, D10, item 4 | Import phrase, Create password, Name your account, every form step (keyboard open) | `components/Layout.js` `DenseScreen` (iOS and Android) | With the keyboard open the bottom button is the end of the scrolling content, not a bar on the keyboard, so the fields keep the room and everything scrolls; "Paste" / "Use a private key" wrap to a line each (`ImportPhrase.js`) | 6 |
+| D06 | Money tab | `money/parts.js` `ActionGrid` | Cards in one column; coin actions (`ActionRow`) in two | 6 |
+| D07, D11 | Home ("Requests & Credentials"), Unlock ("Welcome back") | display cap 150 % | Whole words | 6 |
+| D08 | Account > Manage accounts | `accounts/AccountUi.js` `AccountRow` (`trailingControls`), `ManageAccounts.js` | Move up / Move down / handle on a line of their own under the name; the scroll area starts under the status bar, so the title no longer passes under the clock (same place at rest) | 6 |
+| D09 | Money > a coin, transaction list | `money/CoinDetailScreen.js` `TxRow` | Amount under the title | 6 |
+| D12 | Money > See details, coin list | `money/MoneyDetailsScreen.js` `AssetRow`; also `ReceiveSheet.js` choice rows and account name | The name no longer shrinks to fit at a larger text size (it wraps); the value goes under the name. At the default size it still shrinks as before | 6 |
+| D13, item 6 | Add an account > Create a new wallet, a taken name, keyboard open (any text size) | `ErrorText` in `components/Layout.js` (`RevealViewContext`) | A new or longer error under a field scrolls into view in full above the button. Visible at the default size too (the only one) | 10, 6 |
+| Item 3 | Name your account with the keyboard open | `DenseScreen` | More room (button in the content); the screen still scrolls the title to the top, and further only when the focused field would be hidden (the field wins) | 6 |
+
+Not changed, with the reason:
+
+- D06, D07 "under the tab bar": at the end of a scroll the content already ends above the bar (iOS
+  keeps 118 + the home indicator under the last row, `home/tabBarMetrics.js`; the bar is about 70
+  high and its labels do not grow). While scrolling, content passes under the floating Liquid Glass
+  bar: that is the iOS 26 tab bar design and is the same at the default size (no change allowed
+  there). Android: the bar is part of the layout; nothing passes under it.
+- Long addresses and transaction ids (no spaces) still break inside the address at large text:
+  they are one "word" longer than any phone line.
+
+### Gate (`scripts/a11y/staticCheck.js`)
+
+- `adjustsFontSizeToFit` on a redesign text needs an `a11y-reason:` (it shrinks instead of growing);
+  the gate lists each one. A value that is literally `false` passes.
+- A `SheetFrame` with `fit` or `ownScroll` (its content brings its own scroll) fails when its file has
+  no `ScrollView`, `SheetScroll` or list. A sheet without them gets the scroll of `SheetFrame`.
+- Not checked: `numberOfLines` (`components/Text.js` lifts it at any larger text size; `fixedLines`,
+  which keeps it, already needs a reason).
+
+### Check again on a device at the largest size (and Android at 200 %, 360 x 640 dp)
+
+1. Recover-way sheet (Welcome > Recover, Add an account > Recover): scroll to "Scan QR" and "From NFC
+   chip" and open each.
+2. Remove account sheet: body scrolls, "Keep account" and "Remove account" stay on the screen; also
+   the Home back-up sheet and the wallet password sheet with the keyboard open (tight form).
+3. Transaction sheet: title, badge, scroll to the copy buttons and "View in explorer".
+4. Any sheet at the default size: it opens, drags down and closes as before (scrolling is off when it
+   fits); Android: the drawn password sheet with the keyboard, then Back.
+5. Welcome: logo, headline, both buttons; the 7-tap testnet switch.
+6. Import phrase (24 words), Create password, Name your account with the keyboard open: the button
+   at the end of the content, links reachable, the typed word whole.
+7. Name your account, a taken name, keyboard open, default size and largest: the whole error shows.
+8. Money tab, coin detail, See details: cards, actions, transaction rows, coin names.
+9. Manage accounts: buttons under each name; Move up / down; drag.
+10. Unlock and Home titles: whole words.
