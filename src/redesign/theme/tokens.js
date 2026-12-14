@@ -10,7 +10,9 @@ export const colors = {
   fillField: '#00000052', // p-2-0 fields use the activity-row fill (flow note R03e)
   fillIconButton: '#FFFFFF1A',
   // Android back and close button: the soft round fill of Android 17 (DESIGN.md, Platform: Android).
-  fillBackButton: '#FFFFFF1F',
+  // A dark grey at 66 %: a light circle on the page (#383838 on #292929) that stays dark on the
+  // bright onboarding gradient and the camera, so the white icon stays readable. Android only.
+  fillBackButton: '#404040A8',
   tabbar: '#3C3C3CB3',
   tabActive: '#3F3F3F',
   text: '#FFFFFF',

@@ -58,7 +58,7 @@ same subject.
 | 2026-12-12 | Copy button: one form in every place. Next to a value it is the round 44 px icon button with the copy icon; when the copy is the main action it is a full button with a label and the same icon. Both show a check mark and "Copied" for 1.4 s. See [Copy button](#copy-button). |
 | 2026-12-12 | Transaction details: a row of the coin's transaction list opens a sheet in the "Ledger" layout (title "Transaction", date, status badge; the amount line with the coin; one row per fact with the label above the value; "View in explorer" as a link row with the external-link icon). No Figma frame exists for it; the options are on the Design canvas "Transaction details sheet explorations". |
 | 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
-| 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 %, and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
+| 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 % (later the same day `#404040A8`, readable on the gradient and the camera; see [Back button and close mark](#back-button-and-close-mark-material-3-icon-button)), and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
 
 ### Artboards
 
@@ -989,6 +989,14 @@ A screen that takes the whole display for one task (Scan QR code).
 
 - It is a normal screen of the stack and opens with the platform motion.
   Back and the close mark close it.
+- Motion (Android 17 Settings, measured 2026-12-14; `androidPageOptions` in
+  `src/redesign/components/stackMotion.js`): the new page fades in and grows
+  from 90 % to 100 % in 220 ms; the page under it fades out and moves 8 % to
+  the left. Back is the reverse in 200 ms. The back circle belongs to its
+  page and moves with it. No slide from the right. With "Remove animations"
+  the page changes at once. The onboarding and backup screens over the
+  shared gradient grow from 90 % in the same way (their own timing, with
+  the glow). iOS keeps its slide.
 - Top row: the close mark (X) or the back arrow on the left, the title next
   to it on the left, 22 / 28 / 600 (`type.titlePage`), one line with an
   ellipsis. An action, when there is one, on the right. The left edge of
@@ -1061,9 +1069,21 @@ Component: `BackButton` in `src/redesign/components/Layout.js`. Decision of
 2026-12-11 (Max).
 
 - A white icon in a soft round fill, as Android 17 (Max, 2026-12-14): 40 dp,
-  fill white at 12 % (`#FFFFFF1F`, `colors.fillBackButton`). No glass, no
-  blur, no border. The touch area is 48 dp (4 dp past the circle on each
-  side).
+  fill dark grey `#404040` at 66 % (`#404040A8`, `colors.fillBackButton`).
+  No glass, no blur, no border. The touch area is 48 dp (4 dp past the
+  circle on each side).
+- One fill on every background, no case per screen. The first fill, white at
+  12 % (`#FFFFFF1F`), was nearly invisible on the bright green of the
+  onboarding gradient (Recover a wallet, Android 17, 2026-12-14): the white
+  icon had 1.8 : 1 against it. With `#404040A8` (WCAG 2 contrast of the
+  white icon against the circle; a UI part needs 3 : 1):
+  - lightest gradient under the circle (`#9FC1A6`, measured): circle
+    `#606C63`, icon 5.5 : 1, circle against the gradient 2.8 : 1;
+  - page `#292929`: circle `#383838` (a light circle on the page, as
+    before but a little softer: 1.24 : 1 against the page, was 1.46 : 1),
+    icon 11.7 : 1;
+  - camera of a scanner, worst case a white scene: circle `#818181`, icon
+    3.9 : 1.
 - Position: the left edge of the circle is at 20 dp on every screen
   (`BACK_LEFT_ANDROID`, one constant), and its top is the same distance
   below the status bar (`useTopBarTop`; a tall sheet has its handle row
