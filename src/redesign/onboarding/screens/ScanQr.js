@@ -4,7 +4,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Platform, StyleSheet, View, useWindowDimensions} from 'react-native';
 import {Text} from '../../components/Text';
 import {useIsFocused} from '@react-navigation/native';
-import {Camera, useCameraDevice, useCodeScanner} from 'react-native-vision-camera';
+import {SafeCamera, useSafeCamera} from '../../components/safeCamera';
 import Svg, {Path} from 'react-native-svg';
 import {BACK_LEFT_ANDROID, BackButton, FadeView, useTopBarTop} from '../../components/Layout';
 import {classifyScannedText} from '../../logic/importValidation';
@@ -27,7 +27,6 @@ const IS_ANDROID = Platform.OS === 'android';
 export default function ScanQr({navigation}) {
   const ob = useOnboarding();
   const focused = useIsFocused();
-  const device = useCameraDevice('back');
   const top = useTopBarTop();
   const {width, height} = useWindowDimensions();
   const [error, setError] = useState(null);
@@ -40,7 +39,7 @@ export default function ScanQr({navigation}) {
     }
   }, [focused]);
 
-  const scanner = useCodeScanner({
+  const {device, scanner, fail} = useSafeCamera('back', {
     codeTypes: ['qr'],
     onCodeScanned: codes => {
       if (handled.current) return;
@@ -71,7 +70,7 @@ export default function ScanQr({navigation}) {
     <View style={styles.flex} testID="scan-qr">
       <FadeView style={styles.root}>
       {device && focused ? (
-        <Camera style={StyleSheet.absoluteFill} device={device} isActive={focused} codeScanner={scanner} />
+        <SafeCamera style={StyleSheet.absoluteFill} device={device} isActive={focused} codeScanner={scanner} onFail={fail} />
       ) : null}
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Path

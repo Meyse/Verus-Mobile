@@ -7,7 +7,7 @@ import {Clipboard, Platform, StyleSheet, View, useWindowDimensions} from 'react-
 import {Text} from '../components/Text';
 import {useIsFocused} from '@react-navigation/native';
 import {useDispatch} from 'react-redux';
-import {Camera, useCameraDevice, useCameraPermission, useCodeScanner} from 'react-native-vision-camera';
+import {SafeCamera, useSafeCamera} from '../components/safeCamera';
 import Svg, {Path} from 'react-native-svg';
 import {BackButton, BACK_SIZE, useTopBarTop} from '../components/Layout';
 import {NATIVE_SHEET, NATIVE_SHEET_TOP} from '../components/nativeSheet';
@@ -30,8 +30,6 @@ function Corner({style, rotate}) {
 
 export default function ScanRequest({navigation}) {
   const focused = useIsFocused();
-  const device = useCameraDevice('back');
-  const {hasPermission, requestPermission} = useCameraPermission();
   // iOS: a system sheet with its own grabber, below the status bar (components/nativeSheet.js).
   // Android: a full-screen page; the title sits next to the close mark, on the left (Material 3).
   const barTop = useTopBarTop();
@@ -56,6 +54,19 @@ export default function ScanRequest({navigation}) {
       }),
     [navigation],
   );
+
+  const {device, hasPermission, requestPermission, scanner, fail} = useSafeCamera('back', {
+    codeTypes: ['qr'],
+    onCodeScanned: codes => {
+      if (handled.current) return;
+      if (codes?.length > 1) {
+        setError('More than one QR code is in view. Show one code only.');
+        return;
+      }
+      const value = codes?.[0]?.value;
+      if (value) take(value, UNKNOWN);
+    },
+  });
 
   useEffect(() => {
     if (focused) {
@@ -82,19 +93,6 @@ export default function ScanRequest({navigation}) {
     dispatch(setDeeplinkUrl(found.value));
   };
 
-  const scanner = useCodeScanner({
-    codeTypes: ['qr'],
-    onCodeScanned: codes => {
-      if (handled.current) return;
-      if (codes?.length > 1) {
-        setError('More than one QR code is in view. Show one code only.');
-        return;
-      }
-      const value = codes?.[0]?.value;
-      if (value) take(value, UNKNOWN);
-    },
-  });
-
   const paste = async () => {
     const mine = visit.current;
     let text = '';
@@ -120,7 +118,8 @@ export default function ScanRequest({navigation}) {
   return (
     <View style={styles.root} testID="scan-request">
       {device && focused && hasPermission ? (
-        <Camera
+        <SafeCamera
+          onFail={fail}
           style={StyleSheet.absoluteFill}
           device={device}
           isActive={focused}
