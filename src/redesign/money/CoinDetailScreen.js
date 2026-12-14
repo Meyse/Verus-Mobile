@@ -11,7 +11,7 @@ import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';
 import {formatCrypto} from '../logic/balances';
 import {colors, fonts, type} from '../theme/tokens';
-import {ActionRow, BalanceBlock, BarChart, CoinAvatar, MoneyIcon, RangeRow, chartWidth} from './parts';
+import {ActionRow, BalanceBlock, BarChart, useChartPoint, CoinAvatar, MoneyIcon, RangeRow, chartWidth} from './parts';
 import {fiatText, flatSeries, fundedPlaces, sampleSeries, scrubLabel, txTime} from './moneyLogic';
 import {useSampleChart} from './moneyPreview';
 import {useCoinDetail} from './useMoneyData';
@@ -157,7 +157,7 @@ export default function CoinDetailScreen({navigation, route}) {
   const detail = useCoinDetail(route.params?.coinId);
   const sample = useSampleChart();
   const [range, setRange] = useState('1D');
-  const [scrub, setScrub] = useState(null);
+  const point = useChartPoint(range, navigation);
   const [placesOpen, setPlacesOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   // The open transaction: its row at the press, and whether its sheet shows. The row stays while
@@ -181,7 +181,7 @@ export default function CoinDetailScreen({navigation, route}) {
   // Mockup: a coin with no value draws the flat chart, also in the sample preview.
   const series = sample && showBalance && hasValue ? sampleSeries(range, fiatTotal.toNumber()) : flatSeries();
   const amount = !showBalance ? '***' : scrub ? fiatText(detail.symbol, scrub.value) : fiatText(detail.symbol, fiatTotal);
-  const onScrub = (i, value) => setScrub(i < 0 ? null : {label: scrubLabel(range, i), value});
+  const scrub = point.shown >= 0 && series.values ? {label: scrubLabel(range, point.shown), value: series.values[point.shown]} : null;
   const actions = ['receive', 'transfer', 'convert', ...(SELLS.has(detail.ticker) ? ['sell'] : [])];
   const pending = showBalance && detail.pending?.isGreaterThan(0) ? detail.pending : null;
   // The newest data of the open transaction (a pending one confirms while the sheet shows).
@@ -215,6 +215,7 @@ export default function CoinDetailScreen({navigation, route}) {
                 trailing={null}
                 amount={amount}
                 scrubLabel={scrub?.label}
+                step={scrub ? point.step : undefined}
                 style={styles.header}
                 testID="money-coin-total"
               />
@@ -249,7 +250,9 @@ export default function CoinDetailScreen({navigation, route}) {
                 <BarChart
                   series={series}
                   width={chartWidth(width)}
-                  onScrub={onScrub}
+                  onScrub={point.onScrub}
+            pin={point.pin}
+            onPin={point.setPin}
                   label="Value over time"
                   describe={(i, value) => `${scrubLabel(range, i)}, ${fiatText(detail.symbol, value)}`}
                   testID="money-coin-chart"
@@ -275,7 +278,7 @@ export default function CoinDetailScreen({navigation, route}) {
             paddingHorizontal: 20,
           }}
           showsVerticalScrollIndicator={false}
-          scrollEnabled={!scrub}
+          scrollEnabled={!point.dragging}
         />
         <TopBar onBack={() => navigation.goBack()} />
         <PlacesSheet visible={placesOpen} onClose={() => setPlacesOpen(false)} detail={detail} places={places} />

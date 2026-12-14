@@ -76,6 +76,11 @@ export const MONEY_ICONS = {
     '<svg width="20" height="20" viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8 5l5 5-5 5" stroke="#EBEBEB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   chevronDown:
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M3.5 6L8 10.5 12.5 6" stroke="#EBEBEB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  // "Previous point" and "Next point" of the chart (16 x 16, white, as the copy icon).
+  stepBack:
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M10 3.5L5.5 8 10 12.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  stepNext:
+    '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 3.5L10.5 8 6 12.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   history:
     '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 4v4.5h4.5" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 8v4.2l2.8 1.8" stroke="white" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
@@ -296,14 +301,26 @@ export function ActionRow({kinds, handlers = {}, testID}) {
 
 // ---------- balance block ----------
 // Label row (text and an optional leading or trailing mark), then the 48 / 58 amount on one line.
-export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount, scrubLabel, children, style, testID}) {
+// step: {onPrevious, onNext, canPrevious}: a bar of the chart is pinned (useChartPoint), so the row
+// has a round button on each side of its time label (accessibility rule 12: no hold, no drag).
+export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount, scrubLabel, step, children, style, testID}) {
   return (
     <View style={[styles.balance, style]} testID={testID}>
       <View style={styles.balanceLabel}>
         {scrubLabel ? (
-          <Text style={[type.body, styles.white]} numberOfLines={1}>
-            {scrubLabel}
-          </Text>
+          <>
+            {step ? (
+              <StepButton icon="stepBack" label="Previous point" onPress={step.onPrevious} disabled={!step.canPrevious} testID={testID ? `${testID}-previous` : undefined} />
+            ) : null}
+            <Text
+              style={[type.body, styles.white, step && styles.stepLabel]}
+              numberOfLines={1}
+              accessibilityLiveRegion={step ? 'polite' : undefined}
+              testID={testID ? `${testID}-label` : undefined}>
+              {scrubLabel}
+            </Text>
+            {step ? <StepButton icon="stepNext" label="Next point" onPress={step.onNext} testID={testID ? `${testID}-next` : undefined} /> : null}
+          </>
         ) : (
           <>
             {leading}
@@ -315,7 +332,13 @@ export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount,
         )}
       </View>
       {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
-      <Text style={[type.display, styles.white]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5} testID={testID ? `${testID}-amount` : undefined}>
+      <Text
+        style={[type.display, styles.white]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.5}
+        accessibilityLiveRegion={step ? 'polite' : undefined}
+        testID={testID ? `${testID}-amount` : undefined}>
         {amount}
       </Text>
       {children}
@@ -323,24 +346,73 @@ export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount,
   );
 }
 
+// The round button of the label row: the form of the copy button (components/CopyButton.js), a 30
+// circle with a 48 touch area (hitSlop). Press feedback as the copy button: the ripple on Android, a
+// dimmed circle on iOS. A disabled one is dimmed and says so.
+function StepButton({icon, label, onPress, disabled, testID}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{disabled: !!disabled}}
+      testID={testID}
+      hitSlop={9}
+      android_ripple={RIPPLE}
+      style={({pressed}) => [rippleClip, styles.step, disabled && styles.stepDisabled, pressedStyle(pressed, styles.pressed)]}>
+      <MoneyIcon name={icon} />
+    </Pressable>
+  );
+}
+
+// The point of the chart a person reads, on both screens that show it. A drag shows a point while the
+// finger is down (drag). A tap pins a point (pin): it stays until "Next" on the newest point, a new
+// range, a drag, or leaving the screen (navigation: the stack screen's `blur`). shown: the point the
+// label row and the amount use (the drag first, else the pin); -1: none.
+export function useChartPoint(range, navigation) {
+  const [drag, setDrag] = useState(-1);
+  const [pinned, setPinned] = useState({range, index: -1});
+  const pin = pinned.range === range ? pinned.index : -1;
+  const setPin = index => setPinned({range, index});
+  useEffect(() => navigation?.addListener?.('blur', () => setPinned({range: null, index: -1})), [navigation]);
+  const last = BAR_COUNT - 1;
+  return {
+    drag,
+    pin,
+    shown: drag >= 0 ? drag : pin,
+    dragging: drag >= 0,
+    setPin,
+    onScrub: i => setDrag(i),
+    step: pin < 0 ? null : {
+      canPrevious: pin > 0,
+      onPrevious: () => setPin(Math.max(0, pin - 1)),
+      onNext: () => setPin(pin >= last ? -1 : pin + 1),
+    },
+  };
+}
+
 // ---------- chart ----------
 // 24 bars, 8 wide, 114 high at most. series.values == null: the flat empty form (no scrub).
 // describe(i, value): one point in words ("Mon 3:00 PM, $12.40"), for screen readers. The chart is
 // one adjustable element (accessibility rule 12, the touch scrub has a second way): its value is a
 // summary of the range (first, last, low, high); swipe up or down moves point by point.
-export function BarChart({series, width, onScrub, testID, label, describe}) {
+// Movement (points) up to which a touch is a tap.
+const TAP_SLOP = 8;
+
+export function BarChart({series, width, onScrub, pin = -1, onPin, testID, label, describe}) {
   const step = (width - 8) / (BAR_COUNT - 1);
   const [selected, setSelected] = useState(-1);
   const scrubbable = series.values != null;
-  const latest = useRef({series, step, onScrub, scrubbable});
-  latest.current = {series, step, onScrub, scrubbable};
+  const latest = useRef({series, step, onScrub, onPin, scrubbable});
+  latest.current = {series, step, onScrub, onPin, scrubbable};
   const current = useRef(-1);
   // The point the screen reader is on (-1: the summary). New values (a new range) start at the
   // summary; a parent render with the same values keeps the point.
   const [spoken, setSpoken] = useState(-1);
   const values = scrubbable ? series.values : null;
   const valuesKey = values ? values.join(',') : '';
-  useEffect(() => setSpoken(-1), [valuesKey]);
+  useEffect(() => setSpoken(-1), [valuesKey, pin]);
   const say = i => (describe ? describe(i, values[i]) : String(values[i]));
   let summary;
   if (values?.length) {
@@ -351,7 +423,12 @@ export function BarChart({series, width, onScrub, testID, label, describe}) {
   const onAction = e => {
     const last = values.length - 1;
     const later = e.nativeEvent.actionName === 'increment';
-    setSpoken(i => (i < 0 ? (later ? 0 : last) : Math.max(0, Math.min(last, i + (later ? 1 : -1)))));
+    // From the summary: the pinned point and one step, else the first or the last point.
+    setSpoken(i => {
+      const from = i >= 0 ? i : pin;
+      if (from < 0) return later ? 0 : last;
+      return Math.max(0, Math.min(last, from + (later ? 1 : -1)));
+    });
   };
 
   const responder = useMemo(() => {
@@ -363,19 +440,33 @@ export function BarChart({series, width, onScrub, testID, label, describe}) {
       setSelected(i);
       cb?.(i, data.values?.[i]);
     };
-    const end = () => {
+    // A touch that never moves more than TAP_SLOP is a tap: it pins the bar under the finger. A
+    // move past it is a drag: it replaces the pin, and the value goes away on release.
+    let dragged = false;
+    const end = pinIt => {
+      const i = current.current;
       current.current = -1;
       setSelected(-1);
       latest.current.onScrub?.(-1, null);
+      if (pinIt && !dragged && i >= 0) latest.current.onPin?.(i);
     };
     return PanResponder.create({
       onStartShouldSetPanResponder: () => latest.current.scrubbable,
       onMoveShouldSetPanResponder: () => latest.current.scrubbable,
       onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: e => select(e.nativeEvent.locationX),
-      onPanResponderMove: e => select(e.nativeEvent.locationX),
-      onPanResponderRelease: end,
-      onPanResponderTerminate: end,
+      onPanResponderGrant: e => {
+        dragged = false;
+        select(e.nativeEvent.locationX);
+      },
+      onPanResponderMove: (e, g) => {
+        if (!dragged && Math.hypot(g.dx, g.dy) > TAP_SLOP) {
+          dragged = true;
+          latest.current.onPin?.(-1);
+        }
+        select(e.nativeEvent.locationX);
+      },
+      onPanResponderRelease: () => end(true),
+      onPanResponderTerminate: () => end(false),
     });
   }, []);
 
@@ -386,7 +477,7 @@ export function BarChart({series, width, onScrub, testID, label, describe}) {
       accessible
       accessibilityLabel={label}
       accessibilityRole={scrubbable ? 'adjustable' : undefined}
-      accessibilityValue={{text: !scrubbable ? 'No balance history' : spoken >= 0 ? say(spoken) : summary}}
+      accessibilityValue={{text: !scrubbable ? 'No balance history' : spoken >= 0 ? say(spoken) : pin >= 0 && values[pin] != null ? say(pin) : summary}}
       accessibilityActions={scrubbable ? [{name: 'increment'}, {name: 'decrement'}] : undefined}
       onAccessibilityAction={scrubbable ? onAction : undefined}
       {...(scrubbable ? responder.panHandlers : null)}>
@@ -394,7 +485,7 @@ export function BarChart({series, width, onScrub, testID, label, describe}) {
         <View
           key={i}
           pointerEvents="none"
-          style={[styles.bar, {left: i * step, height: h}, i === selected && styles.barSelected]}
+          style={[styles.bar, {left: i * step, height: h}, i === (selected >= 0 ? selected : pin) && styles.barSelected]}
         />
       ))}
     </View>
@@ -454,7 +545,13 @@ const styles = StyleSheet.create({
   gridRow: {flexDirection: 'row', gap: 16},
   gridCell: {flex: 1},
   balance: {alignItems: 'center', gap: 12, paddingVertical: 24},
-  balanceLabel: {flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 18},
+  // Wraps when the label and its two buttons do not fit (large text, accessibility rule 6).
+  balanceLabel: {flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 4, minHeight: 18},
+  // The 30 circles overflow the 18 high row (negative margin) so the amount and the chart do not move.
+  step: {width: 30, height: 30, marginVertical: -6, borderRadius: 15, backgroundColor: colors.fillIconButton, alignItems: 'center', justifyContent: 'center'},
+  stepDisabled: {opacity: 0.4},
+  // A fixed minimum width: the buttons keep their place while the time label changes.
+  stepLabel: {minWidth: 132, flexShrink: 1, textAlign: 'center'},
   chart: {height: BAR_MAX, alignSelf: 'center'},
   bar: {position: 'absolute', bottom: 0, width: 8, borderRadius: 2, backgroundColor: colors.surfaceRaised},
   barSelected: {backgroundColor: colors.primary},
