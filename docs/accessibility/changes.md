@@ -157,3 +157,15 @@ size and display size at maximum), most at risk first:
 10. Sheets with two buttons side by side (`Sheet.js` tight form): labels wrap inside the buttons.
 11. Onboarding steps (`StepList`): step labels and the fixed artboard layout of Welcome.
 12. Account tab: rows with a value at the right ("Security", "Backup") wrap under each other.
+
+### A way without a gesture (rule 12)
+
+| Screen and how to reach it | Component | Before | After | Rule | Why |
+| --- | --- | --- | --- | --- | --- |
+| Account > Manage accounts: each account row | `accounts/ManageAccounts.js` | order changes only by a drag on the handle (screen readers: actions on the handle) | a "Move up" and a "Move down" button on each row, left of the drag handle: chevron icon with no fill, 44 x 44 pt on iOS, 48 x 48 dp on Android, round ripple on Android, dimmed press on iOS; screen reader names "Move Alice up" / "Move Alice down"; off (dimmed, state "dimmed") at the top and bottom row. The drag stays | 12, 4, 8 | A visible way that needs no drag |
+| Account > Manage accounts: each account row | `accounts/ManageAccounts.js`, `accounts/AccountUi.js` | rows on a fixed 60 high slot; the whole row was one screen reader element, so the handle inside it could not be reached on iOS | the step between rows is the highest measured row (at least 60 + 12, as before); the row's texts are one element and the buttons and handle are their own | 6, 8 | Rows grow with the system text size; each control is reachable |
+| Money > a coin; Money > details: the chart | `money/parts.js` BarChart, `CoinDetailScreen.js`, `MoneyDetailsScreen.js` | the value shows only while a finger drags on the chart; screen readers heard "Value over time" | screen readers: one adjustable element; its value sums up the range ("From Today 1:00 AM, $10.00, to Now, $12.40. Low ..., High ..."); swipe up / down moves point by point and reads each point. No visible change | 12 | A way that needs no drag (screen readers) |
+
+Not built (needs a visible component, a design decision): a visible way to read one chart value
+without a drag for a sighted user (for example a tap that keeps the point selected, or arrow
+buttons under the chart).

@@ -1,9 +1,12 @@
 // M1 "Manage accounts": reorder or add accounts (Paper page "Accounts - switcher and Add account",
 // draft 2026-12-08). A drag on the handle changes the order; the stored list is the order of the
-// sheet and of this screen. A tap on a row does nothing here. Screen readers (and device QA) get
-// "Move up" and "Move down" actions on each row.
-import React, {useEffect, useMemo, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+// sheet and of this screen. A tap on a row does nothing here. Each row also has "Move up" and
+// "Move down" buttons (accessibility rule 12: a way without a drag); screen readers also get the
+// two as actions of the handle.
+// The rows are as high as their content (they grow with the system text size); the drag places
+// them on one step, the highest row plus the gap.
+import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {useDispatch} from 'react-redux';
 import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
@@ -16,21 +19,42 @@ import {colors, type} from '../theme/tokens';
 import {AccountRow} from './AccountUi';
 import {moveAccount} from './accountList';
 import {useAccountRows, useAccounts} from './AccountsContext';
-import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
+import {RIPPLE, RIPPLE_ICON, pressedStyle, rippleClip} from '../components/press';
 
+const IS_ANDROID = Platform.OS === 'android';
+// The least slot of a row (its height at the default text size, with room around it).
 const ROW = 60;
 const GAP = 12;
-const STEP = ROW + GAP;
+// Touch area of a move button: 44 pt on iOS, 48 dp on Android (accessibility rule 4).
+const MOVE = IS_ANDROID ? 48 : 44;
+
+// "Move up" / "Move down": an icon with no fill (DESIGN.md, Press feedback: round ripple).
+function MoveButton({up, name, disabled, onPress, testID}) {
+  return (
+    <Pressable
+      onPress={disabled ? undefined : onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Move ${name} ${up ? 'up' : 'down'}`}
+      accessibilityState={{disabled}}
+      android_ripple={disabled ? undefined : RIPPLE_ICON}
+      testID={testID}
+      style={({pressed}) => [styles.move, disabled && styles.moveOff, pressedStyle(pressed, styles.movePressed)]}>
+      <Icon name="chevronDownSmall" size={20} style={up ? styles.flip : undefined} />
+    </Pressable>
+  );
+}
 
 // dragFrom, dragTo: the index of the dragged row and the index it would land on (-1: no drag).
-function DraggableRow({row, index, count, dragFrom, dragTo, onDrop, onMove}) {
+// step: the distance between two rows. onHeight: the row's own height, to set the step.
+function DraggableRow({row, index, count, step, dragFrom, dragTo, onDrop, onMove, onHeight}) {
+  const STEP = step;
   const offset = useSharedValue(0);
   const active = useSharedValue(false);
   const top = useSharedValue(index * STEP);
 
   useEffect(() => {
     if (!active.value) top.value = withSpring(index * STEP, {damping: 20, stiffness: 260});
-  }, [index, top, active]);
+  }, [index, STEP, top, active]);
 
   const pan = Gesture.Pan()
     .activeOffsetY([-4, 4])
@@ -71,27 +95,32 @@ function DraggableRow({row, index, count, dragFrom, dragTo, onDrop, onMove}) {
   });
 
   return (
-    <Animated.View style={[styles.slot, style]}>
+    <Animated.View style={[styles.slot, style]} onLayout={e => onHeight(row.accountHash, e.nativeEvent.layout.height)}>
       <AccountRow
         row={row}
         showBackup={false}
+        trailingControls
         testID={`manage-row-${row.name}`}
         trailing={
-          <GestureDetector gesture={pan}>
-            <View
-              style={styles.handle}
-              accessible
-              accessibilityRole="adjustable"
-              accessibilityLabel={`Reorder ${row.name}`}
-              accessibilityActions={[
-                {name: 'increment', label: 'Move down'},
-                {name: 'decrement', label: 'Move up'},
-              ]}
-              onAccessibilityAction={e => onMove(index, e.nativeEvent.actionName === 'increment' ? index + 1 : index - 1)}
-              testID={`manage-handle-${row.name}`}>
-              <Icon name="dragHandle" />
-            </View>
-          </GestureDetector>
+          <View style={styles.trailing}>
+            <MoveButton up name={row.name} disabled={index === 0} onPress={() => onMove(index, index - 1)} testID={`manage-up-${row.name}`} />
+            <MoveButton name={row.name} disabled={index === count - 1} onPress={() => onMove(index, index + 1)} testID={`manage-down-${row.name}`} />
+            <GestureDetector gesture={pan}>
+              <View
+                style={styles.handle}
+                accessible
+                accessibilityRole="adjustable"
+                accessibilityLabel={`Reorder ${row.name}`}
+                accessibilityActions={[
+                  {name: 'increment', label: 'Move down'},
+                  {name: 'decrement', label: 'Move up'},
+                ]}
+                onAccessibilityAction={e => onMove(index, e.nativeEvent.actionName === 'increment' ? index + 1 : index - 1)}
+                testID={`manage-handle-${row.name}`}>
+                <Icon name="dragHandle" />
+              </View>
+            </GestureDetector>
+          </View>
         }
       />
     </Animated.View>
@@ -107,6 +136,9 @@ export default function ManageAccounts({navigation}) {
   const [error, setError] = useState(null);
   const dragFrom = useSharedValue(-1);
   const dragTo = useSharedValue(-1);
+  // The measured height of each row (by account); the step is the highest one plus the gap.
+  const [heights, setHeights] = useState({});
+  const onHeight = useCallback((hash, h) => setHeights(prev => (prev[hash] === Math.ceil(h) ? prev : {...prev, [hash]: Math.ceil(h)})), []);
 
   useEffect(() => {
     setOrder(rows.map(r => r.accountHash));
@@ -114,6 +146,7 @@ export default function ManageAccounts({navigation}) {
 
   const byHash = useMemo(() => Object.fromEntries(rows.map(r => [r.accountHash, r])), [rows]);
   const shown = order.map(h => byHash[h]).filter(Boolean);
+  const STEP = Math.max(ROW, ...shown.map(r => heights[r.accountHash] ?? 0)) + GAP;
 
   const commit = async (from, to) => {
     if (from === to) return;
@@ -149,6 +182,8 @@ export default function ManageAccounts({navigation}) {
                 row={row}
                 index={index}
                 count={shown.length}
+                step={STEP}
+                onHeight={onHeight}
                 dragFrom={dragFrom}
                 dragTo={dragTo}
                 onDrop={commit}
@@ -191,7 +226,12 @@ const styles = StyleSheet.create({
   sub: {color: colors.textSecondary},
   section: {marginBottom: 16, paddingHorizontal: 4},
   card: {backgroundColor: colors.surfaceCard, borderRadius: 32, padding: 16, gap: 16},
-  slot: {position: 'absolute', left: 0, right: 0, height: ROW},
+  slot: {position: 'absolute', left: 0, right: 0},
+  trailing: {flexDirection: 'row', alignItems: 'center'},
+  move: {width: MOVE, height: MOVE, alignItems: 'center', justifyContent: 'center'},
+  moveOff: {opacity: 0.4},
+  movePressed: {opacity: 0.6},
+  flip: {transform: [{rotate: '180deg'}]},
   handle: {width: 40, height: 40, alignItems: 'center', justifyContent: 'center'},
   add: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44},
 });

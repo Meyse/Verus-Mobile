@@ -87,6 +87,7 @@ export default function MoneyDetailsScreen({navigation}) {
             width={chartWidth(width)}
             onScrub={onScrub}
             label="Balance over time"
+            describe={(i, value) => `${scrubLabel(range, i)}, ${fiatText(symbol, value)}`}
             testID="money-details-chart"
           />
         </View>

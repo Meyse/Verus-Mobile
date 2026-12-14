@@ -1,5 +1,5 @@
 // Parts shared by the three Money screens (approved Money mockup, Figma "Screens V3").
-import React, {useMemo, useRef, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {PanResponder, Pressable, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import Svg, {Defs, LinearGradient, Rect, Stop, SvgXml} from 'react-native-svg';
@@ -302,13 +302,32 @@ export function BalanceBlock({label, leading, trailing = 'balanceArrow', amount,
 
 // ---------- chart ----------
 // 24 bars, 8 wide, 114 high at most. series.values == null: the flat empty form (no scrub).
-export function BarChart({series, width, onScrub, testID, label}) {
+// describe(i, value): one point in words ("Mon 3:00 PM, $12.40"), for screen readers. The chart is
+// one adjustable element (accessibility rule 12, the touch scrub has a second way): its value is a
+// summary of the range (first, last, low, high); swipe up or down moves point by point.
+export function BarChart({series, width, onScrub, testID, label, describe}) {
   const step = (width - 8) / (BAR_COUNT - 1);
   const [selected, setSelected] = useState(-1);
   const scrubbable = series.values != null;
   const latest = useRef({series, step, onScrub, scrubbable});
   latest.current = {series, step, onScrub, scrubbable};
   const current = useRef(-1);
+  // The point the screen reader is on (-1: the summary). A new range starts at the summary.
+  const [spoken, setSpoken] = useState(-1);
+  useEffect(() => setSpoken(-1), [series]);
+  const values = scrubbable ? series.values : null;
+  const say = i => (describe ? describe(i, values[i]) : String(values[i]));
+  let summary;
+  if (values?.length) {
+    const low = values.indexOf(Math.min(...values));
+    const high = values.indexOf(Math.max(...values));
+    summary = `From ${say(0)}, to ${say(values.length - 1)}. Low ${say(low)}. High ${say(high)}`;
+  }
+  const onAction = e => {
+    const last = values.length - 1;
+    const later = e.nativeEvent.actionName === 'increment';
+    setSpoken(i => (i < 0 ? (later ? 0 : last) : Math.max(0, Math.min(last, i + (later ? 1 : -1)))));
+  };
 
   const responder = useMemo(() => {
     const select = x => {
@@ -341,7 +360,10 @@ export function BarChart({series, width, onScrub, testID, label}) {
       testID={testID}
       accessible
       accessibilityLabel={label}
-      accessibilityValue={scrubbable ? undefined : {text: 'No balance history'}}
+      accessibilityRole={scrubbable ? 'adjustable' : undefined}
+      accessibilityValue={{text: !scrubbable ? 'No balance history' : spoken >= 0 ? say(spoken) : summary}}
+      accessibilityActions={scrubbable ? [{name: 'increment'}, {name: 'decrement'}] : undefined}
+      onAccessibilityAction={scrubbable ? onAction : undefined}
       {...(scrubbable ? responder.panHandlers : null)}>
       {series.heights.map((h, i) => (
         <View

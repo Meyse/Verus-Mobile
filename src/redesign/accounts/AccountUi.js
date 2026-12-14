@@ -79,8 +79,10 @@ export function AccountTile({initial, size = 32, active = false, style}) {
 
 // One account: tile, name, Valu ID or short address, "Not backed up" (sheet only), and at the
 // right a check (open account), a shield (not backed up) or `trailing`. row.notes: more short
-// lines under the second line (the cloud backup list).
-export function AccountRow({row, onPress, onLongPress, leading, trailing, showBackup = true, disabled, testID, style}) {
+// lines under the second line (the cloud backup list). trailingControls: `trailing` holds its own
+// buttons (Manage accounts), so the texts, not the whole row, are one screen reader element (an
+// element inside an accessible view cannot be reached).
+export function AccountRow({row, onPress, onLongPress, leading, trailing, trailingControls = false, showBackup = true, disabled, testID, style}) {
   const notes = row.notes ?? [];
   const label = [
     row.name,
@@ -94,7 +96,7 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, showBa
   const Body = (
     <>
       {leading ?? <AccountTile initial={row.initial} size={32} />}
-      <View style={styles.texts}>
+      <View style={styles.texts} accessible={trailingControls} accessibilityLabel={trailingControls ? label : undefined}>
         <Text style={[type.label, styles.name]} numberOfLines={1}>
           {row.name}
         </Text>
@@ -122,7 +124,7 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, showBa
   );
   if (!onPress && !onLongPress) {
     return (
-      <View style={[styles.row, style]} testID={testID} accessible accessibilityLabel={label}>
+      <View style={[styles.row, style]} testID={testID} accessible={!trailingControls} accessibilityLabel={trailingControls ? undefined : label}>
         {Body}
       </View>
     );

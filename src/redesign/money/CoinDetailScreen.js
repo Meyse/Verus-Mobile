@@ -228,7 +228,14 @@ export default function CoinDetailScreen({navigation, route}) {
                 ) : null}
               </View>
               <View style={styles.chart}>
-                <BarChart series={series} width={chartWidth(width)} onScrub={onScrub} label="Value over time" testID="money-coin-chart" />
+                <BarChart
+                  series={series}
+                  width={chartWidth(width)}
+                  onScrub={onScrub}
+                  label="Value over time"
+                  describe={(i, value) => `${scrubLabel(range, i)}, ${fiatText(detail.symbol, value)}`}
+                  testID="money-coin-chart"
+                />
               </View>
               <View style={styles.ranges}>
                 <RangeRow value={range} onChange={setRange} testID="money-coin-range" />
