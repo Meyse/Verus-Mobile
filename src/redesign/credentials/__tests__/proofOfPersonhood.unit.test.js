@@ -43,6 +43,7 @@ jest.mock('../../../actions/actions/deeplink/dispatchers/deeplinkListener', () =
 jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
   SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
   isSumsubTokenRouteMissing: e => e?.status === 404,
+  isSumsubOffline: e => e?.offline === true,
   launchSumsubSdk: (...a) => mockLaunch(...a),
 }));
 
@@ -164,6 +165,17 @@ describe('Proof of Personhood screen', () => {
     mockLaunch.mockResolvedValueOnce({outcome: 'incomplete'});
     await act(async () => mockSheet.buttons[0].onPress());
     expect(mockLaunch).toHaveBeenCalledTimes(2);
+  });
+
+  it('says to check the connection when the phone is offline, with Try again', async () => {
+    serverStatus('VALU_POL_PENDING');
+    await open();
+    mockLaunch.mockRejectedValueOnce(Object.assign(new Error('No internet connection'), {offline: true}));
+    await press();
+    expect(mockSheet.visible).toBe(true);
+    expect(mockSheet.title).toBe('No internet connection');
+    expect(mockSheet.body).toBe('Check your connection and try again.');
+    expect(mockSheet.buttons.map(b => b.label)).toEqual(['Try again', 'Close']);
   });
 
   it('shows the busy button while the token loads', async () => {

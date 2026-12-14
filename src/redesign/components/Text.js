@@ -77,11 +77,11 @@ export function Text({fixedLines = false, numberOfLines, maxFontSizeMultiplier, 
 // UIUserInterfaceStyle, for the old UI), so iOS would show a light keyboard. Android ignores it:
 // there the keyboard app and the system theme pick the keyboard colour.
 export function TextInput({maxFontSizeMultiplier, ...props}) {
-  // a11y-reason: the default caps of this file (200 %, display text 150 %), see the top.
   return (
     <NativeTextInput
       keyboardAppearance="dark"
       {...props}
+      // a11y-reason: the default caps of this file (200 %, display text 150 %), see the top.
       maxFontSizeMultiplier={capFor(props.style, maxFontSizeMultiplier)}
       allowFontScaling
     />
