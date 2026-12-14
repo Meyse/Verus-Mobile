@@ -7,12 +7,20 @@
 //   rule 5  body text token below 16 (target)                                      warn
 //   rule 6  allowFontScaling={false}; maxFontSizeMultiplier below 2 without
 //           a comment "a11y-reason: ..." just above the element                    fail
+//   rule 6  every maxFontSizeMultiplier cap below 2 with its reason (the list)      warn
 //   rule 7  line height below 1.5 x font size on text of 17 or less (AAA target)   warn
 //   rule 8  a touchable with no screen reader name (no label, no text inside)      fail
+//   rule 1, 2  a text colour (Text, TextInput style `color`, `placeholderTextColor`) or an
+//           icon colour (Icon `color`) that is not a foreground of the contrast table
+//           (theme/contrastPairs.js), or a text style opacity whose colour + opacity is
+//           not in the table                                                       fail
+//           The check knows the foreground, not the background: it makes sure a new
+//           colour or opacity reaches the table; the contrast test then measures it.
 const fs = require('fs');
 const path = require('path');
 const parser = require('@babel/parser');
 const traverse = require('@babel/traverse').default;
+const {load} = require('./loadTheme');
 
 const ROOT = path.resolve(__dirname, '../..');
 const SRC = path.join(ROOT, 'src/redesign');
@@ -51,9 +59,24 @@ function iconSizes() {
 
 const both = (v) => ({ios: v, android: v});
 
-function checkFile(file, icons) {
+// The foregrounds of the contrast table: token names, hex values (upper case), and
+// colour@opacity for a node opacity. A hex that equals a listed token's value counts as that token.
+function tableColours() {
+  const {colors} = load(path.join(SRC, 'theme/tokens.js'));
+  const {PAIRS} = load(path.join(SRC, 'theme/contrastPairs.js'));
+  const hex = (c) => (colors[c] ?? c).toUpperCase();
+  const plain = new Set();
+  const withOpacity = new Set();
+  for (const {fg} of PAIRS) {
+    if (typeof fg === 'string') plain.add(hex(fg));
+    else withOpacity.add(`${hex(fg.color)}@${fg.opacity}`);
+  }
+  return {colors, plain, withOpacity, hex};
+}
+
+// code: the source (read from file when not given; the unit test passes its own).
+function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
   const rel = path.relative(ROOT, file);
-  const code = fs.readFileSync(file, 'utf8');
   const lines = code.split('\n');
   const out = [];
   const add = (level, rule, node, value, message) =>
@@ -225,10 +248,61 @@ function checkFile(file, icons) {
   }
 
   // A written reason: "a11y-reason:" in a comment from 3 lines above the element to the prop.
-  function hasReason(from, to) {
-    for (let l = Math.max(1, from - 3); l <= to; l++) if (/a11y-reason:/.test(lines[l - 1])) return true;
-    return false;
+  function reasonText(from, to) {
+    for (let l = Math.max(1, from - 3); l <= to; l++) {
+      const m = /a11y-reason:\s*(.*?)\s*(\*\/\}?)?\s*$/.exec(lines[l - 1]);
+      if (!m) continue;
+      // The reason goes on over the next comment lines.
+      let text = m[1];
+      if (/\/\*/.test(lines[l - 1]) && !/\*\//.test(lines[l - 1])) {
+        for (let k = l; k < lines.length; k++) {
+          text += ` ${lines[k].replace(/\*\/\}?\s*$/, '').trim()}`;
+          if (/\*\//.test(lines[k])) break;
+        }
+      }
+      for (let k = l; k < lines.length && /^\s*\/\/(?!.*a11y-reason)/.test(lines[k]); k++) text += ` ${lines[k].replace(/^\s*\/\/\s*/, '')}`;
+      return text.trim() || 'see the comment';
+    }
+    return null;
   }
+  const hasReason = (from, to) => reasonText(from, to) !== null;
+
+
+  // Rules 1, 2: the colours a style or colour expression can take ('?' when the source does not say).
+  function colourValues(node, depth = 0) {
+    if (!node || depth > 5) return ['?'];
+    if (node.type === 'StringLiteral') return [node.value];
+    if (node.type === 'MemberExpression' && node.object.name === 'colors' && !node.computed) return [`token:${node.property.name}`];
+    if (node.type === 'Identifier' && consts[node.name]) return colourValues(consts[node.name], depth + 1);
+    if (node.type === 'ConditionalExpression') return [...colourValues(node.consequent, depth + 1), ...colourValues(node.alternate, depth + 1)];
+    if (node.type === 'LogicalExpression') return node.operator === '&&' ? colourValues(node.right, depth + 1) : [...colourValues(node.left, depth + 1), ...colourValues(node.right, depth + 1)];
+    return ['?'];
+  }
+  const NO_PAINT = new Set(['transparent', 'none']);
+  const colourHex = (v) => (v.startsWith('token:') ? table.hex(v.slice(6)) : v.toUpperCase());
+  const colourName = (v) => (v.startsWith('token:') ? v.slice(6) : v);
+  function checkColour(node, valueNode, kind, opacities = []) {
+    const reason = reasonText(node.loc.start.line, node.loc.end.line);
+    for (const v of colourValues(valueNode)) {
+      if (v === '?' || NO_PAINT.has(v)) continue;
+      if (v.startsWith('token:') && !(v.slice(6) in table.colors)) continue; // not a colour token
+      const h = colourHex(v);
+      const listed = opacities.length ? opacities.every((o) => table.withOpacity.has(`${h}@${o}`)) : table.plain.has(h);
+      if (!listed && reason) {
+        add('warn', kind === 'icon' ? 2 : 1, node, colourName(v) + (opacities.length ? ` at ${opacities.map((o) => o * 100).join(', ')} %` : ''), `colour not measured (a11y-reason: ${reason})`);
+        continue;
+      }
+      if (!table.plain.has(h) && !opacities.length) {
+        add('fail', kind === 'icon' ? 2 : 1, node, colourName(v), `${kind} colour not in the contrast table (theme/contrastPairs.js): add its pair`);
+      }
+      for (const o of opacities) {
+        if (!table.withOpacity.has(`${h}@${o}`)) {
+          add('fail', 1, node, `${colourName(v)} at ${o * 100} %`, 'text colour + opacity not in the contrast table (theme/contrastPairs.js): add its pair');
+        }
+      }
+    }
+  }
+  const TEXTS = new Set(['Text', 'TextInput']);
 
   traverse(ast, {
     ObjectProperty(p) {
@@ -267,9 +341,28 @@ function checkFile(file, icons) {
       }
       const maxScale = attr(el, 'maxFontSizeMultiplier');
       const ms = maxScale && num(attrExpr(maxScale));
-      if (ms && ms.ios !== 0 && ms.ios < MIN_SCALE && !hasReason(el.loc.start.line, maxScale.loc.start.line)) {
-        add('fail', 6, maxScale, `${ms.ios}`, `maxFontSizeMultiplier below ${MIN_SCALE} with no "a11y-reason:" comment`);
+      if (ms && ms.ios !== 0 && ms.ios < MIN_SCALE) {
+        const reason = reasonText(el.loc.start.line, maxScale.loc.start.line);
+        if (reason) add('warn', 6, maxScale, `${ms.ios}`, `text size cap ${ms.ios * 100} % (a11y-reason: ${reason})`);
+        else add('fail', 6, maxScale, `${ms.ios}`, `maxFontSizeMultiplier below ${MIN_SCALE} with no "a11y-reason:" comment`);
+      } else if (maxScale && !ms) {
+        const reason = reasonText(el.loc.start.line, maxScale.loc.start.line);
+        if (reason) add('warn', 6, maxScale, src(attrExpr(maxScale)), `text size cap (a11y-reason: ${reason})`);
+        else add('fail', 6, maxScale, src(attrExpr(maxScale)), 'maxFontSizeMultiplier the check cannot read, with no "a11y-reason:" comment');
       }
+      if (TEXTS.has(name)) {
+        const st = styleObjects(attrExpr(attr(el, 'style')));
+        const colourProps = st.objs.map((o) => prop(o, 'color')).filter(Boolean);
+        const opacities = st.objs
+          .map((o) => prop(o, 'opacity'))
+          .filter(Boolean)
+          .map((o) => num(o.value)?.ios)
+          .filter((v) => v != null && v < 1);
+        for (const c of colourProps) checkColour(c, c.value, 'text', opacities);
+        const ph = attr(el, 'placeholderTextColor');
+        if (ph) checkColour(ph, attrExpr(ph), 'text');
+      }
+      if (name === 'Icon' && attr(el, 'color')) checkColour(attr(el, 'color'), attrExpr(attr(el, 'color')), 'icon');
       if (!TOUCHABLES.has(name)) return;
       const hidden = attrExpr(attr(el, 'accessible'));
       if (hidden?.type === 'BooleanLiteral' && !hidden.value) return; // not a screen reader element
@@ -312,10 +405,11 @@ function checkFile(file, icons) {
 
 function run() {
   const icons = iconSizes();
-  return listFiles(SRC).flatMap((f) => checkFile(f, icons));
+  const table = tableColours();
+  return listFiles(SRC).flatMap((f) => checkFile(f, icons, table));
 }
 
-module.exports = {run};
+module.exports = {run, checkFile, iconSizes, tableColours};
 
 if (require.main === module) {
   const found = run();

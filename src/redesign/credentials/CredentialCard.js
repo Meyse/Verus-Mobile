@@ -202,9 +202,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.semibold,
     fontSize: 56,
     lineHeight: 64,
+    // a11y-reason: the mark lies on the issuer's card colour, which the contrast test cannot know
+    // (a person checks it); the detail rows say "Expired" in plain text too.
     color: '#FFFFFFE6',
     transform: [{rotate: '-40deg'}],
   },
   notVerified: {fontSize: 36, lineHeight: 44, transform: [{rotate: '-30deg'}]},
+  // a11y-reason: the mark on a light issuer card colour (see `expired` above).
   markDark: {color: '#141414B3'},
 });

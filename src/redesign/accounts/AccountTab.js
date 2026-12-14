@@ -33,6 +33,8 @@ function Row({title, value, valueIcon, valueColor, chevron = true, onPress, disa
       testID={testID}
       android_ripple={disabled || busy ? undefined : RIPPLE}
       style={({pressed}) => [rippleClip, styles.row, !disabled && pressedStyle(pressed, styles.pressed)]}>
+      {/* a11y-reason: a disabled row (an inactive control, WCAG 1.4.3 exception) is dimmed to 40 %;
+          screen readers read its state "dimmed". */}
       <Text style={[type.label, {color: danger ? colors.error : colors.text}, disabled && styles.dim]} numberOfLines={1}>
         {title}
       </Text>

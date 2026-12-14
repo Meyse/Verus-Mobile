@@ -10,30 +10,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const {spawnSync} = require('child_process');
-const babel = require('@babel/core');
 const staticCheck = require('./staticCheck');
+const {load} = require('./loadTheme');
 
 const ROOT = path.resolve(__dirname, '../..');
 const THEME = path.join(ROOT, 'src/redesign/theme');
 const MD = process.argv.includes('--md');
 const rel = (f) => path.relative(ROOT, f);
-
-// Load an ES module of src/redesign/theme in plain Node (React Native stubbed: tokens.js only reads
-// Platform.OS).
-const cache = {};
-function load(file) {
-  if (cache[file]) return cache[file].exports;
-  const {code} = babel.transformFileSync(file, {babelrc: false, configFile: false, plugins: ['@babel/plugin-transform-modules-commonjs']});
-  const mod = {exports: {}};
-  cache[file] = mod;
-  const req = (id) => {
-    if (id === 'react-native') return {Platform: {OS: 'ios', select: (o) => o.ios ?? o.default}};
-    if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id.endsWith('.js') ? id : `${id}.js`));
-    return require(id);
-  };
-  new Function('exports', 'require', 'module', code)(mod.exports, req, mod);
-  return mod.exports;
-}
 
 function contrast() {
   const {colors} = load(path.join(THEME, 'tokens.js'));
