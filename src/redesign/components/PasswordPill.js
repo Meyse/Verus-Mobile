@@ -68,7 +68,7 @@ const styles = StyleSheet.create({
   group: {gap: 8},
   label: {color: colors.textSecondary},
   field: {
-    height: 56,
+    minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

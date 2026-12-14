@@ -11,6 +11,8 @@
 //           components/Text.js, which turns font scaling on; components/Text.js no
 //           longer passes allowFontScaling last                                    fail
 //   rule 6  every maxFontSizeMultiplier cap below 2 with its reason (the list)      warn
+//   rule 6  fixedLines (a line limit kept at large text) without "a11y-reason:"     fail
+//           with its reason (the list)                                            warn
 //   rule 7  line height below 1.5 x font size on text of 17 or less (AAA target)   warn
 //   rule 8  a touchable with no screen reader name (no label, no text inside)      fail
 //   rule 1, 2  a text colour (Text, TextInput style `color`, `placeholderTextColor`) or an
@@ -360,6 +362,12 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
         const last = el.attributes[el.attributes.length - 1];
         const on = last?.type === 'JSXAttribute' && last.name.name === 'allowFontScaling' && (last.value === null || attrExpr(last)?.value === true);
         if (!on) add('fail', 6, el, name, 'components/Text.js must pass allowFontScaling (true) as its last prop');
+      }
+      const fixed = attr(el, 'fixedLines');
+      if (fixed && !(attrExpr(fixed)?.type === 'BooleanLiteral' && !attrExpr(fixed).value)) {
+        const reason = reasonText(el.loc.start.line, fixed.loc.start.line);
+        if (reason) add('warn', 6, fixed, fixed.value ? src(attrExpr(fixed)) : 'true', `line limit kept at large text (a11y-reason: ${reason})`);
+        else add('fail', 6, fixed, 'fixedLines', 'fixedLines (a line limit kept at large text) with no "a11y-reason:" comment');
       }
       const maxScale = attr(el, 'maxFontSizeMultiplier');
       const ms = maxScale && num(attrExpr(maxScale));

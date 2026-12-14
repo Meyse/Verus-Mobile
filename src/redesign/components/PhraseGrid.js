@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', gap: 8},
   slot: {
     flex: 1,
-    height: 52,
+    minHeight: 52,
     borderRadius: radius.lg,
     backgroundColor: colors.fillSubtle,
     paddingHorizontal: 20,
@@ -122,11 +122,11 @@ const styles = StyleSheet.create({
   field: {borderColor: colors.borderField},
   focused: {borderColor: colors.accent},
   error: {borderColor: colors.error, backgroundColor: '#FF6B6B1A'},
-  number: {width: 20, color: colors.textSecondary, opacity: 0.6, fontVariant: ['tabular-nums']},
-  input: {flex: 1, color: colors.text, padding: 0, margin: 0, height: 50},
+  number: {minWidth: 20, color: colors.textSecondary, opacity: 0.6, fontVariant: ['tabular-nums']},
+  input: {flex: 1, color: colors.text, padding: 0, margin: 0, minHeight: 50},
   word: {flex: 1, color: colors.text},
   seg: {
-    height: 56,
+    minHeight: 56,
     padding: 5,
     gap: 4,
     borderRadius: radius.md,
@@ -136,7 +136,7 @@ const styles = StyleSheet.create({
   },
   segItem: {
     flex: 1,
-    height: 44,
+    minHeight: 44,
     borderRadius: 15,
     borderWidth: 1,
     borderColor: 'transparent',

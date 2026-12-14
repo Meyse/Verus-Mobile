@@ -85,9 +85,15 @@ function Tab({route, focused, label, labelSize, navigation, accounts, openName})
           )}
         </Pressable>
       </View>
+      {/* a11y-reason: the Material 3 navigation bar has a fixed height (80 dp, room for 150 %) and
+          five tabs share its width (72 dp each on a 360 dp phone); the label grows up to 150 % and
+          shrinks to fit its tab, so "Credentials" stays whole. TalkBack reads the full name. */}
       <Text
         style={[styles.label, {fontFamily: focused ? fonts.semibold : fonts.regular, fontSize: labelSize, color: focused ? colors.androidActive : colors.textSecondary}]}
-        numberOfLines={1}>
+        maxFontSizeMultiplier={1.5}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.6}>
         {label}
       </Text>
     </Pressable>

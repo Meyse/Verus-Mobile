@@ -172,5 +172,5 @@ export default function ImportPhrase({navigation}) {
 
 const styles = StyleSheet.create({
   content: {gap: 24},
-  links: {flexDirection: 'row', justifyContent: 'center', gap: 32, height: 44},
+  links: {flexDirection: 'row', justifyContent: 'center', gap: 32, minHeight: 44},
 });

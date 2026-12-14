@@ -39,7 +39,8 @@ describe('rule 6: redesign text follows the system text size', () => {
     const file = path.join(SRC, 'components/Text.js');
     const real = fs.readFileSync(file, 'utf8');
     expect(fails(real, file)).toEqual([]);
-    const broken = real.replace('<NativeText {...props} allowFontScaling />', '<NativeText allowFontScaling {...props} />');
+    const broken = real.replace('allowFontScaling />;\n}\n\nexport function TextInput', '/>;\n}\n\nexport function TextInput');
+    expect(broken).not.toBe(real);
     expect(fails(broken, file).map((f) => f.rule)).toEqual([6]);
   });
 });

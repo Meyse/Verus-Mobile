@@ -410,8 +410,9 @@ const styles = StyleSheet.create({
   chart: {height: BAR_MAX, alignSelf: 'center'},
   bar: {position: 'absolute', bottom: 0, width: 8, borderRadius: 2, backgroundColor: colors.surfaceRaised},
   barSelected: {backgroundColor: colors.primary},
-  ranges: {flexDirection: 'row', justifyContent: 'center'},
-  range: {width: 57, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12},
+  // The ranges grow with the system text size and wrap to a second line (accessibility rule 6).
+  ranges: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center'},
+  range: {minWidth: 57, minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 12},
   rangeText: {fontFamily: fonts.semibold, color: colors.textSecondary},
   // The selected range: the accent colour and an underline, a second sign (accessibility rule 3).
   rangeOn: {color: colors.accent, textDecorationLine: 'underline'},

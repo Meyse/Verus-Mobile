@@ -360,7 +360,7 @@ const styles = StyleSheet.create({
   center: {textAlign: 'center'},
   list: {gap: 8},
   row: {
-    height: 58,
+    minHeight: 58,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

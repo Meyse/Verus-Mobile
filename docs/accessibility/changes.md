@@ -99,3 +99,61 @@ Corrections after the merge of `main` at 9b7cea61 (findings: `baseline.md`, "Rou
 | --- | --- | --- | --- | --- | --- |
 | Money > a coin > a transaction row > transaction sheet: copy buttons next to From, To, Message, Transaction ID | `components/CopyButton.js` | 44 x 44, no hitSlop | `hitSlop={2}` (48) | 4 | Below 48 dp on Android; no visible change |
 | Money > a coin > a transaction row > transaction sheet | `money/TxSheet.js` colours | not in the contrast table | 5 pairs added to `theme/contrastPairs.js`; all pass AA (lowest 6.66:1) | 1 | No visible change |
+
+### System text size (rule 6)
+
+Before: every redesign text kept its size whatever the system setting (the app turns font scaling
+off for all `Text` and `TextInput` in `patches/react-native+0.88.1.patch`). After: the redesign's
+`Text` and `TextInput` come from `src/redesign/components/Text.js`, which turns scaling on; the old
+wallet screens keep the app default (off). The gate fails on a `Text` or `TextInput` from
+`react-native` in `src/redesign`. At a larger text size a line limit (`numberOfLines`) is lifted, so
+names, addresses and titles wrap instead of ending in "...", and their rows grow; a text that shrinks
+to fit (`adjustsFontSizeToFit`, the big balances) keeps its line.
+
+| Screen and how to reach it | Component | Before | After | Rule | Why |
+| --- | --- | --- | --- | --- | --- |
+| Every redesigned screen | `components/Text.js` | fixed text size, one-line names cut with "..." | follows iOS Larger Text and Android font size; lines wrap when the text is larger | 6 | Text follows the system text size |
+| Buttons on every screen (Continue, Create request, Back up now, ...) | `components/ValuButton.js` | `height: 50`, one line | `minHeight: 50`, label wraps, centred | 6 | A fixed height cut a large label |
+| Home: credential offer and share request cards ("Accept", "Decline") | `credentials/HomeRequests.js` | `height: 40` | `minHeight: 40` | 6 | |
+| Import > Private key; Import > Recovery phrase; Import > Chip; Backup > Chip password: link row under the form | `ImportKey.js`, `ImportPhrase.js`, `ImportNfcPassword.js`, `ChipPassword.js` | `height: 44` | `minHeight: 44` | 6 | |
+| Import > Private key: key field | `ImportKey.js` | `height: 112` | `minHeight: 112` | 6 | |
+| Import > Recovery phrase: word fields, word numbers, "12 words / 24 words" | `components/PhraseGrid.js` | heights 52, 50, 56, 44; number column 20 wide | minimum heights; number column `minWidth: 20` | 6 | "24" at 200 % did not fit 20 px |
+| Backup > Verify words: word chips | `VerifyPhrase.js` | `height: 44` | `minHeight: 44` | 6 | |
+| Welcome > Import: import way sheet (big option, two small options, row option) | `ImportWaySheet.js` | heights 124, 104, 72 | minimum heights | 6 | |
+| Onboarding > Name your account: field | `NameProfile.js` | `height: 56` | `minHeight: 56` | 6 | |
+| Backup > Choose a way: option rows | `ChooseWay.js` | `height: 58` | `minHeight: 58` | 6 | |
+| Password pills (Backup > Chip backup > Lock, wallet password sheet) | `components/PasswordPill.js` | `height: 56` | `minHeight: 56` | 6 | |
+| Import > Recovery phrase: "Scan QR" pill and other pill buttons | `components/Layout.js` PillButton | `height: 44` | `minHeight: 44` | 6 | |
+| Money > a coin > a transaction row > transaction sheet: "Pending" / "Confirmed" badge | `money/TxSheet.js` | `height: 30` | `minHeight: 30`, padding 4 above and below | 6 | |
+| Money > a coin, Money > details: chart ranges | `money/parts.js` RangeRow | 57 x 44 each, one row | minimum 57 x 44, the row wraps to a second line | 6 | Large range labels did not fit |
+| Credentials tab: stacked cards (a card under another) | `credentials/CredentialCard.js` strip | bottom padding 12 | bottom padding 24, same height at default size | 6 | A wrapped title stays clear of the card in front (it covers 16) |
+| Credential card: issuer logo letters | `CredentialCard.js` logo | `height: 32` | `minHeight: 32` | 6 | |
+| Import > Recovery phrase, Backup words: word number in a word field | `theme/contrastPairs.js` | pair measured on the screen colour only | pair on the word field fill added: 5.92:1 | 1 | Found by the colour check review; passes |
+
+Caps (each has its `a11y-reason:` next to it; `corepack pnpm a11y` lists them as rule 6 warnings):
+
+| Where | Cap | Reason |
+| --- | --- | --- |
+| Account tile letter (Account tab, Manage accounts, Select account, Android tab bar) `accounts/AccountUi.js` | 100 % | The letter is a picture in a fixed circle; the account name next to it follows the system size (round 1) |
+| Android tab bar labels `home/AndroidTabBar.js` | 150 %, then shrinks to fit its tab | The Material 3 bar is 80 dp high (room for 150 %) and five tabs share the width (72 dp each on a 360 dp phone): "Credentials" stays whole. TalkBack reads the full name |
+
+Not capped: the iOS tab bar is the system tab bar (UIKit follows the system size and shows the
+large content viewer on a long press).
+
+Check at the largest text size (iOS Larger Text at the largest accessibility size, Android font
+size and display size at maximum), most at risk first:
+
+1. Account > Manage accounts: rows with the Move up / Move down buttons; long names wrap in a narrow
+   column; the drag must still place rows on their own step.
+2. Android tab bar: labels at 150 %, "Credentials" shrinks to fit; nothing cut at the bottom.
+3. Money > a coin, Money > details: chart ranges wrap to two lines; balance shrinks to fit.
+4. Import > Recovery phrase (24 words): word fields in two columns with numbers; the "12 words /
+   24 words" switch.
+5. Backup > Verify words: word chips three in a row.
+6. Credentials tab: stacked cards with long titles (wrap above the card in front).
+7. Money > a coin > a transaction: rows with an address and a copy button; the status badge.
+8. Welcome > Import: import way sheet options (fixed design heights are now minimums).
+9. Home: credential offer and share request cards (two buttons side by side).
+10. Sheets with two buttons side by side (`Sheet.js` tight form): labels wrap inside the buttons.
+11. Onboarding steps (`StepList`): step labels and the fixed artboard layout of Welcome.
+12. Account tab: rows with a value at the right ("Security", "Backup") wrap under each other.

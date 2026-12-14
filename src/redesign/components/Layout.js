@@ -1021,7 +1021,7 @@ const styles = StyleSheet.create({
   track: {height: 4, borderRadius: 2, backgroundColor: colors.progressTrack, overflow: 'hidden'},
   fill: {height: 4, borderRadius: 2, backgroundColor: colors.primary},
   pill: {
-    height: 44,
+    minHeight: 44,
     minWidth: 110,
     borderRadius: 22,
     paddingLeft: 12,

@@ -116,7 +116,7 @@ export default function ImportKey({navigation}) {
 const styles = StyleSheet.create({
   content: {gap: 24},
   field: {
-    height: 112,
+    minHeight: 112,
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderRadius: radius.lg,
@@ -129,5 +129,5 @@ const styles = StyleSheet.create({
   focused: {borderColor: colors.accent},
   error: {borderColor: colors.error},
   input: {flex: 1, color: colors.text, lineHeight: 22, padding: 0, textAlignVertical: 'top'},
-  links: {flexDirection: 'row', justifyContent: 'center', height: 44},
+  links: {flexDirection: 'row', justifyContent: 'center', minHeight: 44},
 });

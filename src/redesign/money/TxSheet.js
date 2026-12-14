@@ -129,7 +129,8 @@ const styles = StyleSheet.create({
   sheet: {paddingTop: 8, paddingHorizontal: 20, paddingBottom: 24},
   header: {flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12, paddingBottom: 20},
   headerText: {flexShrink: 1, gap: 2},
-  badge: {flexDirection: 'row', alignItems: 'center', gap: 6, height: 30, paddingLeft: 10, paddingRight: 12, borderRadius: 15},
+  // minHeight: the badge grows with the system text size (accessibility rule 6).
+  badge: {flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 30, paddingVertical: 4, paddingLeft: 10, paddingRight: 12, borderRadius: 15},
   amount: {
     flexDirection: 'row',
     alignItems: 'center',

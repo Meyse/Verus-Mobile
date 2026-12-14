@@ -266,5 +266,5 @@ export default function ChipPassword({navigation}) {
 const styles = StyleSheet.create({
   content: {gap: 24},
   fields: {gap: 8},
-  links: {flexDirection: 'row', justifyContent: 'center', height: 44},
+  links: {flexDirection: 'row', justifyContent: 'center', minHeight: 44},
 });

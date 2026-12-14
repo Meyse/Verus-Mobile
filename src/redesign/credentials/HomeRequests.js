@@ -130,7 +130,7 @@ const styles = StyleSheet.create({
   cardText: {flex: 1, gap: 2},
   titleRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
   buttons: {flexDirection: 'row', gap: 8},
-  button: {flex: 1, height: 40, borderRadius: 20},
+  button: {flex: 1, minHeight: 40, borderRadius: 20},
   // Figma Home 2078:34913: header bottom at 111, "Activity" at 486, with 32 above it in HomeScreen.
   area: {minHeight: 343},
   // Icon at top 221 (110 under the header), text column 323 wide on 393.

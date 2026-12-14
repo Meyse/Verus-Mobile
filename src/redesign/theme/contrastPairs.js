@@ -42,6 +42,7 @@ export const PAIRS = [
   {fg: {color: 'textSecondary', opacity: 0.6}, bg: SCREEN, kind: 'text', where: 'Onboarding: done and next step labels; Create password footnote'},
   {fg: {color: 'textSecondary', opacity: 0.8}, bg: ROW, kind: 'text', where: 'Money details, Coin detail: quiet captions'},
   {fg: {color: 'textSecondary', opacity: 0.53}, bg: SCREEN, kind: 'text', where: 'Home: zero crypto amount caption'},
+  {fg: {color: 'textSecondary', opacity: 0.6}, bg: ROW, kind: 'text', where: 'Import recovery phrase, Backup words: word number in a word field'},
   {fg: {color: 'text', opacity: 0.8}, bg: ROW, kind: 'text', where: 'Money: action card description'},
   {fg: 'textPlaceholder', bg: FIELD, kind: 'text', where: 'Name profile: field placeholder'},
   {fg: 'textPlaceholder', bg: FIELD_LIGHT, kind: 'text', where: 'Receive amount, old-wallet password: field placeholder'},

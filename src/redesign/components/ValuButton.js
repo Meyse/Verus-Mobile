@@ -49,7 +49,7 @@ export default function ValuButton({
         ) : (
           <>
             {icon}
-            <Text style={[type.label, {color: textColor}]} numberOfLines={1}>
+            <Text style={[type.label, styles.label, {color: textColor}]} numberOfLines={1}>
               {label}
             </Text>
           </>
@@ -76,7 +76,9 @@ export function TextLink({label, onPress, style, testID, align = 'center'}) {
 
 const styles = StyleSheet.create({
   base: {
-    height: 50,
+    // minHeight: the button grows with the system text size and its label wraps (rule 6).
+    minHeight: 50,
+    paddingVertical: 8,
     borderRadius: radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -92,6 +94,7 @@ const styles = StyleSheet.create({
   // The designs define no disabled style (DESIGN.md, Open points). The flow note keeps
   // Continue "off" on error screens; this build dims it to 40 %.
   disabled: {opacity: 0.4},
+  label: {flexShrink: 1, textAlign: 'center'},
   link: {minHeight: 44, justifyContent: 'center', paddingHorizontal: 8},
   linkText: {color: colors.primary, textDecorationLine: 'underline'},
 });

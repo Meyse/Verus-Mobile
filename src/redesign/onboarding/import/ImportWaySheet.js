@@ -117,7 +117,7 @@ export const sheetStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   card: sheetStyles.card,
   big: {
-    height: 124,
+    minHeight: 124,
     padding: 16,
     borderRadius: radius.md,
     backgroundColor: colors.primary,
@@ -131,7 +131,7 @@ const styles = StyleSheet.create({
   row: sheetStyles.row,
   small: {
     flex: 1,
-    height: 104,
+    minHeight: 104,
     padding: 16,
     borderRadius: radius.md,
     backgroundColor: '#FFFFFF0A',
@@ -142,7 +142,7 @@ const styles = StyleSheet.create({
   smallPressed: {backgroundColor: '#FFFFFF14'},
   smallLabel: {color: colors.text},
   rowTile: {
-    height: 72,
+    minHeight: 72,
     padding: 16,
     flexDirection: 'row',
     alignItems: 'center',

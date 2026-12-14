@@ -144,5 +144,5 @@ const styles = StyleSheet.create({
   input: {flex: 1, color: colors.text, padding: 0, lineHeight: 19, height: 19},
   bullets: {letterSpacing: 1.9},
   note: {color: colors.textSecondary},
-  links: {flexDirection: 'row', justifyContent: 'center', height: 44},
+  links: {flexDirection: 'row', justifyContent: 'center', minHeight: 44},
 });

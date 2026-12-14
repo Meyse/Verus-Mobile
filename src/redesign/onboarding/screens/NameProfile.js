@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
   note: {color: colors.textSecondary},
   test: {color: colors.highlight},
   field: {
-    height: 56,
+    minHeight: 56,
     justifyContent: 'center',
     paddingHorizontal: 20,
     borderRadius: radius.field,

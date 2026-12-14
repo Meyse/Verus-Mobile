@@ -172,12 +172,14 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     minHeight: 220,
   },
-  strip: {minHeight: STRIP_HEIGHT + 16},
+  // The next card covers the bottom 16 (CredentialsTab overlap): a title that wraps at a large
+  // system text size stays clear of it.
+  strip: {minHeight: STRIP_HEIGHT + 16, paddingBottom: 24},
   header: {flexDirection: 'row', alignItems: 'flex-start', gap: 8, minHeight: 32},
   title: {flex: 1, color: colors.text},
   logo: {
     minWidth: 32,
-    height: 32,
+    minHeight: 32,
     paddingHorizontal: 4,
     borderRadius: 10.667,
     backgroundColor: '#00000014',

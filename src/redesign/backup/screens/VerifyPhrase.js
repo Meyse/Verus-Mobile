@@ -154,7 +154,7 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', gap: 8},
   chip: {
     flex: 1,
-    height: 44,
+    minHeight: 44,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
