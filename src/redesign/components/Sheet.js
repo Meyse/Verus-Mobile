@@ -36,7 +36,10 @@ export function SheetDragArea({children, style}) {
 // scrolls, and what is outside it (the buttons of a question) stays on the screen. Scrolling is on
 // only while the content does not fit, so a sheet that fits (every sheet at the default text size)
 // drags and looks as before. Android: nestedScrollEnabled, inside the bottom sheet's drag.
+const plainIos = fontScale => IOS && fontScale <= 1;
+
 export function SheetScroll({children, style, contentContainerStyle, testID}) {
+  const plain = plainIos(useWindowDimensions().fontScale);
   const [box, setBox] = useState(0);
   const [inner, setInner] = useState(0);
   const scrolls = inner > box + 1;
@@ -46,6 +49,9 @@ export function SheetScroll({children, style, contentContainerStyle, testID}) {
     reportScrolls?.(scrolls);
   }, [reportScrolls, scrolls]);
   useEffect(() => () => reportScrolls?.(false), [reportScrolls]);
+  // iOS at the default text size: a plain View, exactly as before round 3 (a ScrollView inside the
+  // system sheet moved the content by the padding of the card).
+  if (plain) return <View style={contentContainerStyle}>{children}</View>;
   return (
     <ScrollView
       style={[styles.scroll, style]}
@@ -254,12 +260,15 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
     const room = tightForm ? screenH - insets.top - 8 : screenH - insets.top - 16;
     return Math.max(120, room - (tightForm || fontScale > 1 ? keyboardHeight : 0));
   };
+  // iOS at the default text size: the layout of before round 3 (no scroll wrapper, height limit
+  // only for `fit`); the limit and the scroll are for larger text.
+  const plain = plainIos(fontScale);
   const renderContent = (tightForm, limit = limitFor(tightForm, keyboard)) => (
     // collapsable={false}: a list inside the sheet must not become a direct child of the system
     // sheet; react-native-screens would take it for the sheet's own scroll view and resize it.
     <View
       collapsable={false}
-      style={[IOS ? styles.bodyIos : {paddingBottom: Math.max(16, insets.bottom)}, {maxHeight: limit}]}
+      style={[IOS ? styles.bodyIos : {paddingBottom: Math.max(16, insets.bottom)}, plain ? fit && {maxHeight: screenH - insets.top - 16} : {maxHeight: limit}]}
       onTouchEndCapture={
         drawn
           ? () => {
@@ -277,8 +286,8 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
       }
       testID={testID}>
       {IOS ? <View style={styles.grabberSpace} /> : handle}
-      {fit || ownScroll ? (
-        <View collapsable={false} style={[cardStyle, tightForm && tightCardStyle, styles.fitBody]}>
+      {plain || fit || ownScroll ? (
+        <View collapsable={false} style={[cardStyle, tightForm && tightCardStyle, (fit || (ownScroll && !plain)) && styles.fitBody]}>
           <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
         </View>
       ) : (
