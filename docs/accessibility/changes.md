@@ -195,7 +195,7 @@ Account tab could use the SF Symbol `a.circle` / `a.circle.fill` pair. Done on 2
   At sizes above the default, names, addresses and titles wrap instead of ending in "...".
 - Android tab bar labels: up to 150 %, then they shrink to fit their tab.
 - Chart ranges wrap to a second line at a large text size.
-- iOS tab bar on iOS 15 to 18: done on 2026-12-14, the selected tab has a filled icon (see above).
+- iOS tab bar on iOS 15 to 18: done on 2026-12-14, the selected tab has a filled icon (see above). The same day Max asked for the filled icon on iOS 26 also: `iosTabIcon` no longer tests the iOS version; the Account symbol has no fill when not selected on every version.
 - Money chart: a visible way to read one value without a drag (sighted users) is not built.
 
 ### Found by review (Codex, round 2)

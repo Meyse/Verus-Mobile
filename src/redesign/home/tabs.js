@@ -38,18 +38,14 @@ export const iosAccountSymbol = (initial, filled = true) => {
 };
 
 // The icon of an iOS tab (accessibility rule 3, WCAG 1.4.1: colour is not the only sign of the
-// selected tab). iOS 15 to 18: the selected tab has a filled icon, the others a line icon.
-// iOS 26 and later (glass): the system capsule marks the selected tab, so the icon stays as it was
-// (line images; the Account symbol filled).
-export const iosTabIcon = (name, initial, focused, glass) => {
+// selected tab). On every iOS version the selected tab has a filled icon and the others a line
+// icon (Max, 2026-12-14: also on iOS 26, on the system capsule).
+export const iosTabIcon = (name, initial, focused) => {
   if (name === 'Account') {
-    return {
-      type: 'sfSymbol',
-      name: iosAccountSymbol(initial, glass || focused),
-    };
+    return {type: 'sfSymbol', name: iosAccountSymbol(initial, focused)};
   }
   const {image, imageFilled} = TAB_ICONS[name];
-  return {type: 'image', source: !glass && focused ? imageFilled : image};
+  return {type: 'image', source: focused ? imageFilled : image};
 };
 
 export const PLACEHOLDERS = {
