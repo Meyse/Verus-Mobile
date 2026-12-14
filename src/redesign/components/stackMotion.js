@@ -8,6 +8,7 @@
 // see androidPageOptions below). iOS: unchanged.
 import {Animated, Easing, Platform} from 'react-native';
 import {W_BOX} from './gradientMorph';
+import {previewFrame} from './predictiveBack';
 
 const IS_ANDROID = Platform.OS === 'android';
 // Android 17: a new page fades in and grows from about 90 % (DESIGN.md, Platform: Android).
@@ -72,9 +73,52 @@ export const forFadeScaleAndroid = ({current, next, layouts}) => {
   return {cardStyle: {opacity: Animated.multiply(shown, covered), transform: [{translateX: shift}, {scale}]}};
 };
 
+// forFadeScaleAndroid with the back gesture preview (predictiveBack.js, Android 16+): `preview`
+// holds an Animated progress per card (by the stack's interpolation index) and the side the page
+// moves to. The top card shrinks to 90 %, gets rounded corners and moves with the finger; the card
+// under it shows dimmed in place. At progress 0 the frames are those of forFadeScaleAndroid. A
+// release closes the page with the page close from where the preview is (the close multiplies
+// with it); the page under it comes back from the dim.
+const previewInterpolators = new WeakMap();
+const clamped = (value, outputRange) => value.interpolate({inputRange: [0, 1], outputRange, extrapolate: 'clamp'});
+export function forFadeScaleAndroidPreview(preview) {
+  const known = previewInterpolators.get(preview);
+  if (known) return known;
+  const interpolator = ({current, next, index, layouts}) => {
+    const width = layouts.screen.width;
+    const end = previewFrame(1, width, 'left');
+    const shown = clamped(current.progress, [0, 1]);
+    const scale = clamped(current.progress, [PAGE_SCALE_FROM, 1]);
+    if (!next) {
+      const p = preview.at(index);
+      return {
+        cardStyle: {
+          opacity: shown,
+          overflow: 'hidden',
+          borderRadius: clamped(p, [0, end.borderRadius]),
+          transform: [
+            {translateX: Animated.multiply(preview.direction, clamped(p, [0, end.translateX]))},
+            {scale: Animated.multiply(scale, clamped(p, [1, end.scale]))},
+          ],
+        },
+      };
+    }
+    const p = preview.at(index + 1);
+    const seen = clamped(Animated.add(clamped(next.progress, [1, 0]), clamped(p, [0, end.underOpacity])), [0, 1]);
+    const shift = Animated.multiply(clamped(next.progress, [0, -width * 0.08]), clamped(p, [1, 0]));
+    return {cardStyle: {opacity: Animated.multiply(shown, seen), transform: [{translateX: shift}, {scale}]}};
+  };
+  previewInterpolators.set(preview, interpolator);
+  return interpolator;
+}
+
 // Screen options for an Android stack of full-screen pages. reduceMotion: the system asks for no
 // animations (Reanimated useReducedMotion, as the tab bar and the onboarding glow).
-export const androidPageOptions = reduceMotion => ({
-  cardStyleInterpolator: forFadeScaleAndroid,
+// preview (Android 16+, the Home stack): the back gesture preview. The page under the top one stays
+// attached (detachPreviousScreen: false), so it can show behind the preview; it stays transparent
+// until then.
+export const androidPageOptions = (reduceMotion, preview = null) => ({
+  cardStyleInterpolator: preview ? forFadeScaleAndroidPreview(preview) : forFadeScaleAndroid,
+  ...(preview ? {detachPreviousScreen: false} : null),
   transitionSpec: reduceMotion ? {open: PAGE_AT_ONCE, close: PAGE_AT_ONCE} : {open: PAGE_OPEN, close: PAGE_CLOSE},
 });

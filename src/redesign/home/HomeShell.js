@@ -21,6 +21,7 @@ import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import {SheetHost} from '../components/systemSheet';
 import {SharedBack} from '../components/Layout';
 import {androidPageOptions} from '../components/stackMotion';
+import {HOME_PREVIEW, PreviewStackState, usePreviewController} from '../components/usePredictiveBack';
 import BackupNavigator from '../backup/BackupNavigator';
 import AndroidTabBar from './AndroidTabBar';
 import HomeScreen from './HomeScreen';
@@ -186,8 +187,9 @@ export default function HomeShell({navigation}) {
 }
 
 const MAIN_STACK_OPTIONS = {headerShown: false, cardStyle: {backgroundColor: colors.surface}};
-const ANDROID_MAIN_STACK_OPTIONS = {...MAIN_STACK_OPTIONS, ...androidPageOptions(false)};
-const ANDROID_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, ...androidPageOptions(true)};
+// HOME_PREVIEW: the back gesture preview, Android 16+ (components/predictiveBack.js); null elsewhere.
+const ANDROID_MAIN_STACK_OPTIONS = {...MAIN_STACK_OPTIONS, ...androidPageOptions(false, HOME_PREVIEW)};
+const ANDROID_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, ...androidPageOptions(true, HOME_PREVIEW)};
 
 // Android: the system "Remove animations" setting, also when it changes while the app runs (the
 // Reanimated value is read once at start).
@@ -214,9 +216,11 @@ function useAndroidReduceMotion() {
 // icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add account
 // give theirs to it too.
 // Android: each page opens with the page motion of Android 17 (fade and grow, stackMotion.js).
+// Android 16+: a back swipe previews the page's close (components/predictiveBack.js).
 // iOS: the default slide, unchanged.
 function MainStack() {
   const reduceMotion = useAndroidReduceMotion();
+  const {controller: preview, screenListeners} = usePreviewController(HOME_PREVIEW, reduceMotion);
   const screenOptions = IS_IOS
     ? MAIN_STACK_OPTIONS
     : reduceMotion
@@ -226,7 +230,13 @@ function MainStack() {
     <SharedBack>
       <Stack.Navigator
         screenOptions={screenOptions}
-        layout={({children, navigation: stack}) => <AccountsProvider navigation={stack}>{children}</AccountsProvider>}>
+        screenListeners={screenListeners}
+        layout={({children, state, descriptors, navigation: stack}) => (
+          <AccountsProvider navigation={stack}>
+            {preview ? <PreviewStackState controller={preview} state={state} descriptors={descriptors} /> : null}
+            {children}
+          </AccountsProvider>
+        )}>
         <Stack.Screen name="RedesignTabs" component={Tabs} />
         <Stack.Screen name="RedesignSettings" component={SettingsScreen} />
         <Stack.Screen name="RedesignMoneyDetails" component={MoneyDetailsScreen} />
