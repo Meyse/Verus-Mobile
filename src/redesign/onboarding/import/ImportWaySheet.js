@@ -129,8 +129,9 @@ export function WaySheetTitle({children}) {
 
 export const sheetStyles = StyleSheet.create({
   card: {padding: 12, gap: 8},
-  // In line with the text of the tiles (card 12 + tile 16); 12 above the first tile with the gap.
-  title: {color: colors.text, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 4},
+  // In line with the text of the tiles. The space above and below is that of "Select account"
+  // (32 from the handle, 24 to the first tile; measured on iOS 2026-12-14).
+  title: {color: colors.text, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12},
   row: {flexDirection: 'row', gap: 8},
 });
 
