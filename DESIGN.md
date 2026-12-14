@@ -1011,7 +1011,8 @@ below).
 - Scrim: the system scrim over the whole window. No blur, no gradient border.
 - Drag handle: 32 × 4, radius 2, white at 40 %, centred on top (the app
   draws it; react-native-screens has none on Android).
-- Close: a drag down, a tap on the scrim, and Back. A sheet that is not on
+- Close: a tall sheet (detent 1.0, full height below the status bar) has no scrim strip above it to
+  tap: it closes with the X, a drag down and Back. A sheet that is not on
   the screen yet (it waits for the sheet before it to go) ignores Back.
 - A sheet that holds an action that must finish (`holdsAction`: the Share
   Request confirm step and its result, the old-wallet password sheet) is

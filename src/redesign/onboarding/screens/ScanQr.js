@@ -1,7 +1,7 @@
 // R03d Scan QR code: camera view, dim overlay with a 218 x 218 window, corner marks, close mark
 // and one hint line. A valid phrase or key goes on to the password step.
 import React, {useEffect, useRef, useState} from 'react';
-import {StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Platform, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {useIsFocused} from '@react-navigation/native';
 import {Camera, useCameraDevice, useCodeScanner} from 'react-native-vision-camera';
 import Svg, {Path} from 'react-native-svg';
@@ -20,6 +20,8 @@ function Corner({style, rotate}) {
     </Svg>
   );
 }
+
+const IS_ANDROID = Platform.OS === 'android';
 
 export default function ScanQr({navigation}) {
   const ob = useOnboarding();
@@ -88,7 +90,7 @@ export default function ScanQr({navigation}) {
         {error ?? (device ? 'Hold the QR code inside the frame.' : 'No camera found on this device.')}
       </Text>
       </FadeView>
-      <View style={[styles.close, {top}]}>
+      <View style={[styles.close, IS_ANDROID ? {top: top - 4, ...styles.closeAndroid} : {top}]}>
         <BackButton onPress={() => navigation.goBack()} icon="close" label="Close" testID="scan-close" />
       </View>
     </View>
@@ -101,4 +103,6 @@ const styles = StyleSheet.create({
   corner: {position: 'absolute'},
   hint: {position: 'absolute', left: 36, right: 36, textAlign: 'center', color: colors.textSecondary},
   close: {position: 'absolute', left: 20},
+  // Android: a 48 dp high centred row (same centre as before); the circle's left edge on the hint's (36 dp).
+  closeAndroid: {left: 36, height: 48, justifyContent: 'center'},
 });

@@ -560,6 +560,34 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
   if (!IS_ANDROID && glass) {
     return <GlassIconButton onPress={onPress} onPressIn={Keyboard.dismiss} icon={icon} label={label} testID={testID} />;
   }
+  const glyph = <Icon name={IS_ANDROID && icon === 'back' ? 'backAndroid' : icon} />;
+  if (IS_ANDROID) {
+    // The pressable is the 48 x 48 dp touch and TalkBack target. The 40 dp circle is drawn inside it;
+    // the -4 margins keep the circle on the content edge and the row at 40 dp. The round foreground
+    // ripple (radius 20) sits on the circle itself, so it shows over the fill. The circle is a
+    // Pressable with no accessibility of its own: it takes the taps on the circle, the outer one the ring.
+    return (
+      <Pressable
+        onPress={onPress}
+        onPressIn={Keyboard.dismiss}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={testID}
+        style={styles.backTouchAndroid}>
+        <FadeView>
+          <Pressable
+            onPress={onPress}
+            onPressIn={Keyboard.dismiss}
+            accessible={false}
+            importantForAccessibility="no-hide-descendants"
+            android_ripple={{...RIPPLE, radius: BACK_CIRCLE / 2}}
+            style={[rippleClip, styles.backAndroid]}>
+            {glyph}
+          </Pressable>
+        </FadeView>
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       onPress={onPress}
@@ -569,10 +597,8 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
       hitSlop={4}
       testID={testID}
       android_ripple={{color: '#FFFFFF29', borderless: true, radius: BACK_CIRCLE / 2}}
-      style={({pressed}) => [IS_ANDROID ? styles.backHitAndroid : styles.backHit, pressed && !IS_ANDROID && {opacity: 0.7}]}>
-      <FadeView style={[styles.back, IS_ANDROID ? styles.backAndroid : styles.backPlain]}>
-        <Icon name={IS_ANDROID && icon === 'back' ? 'backAndroid' : icon} />
-      </FadeView>
+      style={({pressed}) => [styles.backHit, pressed && {opacity: 0.7}]}>
+      <FadeView style={[styles.back, styles.backPlain]}>{glyph}</FadeView>
     </Pressable>
   );
 }
@@ -1017,9 +1043,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // Android: the icon in a soft round fill, 40 dp; hitSlop 4 makes the 48 dp touch area.
-  backHitAndroid: {width: BACK_CIRCLE, height: BACK_CIRCLE},
-  backAndroid: {width: BACK_CIRCLE, height: BACK_CIRCLE, borderRadius: BACK_CIRCLE / 2, backgroundColor: colors.fillBackButton},
+  // Android: the 48 dp touch target (margin -4 keeps the layout box at 40) around the 40 dp round circle.
+  backTouchAndroid: {width: 48, height: 48, margin: -4, alignItems: 'center', justifyContent: 'center'},
+  backAndroid: {width: BACK_CIRCLE, height: BACK_CIRCLE, borderRadius: BACK_CIRCLE / 2, backgroundColor: colors.fillBackButton, alignItems: 'center', justifyContent: 'center'},
   // iOS: the close button of a system sheet while the sheet closes.
   backPlain: {backgroundColor: colors.fillIconButton},
   sharedGlass: {position: 'absolute', left: SIDE, width: 44, height: 44},
