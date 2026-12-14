@@ -73,7 +73,9 @@ export const fetchSumsubToken = async (getSumsubSdkToken, payload) => {
   return token;
 };
 
-// Token handler for the SDK: asks the server again with the same payload.
+// Token handler for the SDK: asks the server again with the same payload. When it rejects, the
+// module passes null to the native side: on iOS the SDK gets nil at once; on Android the patch in
+// patches/ ends the token wait at once (without it the module polls for up to 120 s).
 export const createTokenRefreshHandler = (getSumsubSdkToken, payload) => () =>
   fetchSumsubToken(getSumsubSdkToken, payload);
 
