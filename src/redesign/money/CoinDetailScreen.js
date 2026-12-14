@@ -150,7 +150,7 @@ export default function CoinDetailScreen({navigation, route}) {
   if (!detail) {
     return (
       <View style={styles.root}>
-        <TopBar onBack={() => navigation.goBack()} edge={20} />
+        <TopBar onBack={() => navigation.goBack()} />
       </View>
     );
   }
@@ -250,7 +250,7 @@ export default function CoinDetailScreen({navigation, route}) {
           showsVerticalScrollIndicator={false}
           scrollEnabled={!scrub}
         />
-        <TopBar onBack={() => navigation.goBack()} edge={20} />
+        <TopBar onBack={() => navigation.goBack()} />
         <PlacesSheet visible={placesOpen} onClose={() => setPlacesOpen(false)} detail={detail} places={places} />
         <TxSheet visible={txOpen} onClose={() => setTxOpen(false)} tx={txShown} detail={detail} />
         <ReceiveSheet visible={receiveOpen} onClose={() => setReceiveOpen(false)} coinId={detail.coin.id} />

@@ -107,7 +107,7 @@ export default function MoneyDetailsScreen({navigation}) {
           </View>
         ) : null}
       </ScrollView>
-      <TopBar onBack={() => navigation.goBack()} edge={20} />
+      <TopBar onBack={() => navigation.goBack()} />
     </View>
   );
 }

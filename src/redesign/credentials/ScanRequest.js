@@ -165,12 +165,12 @@ const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: colors.surfaceRaised},
   corner: {position: 'absolute'},
   band: {position: 'absolute', left: 0, right: 0, top: 0, paddingHorizontal: 20, paddingBottom: 24, gap: 16, backgroundColor: colors.surfaceCard},
-  // Android: the left edge of the close circle is the left edge of the hint text (20 + 4 = 24).
-  bandRow: {flexDirection: 'row', alignItems: 'center', gap: 8, ...(TITLE_LEFT ? {marginLeft: 4, minHeight: BACK_SIZE} : null)},
+  // Android: the close circle, the title row and the hint share the left edge (the band's 20).
+  bandRow: {flexDirection: 'row', alignItems: 'center', gap: 8, ...(TITLE_LEFT ? {minHeight: BACK_SIZE} : null)},
   bandSide: {width: BACK_SIZE},
   title: {flex: 1, textAlign: 'center', color: colors.text},
   titleLeft: {...type.titlePage, textAlign: 'left', marginLeft: 8},
-  hintLeft: {textAlign: 'left', paddingHorizontal: 4},
+  hintLeft: {textAlign: 'left', paddingHorizontal: 0},
   hint: {textAlign: 'center', color: colors.textSecondary, paddingHorizontal: 40},
   paste: {position: 'absolute', left: 40, right: 40, bottom: 56},
 });

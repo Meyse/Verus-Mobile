@@ -29,8 +29,11 @@ const IS_ANDROID = Platform.OS === 'android';
 // 48 dp touch area with a round ripple and no circle (DESIGN.md, Platform: Android).
 export const BACK_SIZE = IS_ANDROID ? 48 : 44;
 // Android: the soft round fill is 40 dp. The touch area is 4 dp wider on each side (hitSlop), so the
-// circle's left edge is the left edge of the button's place: put that on the content edge.
+// circle's left edge is the left edge of the button's place.
 const BACK_CIRCLE = 40;
+// Android: the circle's left edge is at one fixed place on every screen (Android 17 keeps the button
+// fixed; the content below keeps its own edge). The 48 dp touch area starts 4 dp further left.
+export const BACK_LEFT_ANDROID = 20;
 const SIDE = IS_ANDROID ? 16 : 20;
 
 // Top of the back-button row: 8 below the status bar, as in Paper (T62 under a 54 bar, T44 under 36).
@@ -623,14 +626,10 @@ export function PillButton({icon, label, onPress, testID}) {
 }
 
 // Back button + thin progress bar (+ an optional pill at the right).
-// Android: the circle of the back button sits on the content edge of the screen: `edge` or the edge
-// the screen's DenseScreen gives (TopBarEdgeContext), else the 16 dp gutter. iOS: unchanged.
-export const TopBarEdgeContext = createContext(null);
-
-export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID, edge}) {
+// Android: the circle of the back button is at BACK_LEFT_ANDROID on every screen. iOS: unchanged.
+export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID}) {
   const top = useTopBarTop();
-  const edgeFromScreen = useContext(TopBarEdgeContext);
-  const barLeft = IS_ANDROID ? edge ?? edgeFromScreen ?? SIDE : SIDE;
+  const barLeft = IS_ANDROID ? BACK_LEFT_ANDROID : SIDE;
   const {width} = useWindowDimensions();
   // Paper: bar from x 80; iOS ends 80 from the right edge (W242 on 402), Android 16 (W316 on 412).
   // With the Scan QR pill the bar stops 36 before the pill (W176 on 402).
@@ -849,7 +848,6 @@ function DenseScreenAndroid({topBar, children, footer, scrollRef}) {
   useNoWindowPan();
   const top = useTopBarTop();
   const column = useColumnWidth();
-  const {width} = useWindowDimensions();
   const keyboardOpen = useAndroidKeyboardOpen();
   // Paper: with the keyboard open, the button sits 12 above the keyboard.
   const restGap = useBottomGap();
@@ -911,7 +909,7 @@ function DenseScreenAndroid({topBar, children, footer, scrollRef}) {
           ) : null}
         </KeyboardAvoidingView>
       </FadeView>
-      <TopBarEdgeContext.Provider value={(width - column) / 2}>{topBar}</TopBarEdgeContext.Provider>
+      {topBar}
     </View>
   );
 }
