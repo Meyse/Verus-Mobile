@@ -46,6 +46,10 @@ jest.mock('react-native-gesture-handler', () => {
     const g = {handlers: {}};
     g.activeOffsetY = () => g;
     g.failOffsetX = () => g;
+    g.onTouchesDown = fn => {
+      g.handlers.touchesDown = fn;
+      return g;
+    };
     g.onUpdate = fn => {
       g.handlers.update = fn;
       return g;
@@ -356,6 +360,31 @@ describe('Android: with no action running, the confirm sheet closes as before', 
       panOf(tree, 'confirm').handlers.end({translationY: 200, velocityY: 2000}, false);
     });
     expect(sheetOf(tree, 'confirm')).toBeDefined();
+  });
+});
+
+// Open question 1 of round 3 (Android test, round 3b): while the content of a drawn sheet scrolls (large
+// text), a drag that starts on the content scrolls it; the handle row still drags the sheet.
+describe('Android drawn sheet: a drag on content that scrolls belongs to the scroll', () => {
+  const touch = (tree, y) => {
+    const manager = {fail: jest.fn()};
+    panOf(tree, 'confirm').handlers.touchesDown({allTouches: [{x: 100, y}]}, manager);
+    return manager.fail.mock.calls.length > 0;
+  };
+  it('drags from anywhere while the content fits; only from the handle row while it scrolls', () => {
+    const mods = load('android');
+    const {renderer} = mods;
+    const {tree} = start(mods);
+    expect(touch(tree, 200)).toBe(false);
+    const scroll = sheetOf(tree, 'confirm').findAll(n => typeof n.props.onContentSizeChange === 'function' && typeof n.props.onLayout === 'function')[0];
+    renderer.act(() => {
+      scroll.props.onLayout({nativeEvent: {layout: {height: 300}}});
+      scroll.props.onContentSizeChange(300, 900);
+    });
+    expect(touch(tree, 200)).toBe(true);
+    expect(touch(tree, 20)).toBe(false);
+    renderer.act(() => scroll.props.onContentSizeChange(300, 280));
+    expect(touch(tree, 200)).toBe(false);
   });
 });
 

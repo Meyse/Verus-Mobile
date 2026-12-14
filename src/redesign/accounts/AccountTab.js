@@ -175,7 +175,9 @@ const styles = StyleSheet.create({
   },
   card: {backgroundColor: colors.surfaceCard, borderRadius: 24, paddingHorizontal: 16},
   // At a large system text size the value wraps under the title (accessibility rule 6).
-  row: {minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4, paddingVertical: 8},
+  // alignContent: a wrapping row puts its lines at the top of the minimum height; centred, one line
+  // sits in the middle of the 56 row as before.
+  row: {minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4, paddingVertical: 8},
   value: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1},
   divider: {height: 1, backgroundColor: colors.borderSubtle},
   dim: {opacity: 0.4},

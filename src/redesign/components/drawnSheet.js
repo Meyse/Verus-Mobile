@@ -6,7 +6,7 @@
 // The look is the one of the system sheet: bottom edge, full width up to 640, 28 top corners, fill
 // #292929 under the navigation area, black scrim at 30 % (the dim of react-native-screens).
 // Sheet.js gives the content (handle row, padding) and decides each close; this file draws the chrome.
-import React, {createContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {createContext, useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Keyboard, Modal, Pressable, StyleSheet, View, useWindowDimensions} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Animated, {FadeIn, FadeOut, SlideInDown, SlideOutDown, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming} from 'react-native-reanimated';
@@ -20,6 +20,13 @@ const SCRIM = '#0000004D';
 // true while the sheet and the keyboard do not fit on the screen (a short phone, 360 x 640): the
 // content takes its tight form (Sheet.js, Question). Sheet.js gives it to the content.
 export const SheetTightContext = createContext(false);
+// The scrolling body of the sheet (Sheet.js, SheetScroll) reports here whether its content is taller
+// than its room (it scrolls). Then a vertical drag that starts below the handle row scrolls the
+// content and does not move the sheet; the handle row still drags it. A sheet that fits (every sheet
+// at the default text size) drags from anywhere, as before.
+export const SheetScrollsContext = createContext(null);
+// The handle row at the top of the content (Sheet.js, styles.handleRow).
+const HANDLE_ROW = 36;
 // keyboard: its height (0: closed). full: the measured height of the sheet in its normal form (0:
 // not measured yet). room: the height from the bottom edge to 8 below the status bar. The height of
 // the normal form decides, so the form does not switch back and forth.
@@ -39,6 +46,10 @@ export function DrawnSheet({open, free, onBack, onScrim, onDragClose, onGone, fi
   const [height, setHeight] = useState(0);
   const [keyboard, setKeyboard] = useState(0);
   const canDrag = useSharedValue(free);
+  const scrolls = useSharedValue(false);
+  const reportScrolls = useCallback(value => {
+    scrolls.value = value;
+  }, [scrolls]);
   useLayoutEffect(() => {
     canDrag.value = free;
   });
@@ -107,6 +118,11 @@ export function DrawnSheet({open, free, onBack, onScrim, onDragClose, onGone, fi
   const pan = Gesture.Pan()
     .activeOffsetY([-10, 10])
     .failOffsetX([-24, 24])
+    // The content scrolls: a touch below the handle row belongs to the scroll.
+    .onTouchesDown((e, manager) => {
+      const touch = e.allTouches[0];
+      if (scrolls.value && touch && touch.y > HANDLE_ROW) manager.fail();
+    })
     .onUpdate(e => {
       drag.value = canDrag.value && e.translationY > 0 ? e.translationY : 0;
     })
@@ -143,7 +159,7 @@ export function DrawnSheet({open, free, onBack, onScrim, onDragClose, onGone, fi
                   canDrag.value = false;
                 }}
                 testID={testID ? `${testID}-drawn` : undefined}>
-                {render(tight, keyboard)}
+                <SheetScrollsContext.Provider value={reportScrolls}>{render(tight, keyboard)}</SheetScrollsContext.Provider>
                 {/* The sheet colour goes on below the sheet to the bottom edge. keyboardDidShow comes
                     when the keyboard starts to slide up (and keyboardDidHide after it is gone), so the
                     raised sheet waits above the keyboard for a moment: the gap shows the sheet, not

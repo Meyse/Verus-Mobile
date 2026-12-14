@@ -19,7 +19,7 @@ import {colors, type} from '../theme/tokens';
 import ValuButton from './ValuButton';
 import {BackdropSourceContext} from './backdropSource';
 import {ContextBridge, IOS, SheetStackView, useSheetHost} from './systemSheet';
-import {DrawnSheet, SheetTightContext, isTight} from './drawnSheet';
+import {DrawnSheet, SheetScrollsContext, SheetTightContext, isTight} from './drawnSheet';
 import {holdNoWindowPan} from './windowPan';
 
 // Kept for the screens that provide it; the system sheet needs no picture of the screen.
@@ -40,6 +40,12 @@ export function SheetScroll({children, style, contentContainerStyle, testID}) {
   const [box, setBox] = useState(0);
   const [inner, setInner] = useState(0);
   const scrolls = inner > box + 1;
+  // Android drawn sheet: while the content scrolls, a drag on it scrolls instead of moving the sheet.
+  const reportScrolls = useContext(SheetScrollsContext);
+  useEffect(() => {
+    reportScrolls?.(scrolls);
+  }, [reportScrolls, scrolls]);
+  useEffect(() => () => reportScrolls?.(false), [reportScrolls]);
   return (
     <ScrollView
       style={[styles.scroll, style]}

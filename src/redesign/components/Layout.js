@@ -603,6 +603,44 @@ export function PillButton({icon, label, onPress, testID}) {
   );
 }
 
+// A text action at the right of the top bar ("Reorder" / "Done" on Manage accounts), in the form of
+// each platform. iOS: the iOS 26 bar button with a title, a capsule of interactive Liquid Glass
+// (DESIGN.md, Platform: iOS; below iOS 26 a plain capsule that dims on a press). Android: a Material 3
+// text button in the top app bar, no fill, a ripple inside its 48 dp touch area (Platform: Android).
+export function HeaderButton({label, onPress, testID}) {
+  const text = (
+    // a11y-reason: the label sits in the fixed-height top bar (44 pt / 48 dp, it cannot grow); it
+    // stops at 150 %, as the Android tab bar labels.
+    <Text style={[type.bodyStrong, styles.headerLabel]} numberOfLines={1} maxFontSizeMultiplier={1.5}>
+      {label}
+    </Text>
+  );
+  if (IS_ANDROID) {
+    return (
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={testID}
+        android_ripple={RIPPLE}
+        style={[rippleClip, styles.headerAndroid]}>
+        {text}
+      </Pressable>
+    );
+  }
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={4}
+      testID={testID}
+      style={({pressed}) => [pressed && !GLASS_SUPPORTED && {opacity: 0.7}]}>
+      <GlassSurface style={styles.headerIos}>{text}</GlassSurface>
+    </Pressable>
+  );
+}
+
 // Back button + thin progress bar (+ an optional pill at the right).
 export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID}) {
   const top = useTopBarTop();
@@ -694,7 +732,8 @@ function DenseScreenIos({topBar, children, footer, scrollRef}) {
   const keyboardHeight = useKeyboardHeight();
   // Large system text with the keyboard open: the button is the end of the scrolling content, not a
   // bar on the keyboard, so the fields keep the room (a large button left a window of a few lines).
-  const inline = useStacked() && keyboardHeight > 0 && !!footer;
+  const stacked = useStacked();
+  const inline = stacked && keyboardHeight > 0 && !!footer;
   const margin = inline ? keyboardHeight : lift(keyboardHeight);
   marginNow.current = margin;
   const offset = useRef(0); // current scroll position
@@ -783,7 +822,8 @@ function DenseScreenIos({topBar, children, footer, scrollRef}) {
           }}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
-          showsVerticalScrollIndicator={false}>
+          // Large system text: the scroll bar shows that more content is below (Android test, round 3b).
+          showsVerticalScrollIndicator={stacked}>
           <View ref={content} style={{width: column}}>
             <TitleAnchorContext.Provider value={title}>
               <RevealViewContext.Provider value={revealView}>
@@ -854,7 +894,8 @@ function DenseScreenAndroid({topBar, children, footer, scrollRef}) {
   const column = useColumnWidth();
   const keyboardOpen = useAndroidKeyboardOpen();
   // Large system text with the keyboard open: the button ends the scrolling content (as on iOS).
-  const inline = useStacked() && keyboardOpen && !!footer;
+  const stacked = useStacked();
+  const inline = stacked && keyboardOpen && !!footer;
   // Paper: with the keyboard open, the button sits 12 above the keyboard.
   const restGap = useBottomGap();
   const bottomGap = keyboardOpen ? KEYBOARD_GAP : restGap;
@@ -909,7 +950,7 @@ function DenseScreenAndroid({topBar, children, footer, scrollRef}) {
             contentContainerStyle={{paddingTop: CONTENT_TOP, paddingBottom: 24, alignItems: 'center'}}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="interactive"
-            showsVerticalScrollIndicator={false}
+            showsVerticalScrollIndicator={stacked}
             scrollEventThrottle={16}
             onScroll={e => {
               view.current.y = e.nativeEvent.contentOffset.y;
@@ -1065,6 +1106,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   right: {marginLeft: 'auto'},
+  headerLabel: {color: colors.text},
+  headerIos: {minHeight: 44, minWidth: 44, borderRadius: 22, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center'},
+  headerAndroid: {minHeight: 48, minWidth: 48, borderRadius: 24, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center'},
   backHit: {width: BACK_SIZE, height: BACK_SIZE},
   back: {
     width: 44,

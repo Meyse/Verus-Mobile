@@ -4,7 +4,7 @@
 import React, {useMemo, useState} from 'react';
 import {markBackedUp} from '../../state/backupState';
 import {Pressable, StyleSheet, View} from 'react-native';
-import {Text} from '../../components/Text';
+import {Text, useStacked} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar} from '../../components/Layout';
 import StepIcon from '../../components/StepIcons';
@@ -78,6 +78,9 @@ export default function VerifyPhrase({navigation}) {
   };
 
   const firstWrong = failed ? mismatches.findIndex(Boolean) : -1;
+  // Large system text (components/Text.js, STACK_SCALE): one choice per row, so a chip holds its
+  // whole word (accessibility rule 6). The screen scrolls (DenseScreen).
+  const per = useStacked() ? 1 : 2;
 
   return (
     <DenseScreen
@@ -107,7 +110,8 @@ export default function VerifyPhrase({navigation}) {
             {questions.map((q, qi) => {
               const wrongHere = failed && mismatches[qi];
               const dim = failed && !wrongHere;
-              const rows = [q.options.slice(0, 2), q.options.slice(2, 4)];
+              const rows = [];
+              for (let i = 0; i < q.options.length; i += per) rows.push(q.options.slice(i, i + per));
               return (
                 <View key={`${round}-${qi}`} style={[styles.group, dim && {opacity: 0.4}]} accessibilityRole="radiogroup">
                   <Text style={[type.bodyStrong, {color: colors.textSecondary}]}>{`Word ${q.index + 1}`}</Text>

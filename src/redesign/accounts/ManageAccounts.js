@@ -1,8 +1,9 @@
 // M1 "Manage accounts": reorder or add accounts (Paper page "Accounts - switcher and Add account",
 // draft 2026-12-08). A drag on the handle changes the order; the stored list is the order of the
-// sheet and of this screen. A tap on a row does nothing here. Each row also has "Move up" and
-// "Move down" buttons (accessibility rule 12: a way without a drag); screen readers also get the
-// two as actions of the handle.
+// sheet and of this screen. A tap on a row does nothing here. "Reorder" in the top bar shows a
+// "Move up" and a "Move down" button on each row (accessibility rule 12: a visible way without a
+// drag); "Done" hides them, so at rest the name keeps its width. The handle drags in both states;
+// screen readers always get the two moves as actions of the handle.
 // The rows are as high as their content (they grow with the system text size); the drag places
 // them on one step, the highest row plus the gap.
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
@@ -14,7 +15,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Animated, {runOnJS, useAnimatedStyle, useSharedValue, withSpring} from 'react-native-reanimated';
 import {setAccounts} from '../../actions/actionCreators';
 import {setAccountOrder} from '../../utils/asyncStore/authDataStorage';
-import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
+import {BACK_SIZE, HeaderButton, TopBar, useTopBarTop} from '../components/Layout';
 import Icon from '../components/Icon';
 import {colors, type} from '../theme/tokens';
 import {AccountRow} from './AccountUi';
@@ -47,7 +48,7 @@ function MoveButton({up, name, disabled, onPress, testID}) {
 
 // dragFrom, dragTo: the index of the dragged row and the index it would land on (-1: no drag).
 // step: the distance between two rows. onHeight: the row's own height, to set the step.
-function DraggableRow({row, index, count, step, dragFrom, dragTo, onDrop, onMove, onHeight}) {
+function DraggableRow({row, index, count, step, dragFrom, dragTo, onDrop, onMove, onHeight, reordering}) {
   const STEP = step;
   const offset = useSharedValue(0);
   const active = useSharedValue(false);
@@ -104,8 +105,12 @@ function DraggableRow({row, index, count, step, dragFrom, dragTo, onDrop, onMove
         testID={`manage-row-${row.name}`}
         trailing={
           <View style={styles.trailing}>
-            <MoveButton up name={row.name} disabled={index === 0} onPress={() => onMove(index, index - 1)} testID={`manage-up-${row.name}`} />
-            <MoveButton name={row.name} disabled={index === count - 1} onPress={() => onMove(index, index + 1)} testID={`manage-down-${row.name}`} />
+            {reordering ? (
+              <>
+                <MoveButton up name={row.name} disabled={index === 0} onPress={() => onMove(index, index - 1)} testID={`manage-up-${row.name}`} />
+                <MoveButton name={row.name} disabled={index === count - 1} onPress={() => onMove(index, index + 1)} testID={`manage-down-${row.name}`} />
+              </>
+            ) : null}
             <GestureDetector gesture={pan}>
               <View
                 style={styles.handle}
@@ -137,6 +142,8 @@ export default function ManageAccounts({navigation}) {
   const rows = useAccountRows();
   const [order, setOrder] = useState(() => rows.map(r => r.accountHash));
   const [error, setError] = useState(null);
+  // The reorder state: the Move buttons show (top bar "Reorder", out with "Done").
+  const [reordering, setReordering] = useState(false);
   const dragFrom = useSharedValue(-1);
   const dragTo = useSharedValue(-1);
   // The measured height of each row (by account); the step is the highest one plus the gap.
@@ -191,6 +198,7 @@ export default function ManageAccounts({navigation}) {
                 count={shown.length}
                 step={STEP}
                 onHeight={onHeight}
+                reordering={reordering}
                 dragFrom={dragFrom}
                 dragTo={dragTo}
                 onDrop={commit}
@@ -212,7 +220,18 @@ export default function ManageAccounts({navigation}) {
           {error ? <Text style={[type.body, {color: colors.error, textAlign: 'center'}]}>{error}</Text> : null}
         </View>
       </ScrollView>
-      <TopBar onBack={() => navigation.goBack()} />
+      <TopBar
+        onBack={() => navigation.goBack()}
+        right={
+          shown.length > 1 ? (
+            <HeaderButton
+              label={reordering ? 'Done' : 'Reorder'}
+              onPress={() => setReordering(r => !r)}
+              testID="manage-reorder"
+            />
+          ) : null
+        }
+      />
     </GestureHandlerRootView>
   );
 }
