@@ -7,8 +7,10 @@
 // - iOS SDK 1.47.1 headers SNSThemeColors.h, SNSThemeFonts.h, SNSThemeMetrics.h (in
 //   ios/Pods/IdensicMobileSDK after pod install).
 // - Android SDK 1.47.0 (com.sumsub.sns:idensic-mobile-sdk): SNSColorElement,
-//   SNSTypographyElement, SNSMetricElement, SNSThemeMetric$CardStyle, and the theme parser
-//   that reads fonts.assets (name, file) with Typeface.createFromAsset.
+//   SNSTypographyElement, SNSMetricElement, SNSThemeMetric$CardStyle, and the decompiled theme
+//   parser (R8 names theme.m and theme.p; findings of 2026-12-14). It reads fonts.assets
+//   (name, file). For the REACT_NATIVE format it does NOT read assets/: it loads the font from
+//   res/raw with ResourcesCompat.getFont, by a resource name built from `file` (see androidFonts).
 // - Android colour keys: https://docs.sumsub.com/docs/android-theme-api
 // - The mapping from each SDK element to the redesign pattern: the Sumsub plan of 2026-12-14,
 //   table A. The key list in src/utils/__tests__/unit/sumsubTheme.unit.test.js comes from the
@@ -176,12 +178,16 @@ const iosFonts = {
   button: {name: SEMIBOLD, size: 16}, // ValuButton label, Inter 600 16
 };
 
-// Android loads Inter from android/app/src/main/assets/fonts/ (Typeface.createFromAsset).
+// Android loads Inter from res/raw. The REACT_NATIVE parser of the Sumsub SDK builds the
+// resource name from `file`: remove spaces, "/" -> "_", remove "-", drop the extension, lower
+// case. A name with no resource fails without an error and the SDK keeps Roboto. Files:
+// android/app/src/main/res/raw/inter18pt_semibold.ttf and inter18pt_regular.ttf (the same bytes
+// as the fonts in assets/fonts). `name` is only the label the roles below refer to.
 // Android 1.47.0 has no button font role.
 const androidFonts = {
   assets: [
-    {name: SEMIBOLD, file: 'fonts/Inter18pt-SemiBold.ttf'},
-    {name: REGULAR, file: 'fonts/Inter18pt-Regular.ttf'},
+    {name: SEMIBOLD, file: 'inter18pt_semibold.ttf'},
+    {name: REGULAR, file: 'inter18pt_regular.ttf'},
   ],
   ...fontRoles,
 };

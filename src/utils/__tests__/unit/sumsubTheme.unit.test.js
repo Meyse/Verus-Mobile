@@ -149,6 +149,14 @@ const problems = (theme) => {
   return out;
 };
 
+// The resource name rule of the SDK parser: remove spaces, "/" -> "_", remove "-", drop the
+// part after the last ".", lower case.
+const sdkRawName = (file) => {
+  const name = file.replace(/ /g, '').replace(/\//g, '_').replace(/-/g, '');
+  const dot = name.lastIndexOf('.');
+  return (dot === -1 ? name : name.slice(0, dot)).toLowerCase();
+};
+
 describe('Sumsub theme', () => {
   it('uses only keys the SDK knows and #RRGGBBAA colours', () => {
     expect(problems(sumsubTheme)).toEqual([]);
@@ -164,10 +172,20 @@ describe('Sumsub theme', () => {
     ]);
   });
 
-  it('points the Android font assets at files that exist', () => {
-    const fontDir = path.join(__dirname, '../../../../android/app/src/main/assets');
+  // The Android SDK (REACT_NATIVE format) loads each font from res/raw, by a resource name it
+  // builds from `file` (decompiled parser, SDK 1.47.0). See androidFonts in sumsubTheme.js.
+  it('points each Android font file at a res/raw resource the SDK finds', () => {
+    const rawDir = path.join(__dirname, '../../../../android/app/src/main/res/raw');
+    const rawNames = fs.existsSync(rawDir)
+      ? fs.readdirSync(rawDir).map((name) => name.replace(/\.[^.]*$/, ''))
+      : [];
     sumsubTheme.android.fonts.assets.forEach(({file}) => {
-      expect(fs.existsSync(path.join(fontDir, file))).toBe(true);
+      expect(rawNames).toContain(sdkRawName(file));
     });
+  });
+
+  it('builds the res/raw name the way the SDK does', () => {
+    expect(sdkRawName('fonts/Inter18pt-SemiBold.ttf')).toBe('fonts_inter18ptsemibold');
+    expect(sdkRawName('inter18pt_regular.ttf')).toBe('inter18pt_regular');
   });
 });
