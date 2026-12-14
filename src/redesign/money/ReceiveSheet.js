@@ -257,6 +257,11 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
   };
 
   const amountProblem = amountError(amount, decimals);
+  // "Create request" is off while the amount cannot be requested, so the field says why: at once
+  // for too many decimals (more typing cannot correct it), else when the field loses the focus.
+  // An empty field says nothing.
+  const tooFine = (normalizeAmount(amount).split('.')[1] ?? '').length > decimals;
+  const shownError = error ?? (amount !== '' && (tooFine || !focused) ? amountProblem : null);
   const createRequest = () => {
     if (amountProblem) {
       setError(amountProblem);
@@ -433,7 +438,7 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
         </Text>
       </SheetDragArea>
     );
-    const border = error ? colors.error : focused ? colors.accent : colors.text;
+    const border = shownError ? colors.error : focused ? colors.accent : colors.text;
     body = (
       <View style={styles.amountGroup}>
         <Text style={[type.bodyStrong, styles.secondary]}>Amount</Text>
@@ -463,7 +468,7 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
           />
           <Text style={[type.bodyStrong, styles.secondary]}>{ticker}</Text>
         </View>
-        <ErrorText>{error}</ErrorText>
+        <ErrorText>{shownError}</ErrorText>
       </View>
     );
     buttons = (
