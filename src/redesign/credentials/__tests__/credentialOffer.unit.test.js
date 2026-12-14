@@ -307,3 +307,34 @@ describe('Data Packet signature (second review)', () => {
     expect(result.problem).toBe(OFFER_PROBLEM.badPacketSignature);
   });
 });
+
+// Valu's GET /attestations/dl/:id answers with res.json(hex): the body is one JSON string, so the
+// hex text comes with its double quotes.
+describe('hosted data body', () => {
+  // Worked example: 0a 1b ff 00 7e.
+  const EXPECTED = Buffer.from([0x0a, 0x1b, 0xff, 0x00, 0x7e]);
+
+  it('decodes bare hex, and one quoted JSON string of hex, to the same bytes', () => {
+    expect(hostedBytes('0a1bff007e').equals(EXPECTED)).toBe(true);
+    expect(hostedBytes('0A1BFF007E').equals(EXPECTED)).toBe(true);
+    expect(hostedBytes('"0a1bff007e"').equals(EXPECTED)).toBe(true);
+    expect(hostedBytes('  "0a1bff007e"\n').equals(EXPECTED)).toBe(true);
+    expect(hostedBytes(Buffer.from('"0A1BFF007E"', 'utf8')).equals(EXPECTED)).toBe(true);
+  });
+
+  it('keeps any other body as the raw bytes', () => {
+    for (const body of ['"not hex"', '"0a1bff007"', '""', '{"data":"0a1bff007e"}', '"0a1bff007e" extra', 'x"0a1bff007e"', '"0a1b""ff"', '""0a1bff007e""']) {
+      expect(hostedBytes(body).equals(Buffer.from(body, 'utf8'))).toBe(true);
+    }
+  });
+
+  it('passes the hash check for the quoted body, and still fails for a changed one', async () => {
+    const f = fixture('gym-membership-none');
+    const offer = readOffer(GenericRequest.fromWalletDeeplinkUri(f.deeplink));
+    const run = body => verifyOffer({offer, bytes: hostedBytes(body), verifyIssuer, ownIdentityIds: [RECIPIENT], now: NOW});
+    expect((await run(`"${f.dataHex}"`)).problem).toBeNull();
+    expect((await run(`"${f.dataHex}" `)).problem).toBeNull();
+    expect((await run(`"${f.dataHex}" extra`)).problem).toBe(OFFER_PROBLEM.wrongHash);
+    expect((await run(JSON.stringify({data: f.dataHex}))).problem).toBe(OFFER_PROBLEM.wrongHash);
+  });
+});
