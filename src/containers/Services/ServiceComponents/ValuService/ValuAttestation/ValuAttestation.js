@@ -154,7 +154,7 @@ const ValuAttestation = (props) => {
         setIsProvisioningIdentity(true);
         setShowIdentityProvisioningProgress(true);
         try {
-            console.log(`Provisioning new identity from ${source}:`, identityName);
+            console.log(`Provisioning new identity from ${source}`);
 
             const valuDeepLink = await ValuProvider.getValuIdDeepLink({ identityName, isNew: true });
             if (valuDeepLink.success === false) {
