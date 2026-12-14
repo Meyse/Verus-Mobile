@@ -8,12 +8,16 @@ description: Accessibility rules for the Valu Wallet redesign. Use for any work 
 Use this skill for any work on visible UI in `src/redesign/`. Level: WCAG 2.2. The minimum
 (AA) is the gate: `corepack pnpm a11y` fails below it. The target (AAA) is a warning.
 
+The gate also runs by itself on each pull request and each push to `main`
+(`.github/workflows/accessibility.yml`, the same command). A new or changed screen is not done until
+`corepack pnpm a11y` passes, locally and in that workflow.
+
 ## The twelve rules
 
 | No. | Rule | Checked by |
 | --- | --- | --- |
-| 1 | Text contrast with its background (minimum 4.5:1; 3:1 for text of 24 px, or 18.5 px bold, and up) | contrast test |
-| 2 | Icons that carry meaning, field borders, control outlines: 3:1 | contrast test |
+| 1 | Text contrast with its background (minimum 4.5:1; 3:1 for text of 24 px, or 18.5 px bold, and up) | contrast test + static check (each text colour is in the table) |
+| 2 | Icons that carry meaning, field borders, control outlines: 3:1 | contrast test + static check (each `Icon` colour is in the table) |
 | 3 | Colour is never the only sign for selected, error, success: add an icon, a word or a shape | you (greyscale) |
 | 4 | Touch area of each control: 44 x 44 pt iOS, 48 x 48 dp Android (size, or size + `hitSlop`) | static check |
 | 5 | Text size: smallest 11; body 16 or 17 (target) | static check |
@@ -62,6 +66,11 @@ When a screen puts a token (or a literal colour) on a background that is not in 
    `fg` is a token name or a hex, or `{color, opacity}` for a node opacity; `bg` is the layer stack,
    bottom first (a layer with alpha paints over the ones below); `kind` is `text`, `large` or
    `graphic`.
-2. Run `corepack pnpm a11y`. If it fails, propose the colour change (keep the hue, move only as far
+2. Run `corepack pnpm a11y`. The static check fails on a text colour (`color` in a `Text` or
+   `TextInput` style, `placeholderTextColor`) or an `Icon` colour that is no `fg` of the table, and on
+   a text style `opacity` whose colour + opacity is not in the table: a raw hex or a new opacity
+   needs its pair. A colour the test cannot compute (an issuer card colour) or an exempt one (a
+   disabled control, WCAG 1.4.3) takes an `a11y-reason:` comment instead; the gate lists it as "not
+   measured". If the contrast test fails, propose the colour change (keep the hue, move only as far
    as the minimum needs, prefer one token over many screens); once it is agreed, record it in
    `docs/accessibility/changes.md`.
