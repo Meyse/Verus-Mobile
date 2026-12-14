@@ -105,7 +105,12 @@ export function forFadeScaleAndroidPreview(preview) {
     }
     const p = preview.at(index + 1);
     const seen = clamped(Animated.add(clamped(next.progress, [1, 0]), clamped(p, [0, end.underOpacity])), [0, 1]);
-    const shift = Animated.multiply(clamped(next.progress, [0, -width * 0.08]), clamped(p, [1, 0]));
+    // The page under a preview stays in place (no shift from the first moment of the preview, while
+    // it is still transparent); at progress 0 it has the shift of forFadeScaleAndroid.
+    const shift = Animated.multiply(
+      clamped(next.progress, [0, -width * 0.08]),
+      p.interpolate({inputRange: [0, 0.001, 1], outputRange: [1, 0, 0], extrapolate: 'clamp'}),
+    );
     return {cardStyle: {opacity: Animated.multiply(shown, seen), transform: [{translateX: shift}, {scale}]}};
   };
   previewInterpolators.set(preview, interpolator);

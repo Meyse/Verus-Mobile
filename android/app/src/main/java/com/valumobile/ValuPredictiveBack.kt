@@ -80,6 +80,9 @@ class PredictiveBackCallback(private val activity: ComponentActivity) : OnBackPr
     if (!inGesture) return
     inGesture = false
     PredictiveBack.emit("cancel", null)
+    // A change JS asked for during the gesture applies now. A release or cancel of this gesture
+    // that still comes runs as without a gesture (handleOnBackPressed: React Native's path).
+    if (!passing) isEnabled = wanted
   }
 
   /** Runs [block] with this callback off (React Native's default back: leave the app). */

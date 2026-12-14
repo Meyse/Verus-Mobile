@@ -111,6 +111,11 @@ describe('the Home stack interpolator with the preview', () => {
     expect(v(under.transform[0].translateX)).toBeCloseTo(0);
   });
 
+  it('keeps the page under the preview in place from the first moment', () => {
+    preview.set(1, 0.5, 'left');
+    expect(v(interpolate(card(0, 1, 1)).cardStyle.transform[0].translateX)).toBeCloseTo(0);
+  });
+
   it('closes from where the preview is: the close multiplies with it, no jump', () => {
     preview.set(1, 0.5, 'left');
     // The page close starts at progress 1 (no change) and ends at 0 (90 % of the preview).
@@ -273,6 +278,33 @@ describe('PreviewController', () => {
     expect(calls).toEqual([['set', 2, 0], ['set', 2, 0.7]]);
     c.onTransition('m', false, true);
     expect(calls.at(-1)).toEqual(['reset', 2]);
+  });
+
+  it('counts the close of a popped page as running until its card is gone (toolbar Back)', () => {
+    open();
+    c.setRoutes(['h'], HOME);
+    c.onTransition('s', true, true);
+    c.setRoutes(['h', 's2'], {...SETTINGS, key: 's2'});
+    expect(c.active).toBe(false);
+    native('start');
+    native('progress', 0.5);
+    expect(calls).toEqual([]);
+    c.onGone('s');
+    expect(c.active).toBe(true);
+  });
+
+  it('resets the released page when its screen unmounts, and previews the next swipe at once', () => {
+    c.setRoutes(['h', 's', 'm'], {key: 'm', name: 'RedesignMoneyDetails', index: 2, slot: 2});
+    native('start');
+    native('commit');
+    c.onTransition('m', true, true);
+    c.setRoutes(['h', 's'], SETTINGS);
+    c.onGone('m');
+    expect(calls.at(-1)).toEqual(['reset', 2]);
+    expect(c.active).toBe(true);
+    native('start');
+    native('progress', 0.5);
+    expect(calls.at(-1)).toEqual(['set', 1, 0.5]);
   });
 
   it('does nothing on a release without a gesture (three-button Back)', () => {

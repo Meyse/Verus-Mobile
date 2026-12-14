@@ -137,12 +137,7 @@ export class PreviewController {
   setRoutes(keys, top) {
     this.keys = keys;
     this.top = top;
-    this.transitions.forEach((cancel, key) => {
-      if (!keys.includes(key)) {
-        cancel();
-        this.transitions.delete(key);
-      }
-    });
+    // A popped page keeps its page change until its card is gone (onGone): it still closes.
     const p = this.pending;
     if (p && !p.removed && !keys.includes(p.key)) {
       p.cancel();
@@ -172,6 +167,14 @@ export class PreviewController {
       this.finish(p, 'reset');
     }
     this.refresh();
+  }
+
+  // The screen of a route unmounted: its card is gone (also a close that reported no end).
+  onGone(key) {
+    this.transitions.get(key)?.();
+    const had = this.transitions.delete(key);
+    if (this.pending?.key === key) this.finish(this.pending, 'reset');
+    else if (had) this.refresh();
   }
 
   // An event of the native callback: {type: start | progress | cancel | commit, progress, edge}.

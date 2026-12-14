@@ -220,7 +220,7 @@ function useAndroidReduceMotion() {
 // iOS: the default slide, unchanged.
 function MainStack() {
   const reduceMotion = useAndroidReduceMotion();
-  const {controller: preview, screenListeners} = usePreviewController(HOME_PREVIEW, reduceMotion);
+  const {controller: preview, screenLayout} = usePreviewController(HOME_PREVIEW, reduceMotion);
   const screenOptions = IS_IOS
     ? MAIN_STACK_OPTIONS
     : reduceMotion
@@ -230,7 +230,7 @@ function MainStack() {
     <SharedBack>
       <Stack.Navigator
         screenOptions={screenOptions}
-        screenListeners={screenListeners}
+        screenLayout={screenLayout}
         layout={({children, state, descriptors, navigation: stack}) => (
           <AccountsProvider navigation={stack}>
             {preview ? <PreviewStackState controller={preview} state={state} descriptors={descriptors} /> : null}

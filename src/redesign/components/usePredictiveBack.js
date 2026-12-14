@@ -1,7 +1,7 @@
 // Android 16+: the back gesture preview of a JS stack (predictiveBack.js) wired to the native
 // callback (ValuPredictiveBack.kt), the stack's navigation state and page changes, the sheets, the
 // keyboard and the app state. Elsewhere (iOS, Android 15 and older) nothing here runs.
-import {useEffect, useLayoutEffect, useMemo} from 'react';
+import React, {useEffect, useLayoutEffect, useMemo} from 'react';
 import {AppState, DeviceEventEmitter, Keyboard, NativeModules, Platform} from 'react-native';
 import {useIsFocused} from '@react-navigation/native';
 import {BACK_EVENT, PreviewController, createPreviewValues, interpolationIndex} from './predictiveBack';
@@ -16,7 +16,7 @@ export const PREVIEW_SUPPORTED = Platform.OS === 'android' && Platform.Version >
 // The preview values of the new Home stack (HomeShell.js, MainStack); null where unsupported.
 export const HOME_PREVIEW = PREVIEW_SUPPORTED ? createPreviewValues() : null;
 
-// One controller per mounted stack. screenListeners go to the stack navigator.
+// One controller per mounted stack. screenLayout goes to the stack navigator.
 export function usePreviewController(values, reduceMotion) {
   const controller = useMemo(
     () => (values ? new PreviewController({animator: values, supported: true, setActive: active => Native.setActive(active)}) : null),
@@ -39,17 +39,34 @@ export function usePreviewController(values, reduceMotion) {
       controller.dispose();
     };
   }, [controller]);
-  const screenListeners = useMemo(
+  // Page changes through each screen's own navigation: navigator-level screenListeners stop
+  // reaching a route once it left the state, but its card still closes until it unmounts.
+  const screenLayout = useMemo(
     () =>
       controller
-        ? {
-            transitionStart: e => controller.onTransition(e.target, true, e.data?.closing === true),
-            transitionEnd: e => controller.onTransition(e.target, false, e.data?.closing === true),
-          }
+        ? ({children, navigation, route}) => (
+            <PreviewScreenEvents controller={controller} navigation={navigation} routeKey={route.key}>
+              {children}
+            </PreviewScreenEvents>
+          )
         : undefined,
     [controller],
   );
-  return {controller, screenListeners};
+  return {controller, screenLayout};
+}
+
+function PreviewScreenEvents({controller, navigation, routeKey, children}) {
+  useEffect(() => {
+    const offs = [
+      navigation.addListener('transitionStart', e => controller.onTransition(routeKey, true, e.data?.closing === true)),
+      navigation.addListener('transitionEnd', e => controller.onTransition(routeKey, false, e.data?.closing === true)),
+    ];
+    return () => {
+      offs.forEach(off => off());
+      controller.onGone(routeKey);
+    };
+  }, [controller, navigation, routeKey]);
+  return children;
 }
 
 // Rendered in the stack's `layout`: focus of the stack's screen, its sheets and navigation state.

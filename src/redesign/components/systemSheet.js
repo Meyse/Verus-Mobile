@@ -196,9 +196,14 @@ function ActiveStack({style, sheets, onPresent, onFinishTransitioning, onNativeD
 // window at a redesigned root). iOS needs no host: the sheet is in place.
 const SheetHostContext = createContext(null);
 export const useSheetHost = () => useContext(SheetHostContext);
-// Android: true while a sheet of the host is open (the back gesture preview waits, predictiveBack.js).
+// Android: true while a sheet of the host is open or any sheet still slides out (the back gesture
+// preview waits, predictiveBack.js).
 const SheetsOpenContext = createContext(false);
-export const useSheetsOpen = () => useContext(SheetsOpenContext);
+export const useSheetsOpen = () => {
+  const open = useContext(SheetsOpenContext);
+  const leaving = useSyncExternalStore(subscribeGate, readGate);
+  return open || leaving > 0;
+};
 
 export function SheetHost({children}) {
   // id -> sheet, in the order the sheets opened.
