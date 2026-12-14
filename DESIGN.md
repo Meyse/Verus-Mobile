@@ -989,6 +989,14 @@ A screen that takes the whole display for one task (Scan QR code).
 
 - It is a normal screen of the stack and opens with the platform motion.
   Back and the close mark close it.
+- Motion (Android 17 Settings, measured 2026-12-14; `androidPageOptions` in
+  `src/redesign/components/stackMotion.js`): the new page fades in and grows
+  from 90 % to 100 % in 220 ms; the page under it fades out and moves 8 % to
+  the left. Back is the reverse in 200 ms. The back circle belongs to its
+  page and moves with it. No slide from the right. With "Remove animations"
+  the page changes at once. The onboarding and backup screens over the
+  shared gradient grow from 90 % in the same way (their own timing, with
+  the glow). iOS keeps its slide.
 - Top row: the close mark (X) or the back arrow on the left, the title next
   to it on the left, 22 / 28 / 600 (`type.titlePage`), one line with an
   ellipsis. An action, when there is one, on the right. The left edge of
