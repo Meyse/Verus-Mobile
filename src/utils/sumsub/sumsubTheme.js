@@ -51,8 +51,12 @@ const colors = {
 
   // Content
   cameraBackground: '#000000FF',
-  cameraBackgroundOverlay: '#00000080', // scanner scrim, black at 50 %
-  cameraContent: '#FFFFFFFF',
+  // Scanner scrim, black at 70 %. The camera close and torch icons take cameraContent (one flat
+  // colour, no backing circle), so white icons need a dark layer under them on a white scene:
+  // white on a white scene under 70 % black is 8.4:1 (under 50 % it was 3.95:1). Device check
+  // still open: whether the overlay reaches the area behind the camera toolbar.
+  cameraBackgroundOverlay: '#000000B3',
+  cameraContent: '#FFFFFFFF', // white, see cameraBackgroundOverlay
   cardBorderedBackground: '#1F1F1FFF',
   cardPlainBackground: '#1F1F1FFF',
   contentStrong: '#FFFFFFFF',
