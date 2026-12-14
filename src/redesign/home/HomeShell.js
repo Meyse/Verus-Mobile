@@ -6,19 +6,21 @@
 // The credential sheets (Receive Credential, Share Request) are system sheets from a native stack
 // around the JS stack (components/nativeSheet.js). Scan QR: a system sheet on iOS, a full-screen
 // page of the JS stack on Android (DESIGN.md, Platform: Android).
-import React, {useEffect, useMemo} from 'react';
-import {Platform, StatusBar} from 'react-native';
+import React, {useEffect, useMemo, useState} from 'react';
+import {AccessibilityInfo, Platform, StatusBar} from 'react-native';
 import {TransitionPresets, createStackNavigator} from '@react-navigation/stack';
 import {ThemeProvider, useTheme} from '@react-navigation/native';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {createNativeBottomTabNavigator} from '@react-navigation/bottom-tabs/unstable';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
+import {useReducedMotion} from 'react-native-reanimated';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors} from '../theme/tokens';
 import {FULL_SHEET_FILL, NATIVE_SHEET} from '../components/nativeSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import {SheetHost} from '../components/systemSheet';
 import {SharedBack} from '../components/Layout';
+import {androidPageOptions} from '../components/stackMotion';
 import BackupNavigator from '../backup/BackupNavigator';
 import AndroidTabBar from './AndroidTabBar';
 import HomeScreen from './HomeScreen';
@@ -101,13 +103,15 @@ const IOS_SHEET_OPTIONS = {
   contentStyle: {backgroundColor: colors.surfaceCard},
 };
 // Android: the Material 3 modal bottom sheet. The system draws the 28 top corners and the scrim;
-// a drag down, a tap outside and Back close it and run the same leave logic. It stops below the
-// top of the screen, so the screen behind stays in view. The screen draws the drag handle
-// (credentials/SheetScreen.js).
+// a drag down and Back close it and run the same leave logic. Detent 1.0 is the full
+// height below the status bar, as the Android photo picker: react-native-screens takes the system
+// top inset off the height it multiplies (sheetShouldOverflowTopInset stays false), so the sheet
+// never goes under the status bar, so no scrim strip is left above a tall sheet to tap: it closes with
+// the X, a drag down and Back. The screen draws the drag handle (credentials/SheetScreen.js).
 const ANDROID_SHEET_OPTIONS = {
   headerShown: false,
   presentation: 'formSheet',
-  sheetAllowedDetents: [0.93],
+  sheetAllowedDetents: [1.0],
   sheetCornerRadius: 28,
   contentStyle: {backgroundColor: FULL_SHEET_FILL},
 };
@@ -181,15 +185,47 @@ export default function HomeShell({navigation}) {
   );
 }
 
+const MAIN_STACK_OPTIONS = {headerShown: false, cardStyle: {backgroundColor: colors.surface}};
+const ANDROID_MAIN_STACK_OPTIONS = {...MAIN_STACK_OPTIONS, ...androidPageOptions(false)};
+const ANDROID_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, ...androidPageOptions(true)};
+
+// Android: the system "Remove animations" setting, also when it changes while the app runs (the
+// Reanimated value is read once at start).
+function useAndroidReduceMotion() {
+  const atStart = useReducedMotion();
+  const [reduce, setReduce] = useState(atStart);
+  useEffect(() => {
+    if (IS_IOS) return undefined;
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then(v => alive && setReduce(v))
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
+    return () => {
+      alive = false;
+      sub?.remove();
+    };
+  }, []);
+  return reduce;
+}
+
 // Every screen of the new Home. Android: also Scan QR, a full-screen page with the platform motion.
 // iOS: one fixed glass back button above the stack (SharedBack); each pushed screen gives it its
 // icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add account
 // give theirs to it too.
+// Android: each page opens with the page motion of Android 17 (fade and grow, stackMotion.js).
+// iOS: the default slide, unchanged.
 function MainStack() {
+  const reduceMotion = useAndroidReduceMotion();
+  const screenOptions = IS_IOS
+    ? MAIN_STACK_OPTIONS
+    : reduceMotion
+      ? ANDROID_MAIN_STACK_OPTIONS_STILL
+      : ANDROID_MAIN_STACK_OPTIONS;
   return (
     <SharedBack>
       <Stack.Navigator
-        screenOptions={{headerShown: false, cardStyle: {backgroundColor: colors.surface}}}
+        screenOptions={screenOptions}
         layout={({children, navigation: stack}) => <AccountsProvider navigation={stack}>{children}</AccountsProvider>}>
         <Stack.Screen name="RedesignTabs" component={Tabs} />
         <Stack.Screen name="RedesignSettings" component={SettingsScreen} />

@@ -9,6 +9,10 @@ export const colors = {
   fillSubtle: '#00000052',
   fillField: '#00000052', // p-2-0 fields use the activity-row fill (flow note R03e)
   fillIconButton: '#FFFFFF1A',
+  // Android back and close button: the soft round fill of Android 17 (DESIGN.md, Platform: Android).
+  // A dark grey at 66 %: a light circle on the page (#383838 on #292929) that stays dark on the
+  // bright onboarding gradient and the camera, so the white icon stays readable. Android only.
+  fillBackButton: '#404040A8',
   tabbar: '#3C3C3CB3',
   tabActive: '#3F3F3F',
   text: '#FFFFFF',
@@ -70,6 +74,8 @@ export const type = {
   title: t(fonts.semibold, 28, 36),
   titleCard: t(fonts.semibold, 28, 34),
   titleSmall: t(fonts.semibold, 20, 24),
+  // Android: the title of a full-screen page and of a tall sheet, next to the back or close button.
+  titlePage: t(fonts.semibold, 22, 28),
   label: t(fonts.semibold, 16, 19),
   bodyLarge: t(fonts.regular, 16, 19),
   body: t(fonts.regular, 14, 18),

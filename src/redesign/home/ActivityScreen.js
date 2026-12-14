@@ -5,7 +5,7 @@ import React from 'react';
 import {Platform, ScrollView, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
-import {BackButton, useTopBarTop} from '../components/Layout';
+import {BACK_LEFT_ANDROID, BackButton, useTopBarTop} from '../components/Layout';
 import {colors, type} from '../theme/tokens';
 import ActivityList from './ActivityList';
 
@@ -13,9 +13,8 @@ export default function ActivityScreen({navigation, route}) {
   const insets = useSafeAreaInsets();
   const top = useTopBarTop();
   const rows = route.params?.rows ?? [];
-  // iOS: the back button is where every pushed page has it (TopBar, the fixed glass button above
-  // the stack); the title keeps its place.
-  const paddingTop = Platform.OS === 'ios' ? top : insets.top + 12;
+  // The back button is where every pushed page has it (TopBar); the title keeps its place.
+  const paddingTop = top;
   return (
     <View style={[styles.root, {paddingTop}]} testID="activity-screen">
       <View style={styles.top}>
@@ -37,7 +36,7 @@ export default function ActivityScreen({navigation, route}) {
 
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: colors.surface},
-  top: Platform.OS === 'ios' ? {paddingHorizontal: 20, paddingBottom: 4} : {paddingHorizontal: 16},
+  top: Platform.OS === 'ios' ? {paddingHorizontal: 20, paddingBottom: 4} : {paddingLeft: BACK_LEFT_ANDROID, paddingRight: 16, minHeight: 48, justifyContent: 'center'},
   content: {paddingHorizontal: 16, paddingTop: 24, gap: 16},
   title: {color: colors.text, paddingHorizontal: 4},
 });
