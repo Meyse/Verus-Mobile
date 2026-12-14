@@ -50,7 +50,9 @@ export function SheetScroll({children, style, contentContainerStyle, testID}) {
     <ScrollView
       style={[styles.scroll, style]}
       contentContainerStyle={contentContainerStyle}
-      scrollEnabled={scrolls}
+      // Android: a ScrollView with scrolling off drops the hover of TalkBack's explore by touch
+      // (ReactScrollView.dispatchGenericMotionEvent), so its content says nothing on a touch.
+      scrollEnabled={scrolls || !IOS}
       showsVerticalScrollIndicator={scrolls}
       bounces={false}
       nestedScrollEnabled

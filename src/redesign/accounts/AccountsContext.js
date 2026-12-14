@@ -12,7 +12,7 @@ import {
   StyleSheet,
   View,
 } from 'react-native';
-import {Text, TextInput} from '../components/Text';
+import {FIELD_LABEL, Text, TextInput} from '../components/Text';
 import {useSelector, useStore} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import Sheet, {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';
@@ -151,7 +151,7 @@ function OtherPasswordSheet({request, visible, onDismiss, onDone}) {
         {label: 'Cancel', onPress: () => onDone(null), testID: 'account-other-password-cancel'},
       ]}>
       <View style={{gap: 8}}>
-        <Text style={[type.bodyStrong, {color: colors.textSecondary}]}>Password</Text>
+        <Text {...FIELD_LABEL} style={[type.bodyStrong, {color: colors.textSecondary}]}>Password</Text>
         <View style={[styles.field, {borderColor: error ? colors.error : colors.text}]}>
           <TextInput
             value={value}
