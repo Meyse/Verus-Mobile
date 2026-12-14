@@ -4,7 +4,8 @@
 // 2026-12-08)"). Title only; the old body line is gone. "Continue with Valu" is route 1 (not built:
 // shown off, see onboardingConfig.js). "Set up or recover a crypto account" opens V10 (ChooseSheet).
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, StyleSheet, Text, View} from 'react-native';
+import {Platform, StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import Animated, {
   Easing,
   useAnimatedStyle,

@@ -7,7 +7,8 @@
 // account". After a recover way, the wallet is first looked up among the accounts on the phone: an
 // account that holds it opens instead, with A5, and the name step is skipped.
 import React, {useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 import {readStoredAccounts} from '../../../utils/asyncStore/authDataStorage';
 import {publicIdsForSecret} from '../../accounts/walletIdentity';
 import {accountHoldingWallet} from '../../accounts/accountList';

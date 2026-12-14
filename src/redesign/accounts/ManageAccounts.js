@@ -3,7 +3,8 @@
 // sheet and of this screen. A tap on a row does nothing here. Screen readers (and device QA) get
 // "Move up" and "Move down" actions on each row.
 import React, {useEffect, useMemo, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useDispatch} from 'react-redux';
 import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
 import Animated, {runOnJS, useAnimatedStyle, useSharedValue, withSpring} from 'react-native-reanimated';

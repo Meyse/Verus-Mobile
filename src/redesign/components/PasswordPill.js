@@ -1,7 +1,8 @@
 // One password field: the pill of Paper p-5-0 "Lock the chip backup" (56 high, #00000052, radius 24,
 // blue outline when focused, red on an error), with a show/hide eye.
 import React, {forwardRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from './Text';
 import Icon from './Icon';
 import {useRevealOnFocus} from './Layout';
 import {colors, type} from '../theme/tokens';

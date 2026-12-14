@@ -12,7 +12,8 @@
 // (SheetTightContext; Question below).
 import React, {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {NavigationContext} from '@react-navigation/native';
-import {BackHandler, Keyboard, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {BackHandler, Keyboard, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from './Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
 import ValuButton from './ValuButton';

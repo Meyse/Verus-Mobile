@@ -4,7 +4,8 @@
 // Backup (Paper p-5-0): the first funds open a sheet one time; after "Later" a card stays on top
 // of Home until the backup is done. Neither blocks the wallet.
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Image, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useDispatch, useSelector, useStore} from 'react-redux';

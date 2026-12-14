@@ -3,7 +3,8 @@
 // path goes on to Create password, as the other lanes. A failed tag check is "not correct"; a file
 // that does not open for another reason is damaged, or from a newer app.
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar, useFocusOnArrival} from '../../components/Layout';
 import Icon from '../../components/Icon';

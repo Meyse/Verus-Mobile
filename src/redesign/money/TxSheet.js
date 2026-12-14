@@ -6,7 +6,8 @@
 // opens the transaction in the block explorer of the chain (the phone's browser).
 // Addresses and ids are sensitive: nothing here logs them.
 import React from 'react';
-import {Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {explorers} from '../../utils/CoinData/CoinData';
 import {openUrl} from '../../utils/linking';
 import CopyButton from '../components/CopyButton';

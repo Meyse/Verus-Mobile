@@ -4,7 +4,8 @@
 // icon 24, label 12 / 16. The bar is part of the layout: the content ends above it.
 // A newly selected tab animates: the pill grows and the icon moves (AndroidTabIcon.js).
 import React from 'react';
-import {Pressable, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Pressable, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import Animated from 'react-native-reanimated';
 import {colors, fonts} from '../theme/tokens';

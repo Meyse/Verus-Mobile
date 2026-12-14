@@ -7,6 +7,9 @@
 //   rule 5  body text token below 16 (target)                                      warn
 //   rule 6  allowFontScaling={false}; maxFontSizeMultiplier below 2 without
 //           a comment "a11y-reason: ..." just above the element                    fail
+//   rule 6  Text or TextInput imported from react-native (or Animated.Text) instead of
+//           components/Text.js, which turns font scaling on; components/Text.js no
+//           longer passes allowFontScaling last                                    fail
 //   rule 6  every maxFontSizeMultiplier cap below 2 with its reason (the list)      warn
 //   rule 7  line height below 1.5 x font size on text of 17 or less (AAA target)   warn
 //   rule 8  a touchable with no screen reader name (no label, no text inside)      fail
@@ -27,6 +30,8 @@ const SRC = path.join(ROOT, 'src/redesign');
 const MIN_FONT = 11;
 const BODY_TARGET = 16;
 const MIN_SCALE = 2; // 200 %
+// The redesign's Text and TextInput (font scaling on); the app's default is off.
+const TEXT_FILE = path.join(SRC, 'components/Text.js');
 const TARGET = {ios: 44, android: 48};
 const LINE_HEIGHT = 1.5;
 const TOUCHABLES = new Set([
@@ -305,6 +310,15 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
   const TEXTS = new Set(['Text', 'TextInput']);
 
   traverse(ast, {
+    ImportDeclaration(p) {
+      if (p.node.source.value !== 'react-native' || file === TEXT_FILE) return;
+      for (const sp of p.node.specifiers) {
+        const n = sp.imported?.name;
+        if (n === 'Text' || n === 'TextInput') {
+          add('fail', 6, sp, n, `${n} from react-native does not follow the system text size: import it from components/Text.js`);
+        }
+      }
+    },
     ObjectProperty(p) {
       const key = p.node.key.name ?? p.node.key.value;
       if (key === 'fontSize') {
@@ -338,6 +352,14 @@ function checkFile(file, icons, table, code = fs.readFileSync(file, 'utf8')) {
       const scaling = attr(el, 'allowFontScaling');
       if (scaling && attrExpr(scaling)?.type === 'BooleanLiteral' && !attrExpr(scaling).value) {
         add('fail', 6, scaling, 'false', 'allowFontScaling={false} stops large system text');
+      }
+      if (/^Animated\.(Text|TextInput)$/.test(name)) {
+        add('fail', 6, el, name, `${name} does not follow the system text size: animate the Text of components/Text.js`);
+      }
+      if (file === TEXT_FILE && /^Native(Text|TextInput)$/.test(name)) {
+        const last = el.attributes[el.attributes.length - 1];
+        const on = last?.type === 'JSXAttribute' && last.name.name === 'allowFontScaling' && (last.value === null || attrExpr(last)?.value === true);
+        if (!on) add('fail', 6, el, name, 'components/Text.js must pass allowFontScaling (true) as its last prop');
       }
       const maxScale = attr(el, 'maxFontSizeMultiplier');
       const ms = maxScale && num(attrExpr(maxScale));

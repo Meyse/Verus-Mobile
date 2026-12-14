@@ -10,10 +10,9 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
+import {Text, TextInput} from '../components/Text';
 import {useSelector, useStore} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import Sheet, {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';

@@ -6,7 +6,8 @@
 // is verified and recorded. The seed and the password are dropped from memory when the save ends,
 // either way.
 import React, {useEffect, useRef, useState} from 'react';
-import {Keyboard, StyleSheet, Text, View} from 'react-native';
+import {Keyboard, StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import {useStore} from 'react-redux';
 import Animated, {
   Easing,

@@ -16,10 +16,9 @@ import {
   ScrollView,
   StatusBar,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from 'react-native';
+import {Text, TextInput} from '../components/Text';
 import {useDispatch, useSelector} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import {setSuppressUnlockAutoBiometrics} from '../../actions/actionCreators';

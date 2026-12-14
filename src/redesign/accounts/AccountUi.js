@@ -2,7 +2,8 @@
 // account", draft 2026-12-08): the letter tile, the gradient outline of the open account, the
 // account row of the sheet and of Manage, the close button of a sheet.
 import React, {useRef, useState} from 'react';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSelector} from 'react-redux';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import Icon from '../components/Icon';

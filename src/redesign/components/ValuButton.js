@@ -1,6 +1,7 @@
 // Buttons of the design language (DESIGN.md, Primary button, Text button, Sheet buttons).
 import React from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from './Text';
 import {colors, radius, type} from '../theme/tokens';
 import {RIPPLE, RIPPLE_ON_LIGHT, pressedStyle, rippleClip} from './press';
 

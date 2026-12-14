@@ -1,6 +1,7 @@
 // R03e Import private key and R03f invalid key.
 import React, {useRef, useState} from 'react';
-import {Platform, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 // Same clipboard API as the rest of the app (SendWizardRecipient, AddressBook).
 import {Clipboard} from 'react-native';
 import ValuButton, {TextLink} from '../../components/ValuButton';

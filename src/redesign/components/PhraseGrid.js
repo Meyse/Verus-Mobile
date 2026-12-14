@@ -1,6 +1,7 @@
 // Recovery phrase grid (R03, R11): 2 columns, gap 8, slot H52, radius 24, fill #00000052.
 import React, {forwardRef} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from './Text';
 import {colors, radius, type} from '../theme/tokens';
 import {RIPPLE, rippleClip} from './press';
 

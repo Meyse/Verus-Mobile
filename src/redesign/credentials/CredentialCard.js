@@ -4,7 +4,8 @@
 // variant 'front': title, logo, photo (credential) or the first fields (pass), issue and expiry.
 // variant 'full': every field. variant 'strip': the header only (a card under another in a stack).
 import React, {useState} from 'react';
-import {Image, StyleSheet, Text, View} from 'react-native';
+import {Image, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import {colors, fonts, radius, type} from '../theme/tokens';
 import {cardTextColour, CARD_TEXT_DARK, shortDate, shownValue} from './credentialFormat';

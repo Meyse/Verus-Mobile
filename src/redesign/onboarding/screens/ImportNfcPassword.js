@@ -2,7 +2,8 @@
 // opens it with the existing decryption (nfcImport.js); then the import path goes on to Create
 // password. "Scan a different chip" goes back to Welcome with the import sheet open.
 import React, {useRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 import ValuButton, {TextLink} from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar, useFocusOnArrival} from '../../components/Layout';
 import Icon from '../../components/Icon';

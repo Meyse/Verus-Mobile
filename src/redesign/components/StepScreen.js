@@ -1,7 +1,8 @@
 // Icon-led step (R07 Use Face ID, R09 Back up wallet): logo tile at the top, then the team's
 // step list (done steps, the current step block, next steps) and the bottom actions.
 import React from 'react';
-import {ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from './Text';
 import {colors, type} from '../theme/tokens';
 import {BACK_SIZE, DoneSteps, FadeView, LogoTile, NextSteps, TopBar, useBottomGap, useTopBarTop} from './Layout';
 

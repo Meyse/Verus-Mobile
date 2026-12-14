@@ -4,7 +4,8 @@
 // sheet for this coin; the others are not tappable yet), and the coin's transactions. A row opens
 // the transaction's details (TxSheet.js).
 import React, {useRef, useState} from 'react';
-import {FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {FlatList, Platform, Pressable, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {BackdropSourceContext, SheetDragArea, SheetFrame} from '../components/Sheet';

@@ -1,7 +1,8 @@
 // Redesigned onboarding (Paper p-2-0: create 01-08, import 01-04). The shared background is mounted once here, behind the
 // stack, so its clock never resets on navigation. Screens have transparent cards.
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Platform, StatusBar, StyleSheet, TextInput, View} from 'react-native';
+import {Platform, StatusBar, StyleSheet, View} from 'react-native';
+import {TextInput} from '../components/Text';
 import {createStackNavigator} from '@react-navigation/stack';
 import {useSelector} from 'react-redux';
 import {ThemeProvider, useTheme} from '@react-navigation/native';

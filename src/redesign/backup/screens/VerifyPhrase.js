@@ -3,7 +3,8 @@
 // wrong pick locks the picks and offers "Show words again". A right answer records the backup.
 import React, {useMemo, useState} from 'react';
 import {markBackedUp} from '../../state/backupState';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar} from '../../components/Layout';
 import StepIcon from '../../components/StepIcons';

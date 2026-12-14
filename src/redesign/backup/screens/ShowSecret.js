@@ -8,7 +8,8 @@
 // The secret lives only in BackupContext while this screen is open: "Done", Back and unmount drop
 // it. Android: the window is secure while the screen is mounted (useSecureScreen).
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, StyleSheet, Text, View} from 'react-native';
+import {Platform, StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar} from '../../components/Layout';
 import StepIcon from '../../components/StepIcons';

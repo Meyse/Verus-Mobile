@@ -1,6 +1,7 @@
 // Parts shared by the three Money screens (approved Money mockup, Figma "Screens V3").
 import React, {useMemo, useRef, useState} from 'react';
-import {PanResponder, Pressable, StyleSheet, Text, View} from 'react-native';
+import {PanResponder, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import Svg, {Defs, LinearGradient, Rect, Stop, SvgXml} from 'react-native-svg';
 import {getSimpleLogo} from '../../utils/CoinData/Graphics';
 import {assetPresentation} from '../logic/assetPresentation';

@@ -1,6 +1,7 @@
 // R04 Create password, R05 too weak, R06 no match. Gate: logic/password.js (8 characters, zxcvbn score 2) and a match.
 import React, {useEffect, useRef, useState} from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {
   DenseScreen,

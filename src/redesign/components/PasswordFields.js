@@ -1,7 +1,8 @@
 // The password field and the four-level strength meter (Paper "Strength meter", p-6-0). Shared by
 // onboarding Create password (Create 03) and the cloud backup password (Backup iCloud 05).
 import React, {useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from './Text';
 import {useRevealOnFocus} from './Layout';
 import Icon from './Icon';
 import {colors, type} from '../theme/tokens';

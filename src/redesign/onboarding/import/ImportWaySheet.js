@@ -6,7 +6,8 @@
 // "Import phrase", with the same two small tiles.
 // The tiles are shared with the backup sheet (BackupWaySheet).
 import React from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import {SheetFrame} from '../../components/Sheet';
 import Icon from '../../components/Icon';
 import {colors, radius, type} from '../../theme/tokens';
