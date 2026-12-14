@@ -92,7 +92,8 @@ describe('previewFrame', () => {
   it('takes the finger travel of the event, or the progress without it', () => {
     expect(travelOf({progress: 0.3, travel: 0.4})).toBe(0.4);
     expect(travelOf({progress: 0.3})).toBe(0.3);
-    expect(travelOf({travel: 7})).toBe(1);
+    expect(travelOf({progress: 0.3, travel: 7})).toBe(0.3);
+    expect(travelOf({progress: 0.3, travel: -0.5})).toBe(0.3);
     expect(travelOf(undefined)).toBe(0);
   });
 });
@@ -242,6 +243,16 @@ describe('PreviewController', () => {
     native('cancel');
     expect(calls).toEqual([['set', 1, 0], ['set', 1, 0.4], ['spring', 1]]);
     expect(c.active).toBe(true);
+  });
+
+  it('goes back with the shrinking progress while Android cancels (touchX unchanged)', () => {
+    open();
+    const at = (progress, travel) => c.onNative({type: 'progress', progress, travel, edge: 'left'});
+    c.onNative({type: 'start', progress: 0, travel: 0, edge: 'left'});
+    at(0.4, 0.46);
+    at(0.2, 0.46);
+    at(0, 0.46);
+    expect(calls.map(x => x[2])).toEqual([0, 0.46, 0.23, 0]);
   });
 
   it('keeps the page where it is on release until its close has ended', () => {

@@ -1,6 +1,7 @@
 package com.valumobile
 
 import android.os.Build
+import android.view.View
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -44,11 +45,11 @@ class PredictiveBackCallback(private val activity: ComponentActivity) : OnBackPr
     // A gesture that never ended (the system sent no cancel or release) ends here first.
     if (inGesture) PredictiveBack.emit("cancel", null)
     inGesture = true
-    PredictiveBack.emit("start", backEvent, activity.window.decorView.width)
+    PredictiveBack.emit("start", backEvent, activity.window.decorView)
   }
 
   override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-    if (inGesture) PredictiveBack.emit("progress", backEvent, activity.window.decorView.width)
+    if (inGesture) PredictiveBack.emit("progress", backEvent, activity.window.decorView)
   }
 
   override fun handleOnBackCancelled() {
@@ -144,7 +145,7 @@ object PredictiveBack {
     callback?.get()?.setWanted(value)
   }
 
-  fun emit(type: String, event: BackEventCompat?, windowWidth: Int = 0) {
+  fun emit(type: String, event: BackEventCompat?, window: View? = null) {
     val reactContext = context?.get() ?: return
     if (!reactContext.hasActiveReactInstance()) return
     val map = Arguments.createMap()
@@ -160,9 +161,16 @@ object PredictiveBack {
       map.putString("edge", edge)
       // The finger's travel from its edge as a fraction of the window width. `progress` is not that
       // (it runs about 0.87 of it), and the preview follows the travel (predictiveBack.js).
+      val windowWidth = window?.width ?: 0
       if (windowWidth > 0 && edge != "none") {
-        val fromEdge = if (edge == "left") event.touchX else windowWidth - event.touchX
-        map.putDouble("travel", (fromEdge / windowWidth).toDouble().coerceIn(0.0, 1.0))
+        // In split screen touchX can come in display coordinates: out of range, it is tried again
+        // minus the window's position; still out of range, no travel is sent and JS uses `progress`.
+        val origin = IntArray(2).also { window?.getLocationOnScreen(it) }[0]
+        val travel =
+          listOf(event.touchX, event.touchX - origin)
+            .map { (if (edge == "left") it else windowWidth - it) / windowWidth }
+            .firstOrNull { it in 0f..1f }
+        if (travel != null) map.putDouble("travel", travel.toDouble())
       }
       map.putDouble("y", event.touchY.toDouble())
     }

@@ -49,7 +49,21 @@ const eased = x => 1 - Math.exp(-4 * x);
 
 // The travel of the finger as a fraction of the screen width. native sends `travel` (touchX against
 // the window width, from the swipe edge); an event without it falls back to `progress`.
-export const travelOf = event => clamp01(Number(event?.travel ?? event?.progress) || 0);
+// A travel outside 0 to 1 (touchX in other coordinates) is not used: `progress` is.
+export function travelOf(event) {
+  const travel = Number(event?.travel);
+  if (event?.travel != null && travel >= 0 && travel <= 1) return travel;
+  return clamp01(Number(event?.progress) || 0);
+}
+
+// While the gesture is cancelled Android shrinks `progress` to 0 and repeats the last touchX, so the
+// travel is scaled by progress / the largest progress of the gesture: the preview goes back with it.
+function dragTravel(g, event) {
+  const progress = clamp01(Number(event?.progress) || 0);
+  g.maxProgress = Math.max(g.maxProgress || 0, progress);
+  const travel = travelOf(event);
+  return event?.travel != null && g.maxProgress > 0 && progress < g.maxProgress ? (travel * progress) / g.maxProgress : travel;
+}
 
 // The frame of the preview at finger travel x (0 to 1 of the width), for the swipe edge.
 export function previewFrame(travel, edge) {
@@ -219,10 +233,10 @@ export class PreviewController {
     const g = this.gesture;
     if (type === 'start') {
       if (g?.phase === 'drag') this.animator.springBack(g.slot);
-      this.gesture = this.applies() ? {phase: 'drag', key: this.top.key, slot: this.top.slot, edge: event.edge} : {phase: 'ignore'};
-      if (this.gesture.phase === 'drag') this.animator.set(this.gesture.slot, travelOf(event), event.edge);
+      this.gesture = this.applies() ? {phase: 'drag', key: this.top.key, slot: this.top.slot, edge: event.edge, maxProgress: 0} : {phase: 'ignore'};
+      if (this.gesture.phase === 'drag') this.animator.set(this.gesture.slot, dragTravel(this.gesture, event), event.edge);
     } else if (type === 'progress') {
-      if (g?.phase === 'drag') this.animator.set(g.slot, travelOf(event), g.edge);
+      if (g?.phase === 'drag') this.animator.set(g.slot, dragTravel(g, event), g.edge);
     } else if (type === 'cancel') {
       if (g?.phase === 'drag') this.animator.springBack(g.slot);
       this.gesture = null;
