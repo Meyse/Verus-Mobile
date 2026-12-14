@@ -8,6 +8,7 @@ const {
   interpolationIndex,
   KEPT_MS,
   CLOSE_FALLBACK_MS,
+  SETTLE_MS,
 } = require('../predictiveBack');
 
 const READY = {
@@ -36,6 +37,7 @@ describe('previewApplies', () => {
     ['a flow with its own steps', {routeName: 'RedesignAddAccount'}],
     ['Scan QR (camera)', {routeName: 'RedesignScanRequest'}],
     ['an in-app sheet', {sheetOpen: true}],
+    ['an app alert', {alertOpen: true}],
     ['the keyboard', {keyboard: true}],
     ['a page change running', {transitioning: true}],
     ['an unknown input', {keyboard: undefined}],
@@ -175,6 +177,7 @@ describe('PreviewController', () => {
     timers = [];
     c = new PreviewController({animator, schedule, supported: true, setActive: a => active.push(a)});
     c.update({reduceMotion: false, focused: true});
+    run(SETTLE_MS);
   });
 
   it('tells native only when the preview applies', () => {
@@ -305,6 +308,20 @@ describe('PreviewController', () => {
     native('start');
     native('progress', 0.5);
     expect(calls.at(-1)).toEqual(['set', 1, 0.5]);
+  });
+
+  it('waits a moment after a sheet closes or the stack gets focus back (the sheet still slides out)', () => {
+    open();
+    c.update({sheetOpen: true});
+    c.update({sheetOpen: false});
+    expect(c.active).toBe(false);
+    run(SETTLE_MS);
+    expect(c.active).toBe(true);
+    c.update({focused: false});
+    c.update({focused: true});
+    expect(c.active).toBe(false);
+    run(SETTLE_MS);
+    expect(c.active).toBe(true);
   });
 
   it('does nothing on a release without a gesture (three-button Back)', () => {

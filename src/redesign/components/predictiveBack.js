@@ -58,6 +58,7 @@ export function previewApplies({
   routeName,
   index,
   sheetOpen,
+  alertOpen = false,
   keyboard,
   transitioning,
 }) {
@@ -69,6 +70,7 @@ export function previewApplies({
     index > 0 &&
     PREVIEW_ROUTES.includes(routeName) &&
     sheetOpen === false &&
+    alertOpen === false &&
     keyboard === false &&
     transitioning === false
   );
@@ -88,6 +90,10 @@ export const KEPT_MS = 400;
 // After the page left the navigation state: the preview resets when its close motion ends, at the
 // latest after this time (the page close takes 200 ms).
 export const CLOSE_FALLBACK_MS = 800;
+// After a sheet (in-app or a native sheet over the stack) or an alert closes, the preview waits
+// this long: the sheet may still slide out.
+export const SETTLE_MS = 500;
+const SETTLE = Symbol('settle');
 // A page change that reports no end stops counting as running after this time.
 export const TRANSITION_FALLBACK_MS = 1000;
 
@@ -104,7 +110,7 @@ export class PreviewController {
     this.animator = animator;
     this.setActive = setActive;
     this.schedule = schedule;
-    this.inputs = {supported: supported === true, reduceMotion: true, appActive: true, focused: false, sheetOpen: false, keyboard: false};
+    this.inputs = {supported: supported === true, reduceMotion: true, appActive: true, focused: false, sheetOpen: false, alertOpen: false, keyboard: false};
     this.top = {key: null, name: null, index: 0, slot: 0};
     this.keys = [];
     this.transitions = new Map(); // route key -> cancel of its fallback
@@ -123,9 +129,25 @@ export class PreviewController {
     });
   }
 
-  // Inputs: reduceMotion, appActive, focused (the stack's screen has focus), sheetOpen, keyboard.
+  // Inputs: reduceMotion, appActive, focused (the stack's screen has focus), sheetOpen, alertOpen
+  // (the app's Paper alert, drawn in a portal over the stack), keyboard.
   update(partial) {
-    Object.assign(this.inputs, partial);
+    const was = this.inputs;
+    const closed =
+      (partial.sheetOpen === false && was.sheetOpen === true) ||
+      (partial.alertOpen === false && was.alertOpen === true) ||
+      (partial.focused === true && was.focused === false);
+    this.inputs = {...was, ...partial};
+    if (closed) {
+      this.transitions.get(SETTLE)?.();
+      this.transitions.set(
+        SETTLE,
+        this.schedule(() => {
+          this.transitions.delete(SETTLE);
+          this.refresh();
+        }, SETTLE_MS),
+      );
+    }
     if (partial.appActive === false && this.gesture?.phase === 'drag') {
       this.animator.reset(this.gesture.slot);
       this.gesture = {...this.gesture, phase: 'ignore'};

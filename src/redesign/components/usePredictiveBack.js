@@ -4,6 +4,7 @@
 import React, {useEffect, useLayoutEffect, useMemo} from 'react';
 import {AppState, DeviceEventEmitter, Keyboard, NativeModules, Platform} from 'react-native';
 import {useIsFocused} from '@react-navigation/native';
+import {useSelector} from 'react-redux';
 import {BACK_EVENT, PreviewController, createPreviewValues, interpolationIndex} from './predictiveBack';
 import {useSheetsOpen} from './systemSheet';
 
@@ -73,9 +74,10 @@ function PreviewScreenEvents({controller, navigation, routeKey, children}) {
 export function PreviewStackState({controller, state, descriptors}) {
   const focused = useIsFocused();
   const sheetOpen = useSheetsOpen();
+  const alertOpen = useSelector(s => s.alert?.active != null);
   useLayoutEffect(() => {
-    controller.update({focused, sheetOpen});
-  }, [controller, focused, sheetOpen]);
+    controller.update({focused, sheetOpen, alertOpen});
+  }, [controller, focused, sheetOpen, alertOpen]);
   useLayoutEffect(() => {
     const {routes, index} = state;
     const top = routes[index];
