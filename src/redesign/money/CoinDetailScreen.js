@@ -180,8 +180,8 @@ export default function CoinDetailScreen({navigation, route}) {
   const hasValue = fiatTotal != null && fiatTotal.isGreaterThan(0);
   // Mockup: a coin with no value draws the flat chart, also in the sample preview.
   const series = sample && showBalance && hasValue ? sampleSeries(range, fiatTotal.toNumber()) : flatSeries();
-  const amount = !showBalance ? '***' : scrub ? fiatText(detail.symbol, scrub.value) : fiatText(detail.symbol, fiatTotal);
   const scrub = point.shown >= 0 && series.values ? {label: scrubLabel(range, point.shown), value: series.values[point.shown]} : null;
+  const amount = !showBalance ? '***' : scrub ? fiatText(detail.symbol, scrub.value) : fiatText(detail.symbol, fiatTotal);
   const actions = ['receive', 'transfer', 'convert', ...(SELLS.has(detail.ticker) ? ['sell'] : [])];
   const pending = showBalance && detail.pending?.isGreaterThan(0) ? detail.pending : null;
   // The newest data of the open transaction (a pending one confirms while the sheet shows).
@@ -251,8 +251,8 @@ export default function CoinDetailScreen({navigation, route}) {
                   series={series}
                   width={chartWidth(width)}
                   onScrub={point.onScrub}
-            pin={point.pin}
-            onPin={point.setPin}
+                  pin={point.pin}
+                  onPin={point.setPin}
                   label="Value over time"
                   describe={(i, value) => `${scrubLabel(range, i)}, ${fiatText(detail.symbol, value)}`}
                   testID="money-coin-chart"
