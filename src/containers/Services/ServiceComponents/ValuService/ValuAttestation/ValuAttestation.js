@@ -394,7 +394,14 @@ const ValuAttestation = (props) => {
                     await fetchData();
                 }
             } else {
-                Linking.openURL(authenticatedUrl);
+                // The URL holds the wallet address and signature: never log or show it
+                try {
+                    await Linking.openURL(authenticatedUrl);
+                } catch (openError) {
+                    setLoading(false);
+                    createAlertDialog('The identity check page could not be opened. Please try again later.', "OK");
+                    return;
+                }
                 setLoading(false);
             }
 
