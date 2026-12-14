@@ -1,5 +1,5 @@
 // Android predictive back for the pages of the new Home stack (DESIGN.md, Platform: Android, Back
-// gesture), as Android 17 Settings: while the finger is down the page shrinks to 90 % with rounded
+// gesture), as Android 17 Settings: while the finger is down the page shrinks (to 85 %) with rounded
 // corners and moves a little with the finger, the page before shows dimmed behind it. The release
 // goes back with the page close motion from where the preview is; a cancelled swipe springs back.
 //
@@ -28,24 +28,38 @@ export const PREVIEW_ROUTES = [
   'RedesignActivity',
 ];
 
-// Material 3 predictive back (in-app), as Android 17 Settings (handoff frames 2026-12-14).
-export const PREVIEW_SCALE = 0.9;
+// Material 3 predictive back (in-app), as Android 17 Settings (measured on an Android 17 emulator,
+// 1080 px wide, finger at 20 / 40 / 60 / 80 % of the width: page width 91.7 / 88.2 / 86.4 / 85.5 %,
+// centre moved 34 / 47 / 55 / 58 px, corners about 40 dp at every position, page behind dimmed 40
+// to 50 %). The preview follows the finger's travel x (0 to 1 of the screen width), not
+// BackEventCompat.progress, which runs about 0.87 of the travel: linear in the travel it left the
+// page at 93 % where the system has 85.5 %.
+//   loss  = PREVIEW_LOSS * (1 - exp(-4 x))     (reaches 90 % at x = 0.27, flattens at 85 %)
+//   shift = PREVIEW_SHIFT * (1 - exp(-4 x))    (left edge swipe only; none from the right edge)
+export const PREVIEW_LOSS = 0.15;
+export const PREVIEW_SHIFT = 23; // dp (60 px on the 1080 px phone)
+// 28 dp stays the corner token; the system's 40 dp is larger (DESIGN.md decision 2026-12-15).
 export const PREVIEW_RADIUS = 28;
-// The page before shows at this opacity over the dark surface (dimmed).
-export const PREVIEW_UNDER_OPACITY = 0.6;
-// The page moves with the finger by at most screen width / 20 - 8 dp.
-export const previewShift = width => Math.max(0, width / 20 - 8);
-const edgeSign = edge => (edge === 'left' ? 1 : edge === 'right' ? -1 : 0);
+// The corners are full, and the page behind is dimmed in full, from this travel on.
+export const PREVIEW_RAMP = 0.1;
+// The page behind is dimmed by a black scrim of this opacity (overlayStyle of the top card).
+export const PREVIEW_DIM = 0.45;
 const clamp01 = v => (v > 1 ? 1 : v > 0 ? v : 0);
+const eased = x => 1 - Math.exp(-4 * x);
 
-// The frame of the preview at `progress` (0 to 1, as the system reports it).
-export function previewFrame(progress, width, edge) {
-  const p = clamp01(Number(progress) || 0);
+// The travel of the finger as a fraction of the screen width. native sends `travel` (touchX against
+// the window width, from the swipe edge); an event without it falls back to `progress`.
+export const travelOf = event => clamp01(Number(event?.travel ?? event?.progress) || 0);
+
+// The frame of the preview at finger travel x (0 to 1 of the width), for the swipe edge.
+export function previewFrame(travel, edge) {
+  const x = clamp01(Number(travel) || 0);
+  const e = eased(x);
   return {
-    scale: 1 - (1 - PREVIEW_SCALE) * p,
-    translateX: edgeSign(edge) * previewShift(width) * p,
-    borderRadius: PREVIEW_RADIUS * p,
-    underOpacity: PREVIEW_UNDER_OPACITY * p,
+    scale: 1 - PREVIEW_LOSS * e,
+    translateX: edge === 'left' ? PREVIEW_SHIFT * e : 0,
+    borderRadius: PREVIEW_RADIUS * clamp01(x / PREVIEW_RAMP),
+    dim: PREVIEW_DIM * clamp01(x / PREVIEW_RAMP),
   };
 }
 
@@ -206,9 +220,9 @@ export class PreviewController {
     if (type === 'start') {
       if (g?.phase === 'drag') this.animator.springBack(g.slot);
       this.gesture = this.applies() ? {phase: 'drag', key: this.top.key, slot: this.top.slot, edge: event.edge} : {phase: 'ignore'};
-      if (this.gesture.phase === 'drag') this.animator.set(this.gesture.slot, event.progress, event.edge);
+      if (this.gesture.phase === 'drag') this.animator.set(this.gesture.slot, travelOf(event), event.edge);
     } else if (type === 'progress') {
-      if (g?.phase === 'drag') this.animator.set(g.slot, event.progress, g.edge);
+      if (g?.phase === 'drag') this.animator.set(g.slot, travelOf(event), g.edge);
     } else if (type === 'cancel') {
       if (g?.phase === 'drag') this.animator.springBack(g.slot);
       this.gesture = null;
@@ -283,9 +297,9 @@ export function createPreviewValues() {
   return {
     at,
     direction,
-    set(slot, progress, edge) {
-      direction.setValue(edgeSign(edge));
-      at(slot).setValue(clamp01(Number(progress) || 0));
+    set(slot, travel, edge) {
+      direction.setValue(edge === 'left' ? 1 : 0);
+      at(slot).setValue(clamp01(Number(travel) || 0));
     },
     springBack(slot) {
       Animated.spring(at(slot), {toValue: 0, ...SPRING_BACK}).start();

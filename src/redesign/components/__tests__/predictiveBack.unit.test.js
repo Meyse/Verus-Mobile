@@ -5,6 +5,7 @@ const {
   PreviewController,
   previewApplies,
   previewFrame,
+  travelOf,
   interpolationIndex,
   KEPT_MS,
   CLOSE_FALLBACK_MS,
@@ -47,27 +48,52 @@ describe('previewApplies', () => {
 });
 
 describe('previewFrame', () => {
-  const width = 400; // shift at most 400 / 20 - 8 = 12
+  // Expected values: measured on the Android 17 emulator (Settings), 1080 px wide, finger held at
+  // 20 / 40 / 60 / 80 % of the width after a left edge swipe: page width, centre moved (60 px = 23 dp
+  // at most).
+  const SYSTEM = [
+    [0.2, 0.917, 34 / 2.625],
+    [0.4, 0.882, 47 / 2.625],
+    [0.6, 0.864, 55 / 2.625],
+    [0.8, 0.855, 58 / 2.625],
+  ];
 
   it('is the page as it is at 0', () => {
-    expect(previewFrame(0, width, 'left')).toEqual({scale: 1, translateX: 0, borderRadius: 0, underOpacity: 0});
+    expect(previewFrame(0, 'left')).toEqual({scale: 1, translateX: 0, borderRadius: 0, dim: 0});
   });
 
-  it('is half way at 0.5', () => {
-    const f = previewFrame(0.5, width, 'left');
-    expect(f.scale).toBeCloseTo(0.95);
-    expect(f.translateX).toBeCloseTo(6);
-    expect(f.borderRadius).toBeCloseTo(14);
+  it.each(SYSTEM)('is the system frame at a finger travel of %s', (x, scale, shift) => {
+    const f = previewFrame(x, 'left');
+    expect(Math.abs(f.scale - scale)).toBeLessThan(0.01);
+    expect(Math.abs(f.translateX - shift)).toBeLessThan(1.5);
   });
 
-  it('is 90 % with 28 dp corners at 1, moving away from the edge the swipe started at', () => {
-    const f = previewFrame(1, width, 'left');
-    expect(f.scale).toBeCloseTo(0.9);
-    expect(f.borderRadius).toBe(28);
-    expect(f.translateX).toBeCloseTo(12);
-    expect(previewFrame(1, width, 'right').translateX).toBeCloseTo(-12);
-    expect(previewFrame(1, width, 'none').translateX).toBe(0);
-    expect(previewFrame(3, width, 'left').scale).toBeCloseTo(0.9);
+  it('reaches 90 % at about 27 % of the width and flattens near 85 %', () => {
+    expect(previewFrame(0.27, 'left').scale).toBeCloseTo(0.9, 1);
+    expect(previewFrame(1, 'left').scale).toBeGreaterThan(0.85);
+    expect(previewFrame(1, 'left').scale).toBeLessThan(0.86);
+    expect(previewFrame(3, 'left').scale).toBe(previewFrame(1, 'left').scale);
+  });
+
+  it('has full corners and the full dim from 10 % of the travel on', () => {
+    expect(previewFrame(0.05, 'left').borderRadius).toBeCloseTo(14);
+    for (const x of [0.1, 0.4, 0.8]) {
+      expect(previewFrame(x, 'left').borderRadius).toBe(28);
+      expect(previewFrame(x, 'left').dim).toBeCloseTo(0.45);
+    }
+  });
+
+  it('moves the page right from the left edge and not at all from the right edge, with the same scale', () => {
+    expect(previewFrame(0.4, 'right').translateX).toBe(0);
+    expect(previewFrame(0.4, 'none').translateX).toBe(0);
+    expect(previewFrame(0.4, 'right').scale).toBe(previewFrame(0.4, 'left').scale);
+  });
+
+  it('takes the finger travel of the event, or the progress without it', () => {
+    expect(travelOf({progress: 0.3, travel: 0.4})).toBe(0.4);
+    expect(travelOf({progress: 0.3})).toBe(0.3);
+    expect(travelOf({travel: 7})).toBe(1);
+    expect(travelOf(undefined)).toBe(0);
   });
 });
 
@@ -93,36 +119,57 @@ describe('the Home stack interpolator with the preview', () => {
   afterEach(() => preview.reset(1));
 
   it('draws the open page and the page under it as before at progress 0', () => {
-    const top = interpolate(card(1, 1)).cardStyle;
-    expect(v(top.opacity)).toBe(1);
-    expect(v(top.transform[1].scale)).toBe(1);
-    expect(v(top.borderRadius)).toBe(0);
+    const top = interpolate(card(1, 1));
+    expect(v(top.cardStyle.opacity)).toBe(1);
+    expect(v(top.cardStyle.transform[1].scale)).toBe(1);
+    expect(v(top.cardStyle.borderRadius)).toBe(0);
+    expect(v(top.overlayStyle.opacity)).toBe(0);
     const under = interpolate(card(0, 1, 1)).cardStyle;
     expect(v(under.opacity)).toBe(0);
     expect(v(under.transform[0].translateX)).toBeCloseTo(-32);
   });
 
-  it('shrinks the top page and shows the page under it in place at full progress', () => {
-    preview.set(1, 1, 'left');
-    const top = interpolate(card(1, 1)).cardStyle;
-    expect(v(top.transform[1].scale)).toBeCloseTo(0.9);
-    expect(v(top.transform[0].translateX)).toBeCloseTo(12);
-    expect(v(top.borderRadius)).toBe(28);
+  it.each([
+    [0.2, 0.917],
+    [0.4, 0.882],
+    [0.6, 0.864],
+    [0.8, 0.855],
+  ])('shrinks the top page as the system at a finger travel of %s', (x, scale) => {
+    preview.set(1, x, 'left');
+    const {cardStyle, overlayStyle} = interpolate(card(1, 1));
+    expect(Math.abs(v(cardStyle.transform[1].scale) - scale)).toBeLessThan(0.01);
+    expect(v(cardStyle.borderRadius)).toBe(28);
+    expect(v(overlayStyle.opacity)).toBeCloseTo(0.45);
+    // The page behind shows in full, dimmed by the scrim, in place.
     const under = interpolate(card(0, 1, 1)).cardStyle;
-    expect(v(under.opacity)).toBeCloseTo(0.6);
+    expect(v(under.opacity)).toBe(1);
     expect(v(under.transform[0].translateX)).toBeCloseTo(0);
   });
 
+  it('moves the page 20 dp right at a travel of 0.4 from the left edge and not from the right edge', () => {
+    preview.set(1, 0.4, 'left');
+    expect(Math.abs(v(interpolate(card(1, 1)).cardStyle.transform[0].translateX) - 47 / 2.625)).toBeLessThan(1.5);
+    preview.set(1, 0.4, 'right');
+    expect(v(interpolate(card(1, 1)).cardStyle.transform[0].translateX)).toBe(0);
+  });
+
+  it('fades the scrim out with the page close', () => {
+    preview.set(1, 0.4, 'left');
+    expect(v(interpolate(card(1, 0.5)).overlayStyle.opacity)).toBeCloseTo(0.225);
+    expect(v(interpolate(card(1, 0)).overlayStyle.opacity)).toBe(0);
+  });
+
   it('keeps the page under the preview in place from the first moment', () => {
-    preview.set(1, 0.5, 'left');
+    preview.set(1, 0.02, 'left');
     expect(v(interpolate(card(0, 1, 1)).cardStyle.transform[0].translateX)).toBeCloseTo(0);
   });
 
   it('closes from where the preview is: the close multiplies with it, no jump', () => {
-    preview.set(1, 0.5, 'left');
+    preview.set(1, 0.4, 'left');
+    const at = Math.abs(v(interpolate(card(1, 1)).cardStyle.transform[1].scale) - 0.882);
+    expect(at).toBeLessThan(0.01);
     // The page close starts at progress 1 (no change) and ends at 0 (90 % of the preview).
-    expect(v(interpolate(card(1, 1)).cardStyle.transform[1].scale)).toBeCloseTo(0.95);
-    expect(v(interpolate(card(1, 0)).cardStyle.transform[1].scale)).toBeCloseTo(0.855);
+    expect(v(interpolate(card(1, 0)).cardStyle.transform[1].scale)).toBeCloseTo(0.882 * 0.9, 1);
     expect(v(interpolate(card(0, 1, 0)).cardStyle.opacity)).toBe(1);
   });
 

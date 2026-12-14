@@ -8,7 +8,7 @@
 // see androidPageOptions below). iOS: unchanged.
 import {Animated, Easing, Platform} from 'react-native';
 import {W_BOX} from './gradientMorph';
-import {previewFrame} from './predictiveBack';
+import {PREVIEW_DIM, PREVIEW_RADIUS, PREVIEW_RAMP, previewFrame} from './predictiveBack';
 
 const IS_ANDROID = Platform.OS === 'android';
 // Android 17: a new page fades in and grows from about 90 % (DESIGN.md, Platform: Android).
@@ -75,18 +75,27 @@ export const forFadeScaleAndroid = ({current, next, layouts}) => {
 
 // forFadeScaleAndroid with the back gesture preview (predictiveBack.js, Android 16+): `preview`
 // holds an Animated progress per card (by the stack's interpolation index) and the side the page
-// moves to. The top card shrinks to 90 %, gets rounded corners and moves with the finger; the card
-// under it shows dimmed in place. At progress 0 the frames are those of forFadeScaleAndroid. A
+// moves to. The top card shrinks (to 85 %), gets rounded corners and moves with the finger; the card
+// under it shows in place, dimmed by the card overlay. At progress 0 the frames are those of forFadeScaleAndroid. A
 // release closes the page with the page close from where the preview is (the close multiplies
 // with it); the page under it comes back from the dim.
 const previewInterpolators = new WeakMap();
 const clamped = (value, outputRange) => value.interpolate({inputRange: [0, 1], outputRange, extrapolate: 'clamp'});
+// A value through f on [0, 1], as a piecewise linear interpolation (Animated has no exp): f is
+// sampled at 33 points, the error stays below 0.1 % of the range.
+const STEPS = 32;
+const through = (value, f) =>
+  value.interpolate({
+    inputRange: Array.from({length: STEPS + 1}, (_, i) => i / STEPS),
+    outputRange: Array.from({length: STEPS + 1}, (_, i) => f(i / STEPS)),
+    extrapolate: 'clamp',
+  });
+const ramped = (value, to) => value.interpolate({inputRange: [0, PREVIEW_RAMP], outputRange: [0, to], extrapolate: 'clamp'});
 export function forFadeScaleAndroidPreview(preview) {
   const known = previewInterpolators.get(preview);
   if (known) return known;
   const interpolator = ({current, next, index, layouts}) => {
     const width = layouts.screen.width;
-    const end = previewFrame(1, width, 'left');
     const shown = clamped(current.progress, [0, 1]);
     const scale = clamped(current.progress, [PAGE_SCALE_FROM, 1]);
     if (!next) {
@@ -95,16 +104,22 @@ export function forFadeScaleAndroidPreview(preview) {
         cardStyle: {
           opacity: shown,
           overflow: 'hidden',
-          borderRadius: clamped(p, [0, end.borderRadius]),
+          borderRadius: ramped(p, PREVIEW_RADIUS),
           transform: [
-            {translateX: Animated.multiply(preview.direction, clamped(p, [0, end.translateX]))},
-            {scale: Animated.multiply(scale, clamped(p, [1, end.scale]))},
+            // preview.direction is 1 from the left edge, 0 otherwise (no shift from the right edge).
+            {translateX: Animated.multiply(preview.direction, through(p, x => previewFrame(x, 'left').translateX))},
+            {scale: Animated.multiply(scale, through(p, x => previewFrame(x, 'left').scale))},
           ],
         },
+        // The scrim over the page behind (the stack's card overlay, black): it fades out with the
+        // page close, so the page behind comes back from the dim as the page leaves.
+        overlayStyle: {opacity: Animated.multiply(shown, ramped(p, PREVIEW_DIM))},
       };
     }
     const p = preview.at(index + 1);
-    const seen = clamped(Animated.add(clamped(next.progress, [1, 0]), clamped(p, [0, end.underOpacity])), [0, 1]);
+    // The page behind shows in full as soon as the preview starts (the scrim dims it); the top page
+    // covers it until then.
+    const seen = clamped(Animated.add(clamped(next.progress, [1, 0]), ramped(p, 1)), [0, 1]);
     // The page under a preview stays in place (no shift from the first moment of the preview, while
     // it is still transparent); at progress 0 it has the shift of forFadeScaleAndroid.
     const shift = Animated.multiply(

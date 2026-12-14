@@ -44,11 +44,11 @@ class PredictiveBackCallback(private val activity: ComponentActivity) : OnBackPr
     // A gesture that never ended (the system sent no cancel or release) ends here first.
     if (inGesture) PredictiveBack.emit("cancel", null)
     inGesture = true
-    PredictiveBack.emit("start", backEvent)
+    PredictiveBack.emit("start", backEvent, activity.window.decorView.width)
   }
 
   override fun handleOnBackProgressed(backEvent: BackEventCompat) {
-    if (inGesture) PredictiveBack.emit("progress", backEvent)
+    if (inGesture) PredictiveBack.emit("progress", backEvent, activity.window.decorView.width)
   }
 
   override fun handleOnBackCancelled() {
@@ -144,21 +144,26 @@ object PredictiveBack {
     callback?.get()?.setWanted(value)
   }
 
-  fun emit(type: String, event: BackEventCompat?) {
+  fun emit(type: String, event: BackEventCompat?, windowWidth: Int = 0) {
     val reactContext = context?.get() ?: return
     if (!reactContext.hasActiveReactInstance()) return
     val map = Arguments.createMap()
     map.putString("type", type)
     if (event != null) {
       map.putDouble("progress", event.progress.toDouble())
-      map.putString(
-        "edge",
+      val edge =
         when (event.swipeEdge) {
           BackEventCompat.EDGE_LEFT -> "left"
           BackEventCompat.EDGE_RIGHT -> "right"
           else -> "none"
-        },
-      )
+        }
+      map.putString("edge", edge)
+      // The finger's travel from its edge as a fraction of the window width. `progress` is not that
+      // (it runs about 0.87 of it), and the preview follows the travel (predictiveBack.js).
+      if (windowWidth > 0 && edge != "none") {
+        val fromEdge = if (edge == "left") event.touchX else windowWidth - event.touchX
+        map.putDouble("travel", (fromEdge / windowWidth).toDouble().coerceIn(0.0, 1.0))
+      }
       map.putDouble("y", event.touchY.toDouble())
     }
     reactContext.emitDeviceEvent(EVENT, map)

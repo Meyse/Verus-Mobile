@@ -60,6 +60,7 @@ same subject.
 | 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
 | 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 % (later the same day `#404040A8`, readable on the gradient and the camera; see [Back button and close mark](#back-button-and-close-mark-material-3-icon-button)), and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
 | 2026-12-14 | Android predictive back (Max): on Android 16 and later a back swipe on a pushed page of the new Home stack previews the close (the page shrinks to 90 % with rounded corners and moves with the finger, the page before shows behind it), as Android 17 Settings. Release goes back with the page close from there; a cancelled swipe springs back. Android 15 and older, "Remove animations", sheets and the other places stay as before. See [Back gesture](#back-gesture). |
+| 2026-12-15 | Predictive back strength (measured on an Android 17 emulator): the preview follows the finger's travel, scale `1 − 0.15 (1 − e^(−4x))` (85 % at the end), shift 23 dp from the left edge only, corners 28 dp (token kept; the system has about 40 dp) full from x = 0.1, dim 45 % by a scrim. Replaces the linear 90 % preview. See [Back gesture](#back-gesture). |
 
 ### Artboards
 
@@ -1012,12 +1013,25 @@ A screen that takes the whole display for one task (Scan QR code).
 Android 16 and later (Max, 2026-12-14; `predictiveBack.js`, native
 `ValuPredictiveBack.kt`): a back swipe from the screen edge on a pushed
 page of the new Home stack previews the close while the finger is down, as
-Android 17 Settings. The page, with its back circle, shrinks to 90 %, gets
-28 dp corners and moves a little with the finger (at most screen width / 20
-− 8 dp); the page before shows dimmed and still behind it. Release closes
-the page with the page close from where the preview is; a cancelled swipe
-springs back. Back acts on the release only, through the same path as the
-Back button, so the result is always that of Back.
+Android 17 Settings. The preview follows the finger's travel x (0 to 1 of
+the screen width; native sends `touchX` from the swipe edge, not
+`BackEventCompat.progress`, which runs about 0.87 of the travel):
+
+- Page scale `1 − 0.15 · (1 − e^(−4x))`: 91.7 / 88.2 / 86.4 / 85.5 % at
+  x = 20 / 40 / 60 / 80 % (system, measured on an Android 17 emulator);
+  90 % at x = 0.27, flat near 85 %.
+- Shift (left edge swipe only) `23 dp · (1 − e^(−4x))`: 13 / 18 / 21 / 22 dp
+  (34 / 47 / 55 / 58 px at 1080 px). No shift from the right edge (the
+  system showed none); the scale is the same from both edges.
+- Corners: 28 dp (the token; the system's are about 40 dp), full from
+  x = 0.1.
+- The page before shows in place behind, dimmed by a black scrim of 45 %
+  (the card overlay of the top card, full from x = 0.1; the system dims 40
+  to 50 %). The scrim fades out with the page close.
+
+Release closes the page with the page close from where the preview is; a
+cancelled swipe springs back. Back acts on the release only, through the
+same path as the Back button, so the result is always that of Back.
 
 - Not on Android 15 and older (no preview; Back as before), with "Remove
   animations", and not on Home (Back leaves the app), Backup, Add account,
