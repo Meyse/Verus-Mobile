@@ -2,13 +2,16 @@
 // each bad case for its own reason. The network is the only mock: the issuer's identity record is a
 // recorded `getidentity` answer, and the signature check itself runs in verusid-ts-client.
 import {
+  CrossChainDataRefKey,
   DataDescriptor,
   GenericRequest,
   IdentityUpdateRequestOrdinalVDXFObject,
   MMRDescriptorKey,
   SignatureDataKey,
+  URLRef,
   VdxfUniValue,
 } from 'verus-typescript-primitives';
+import {BN} from 'bn.js';
 import {VerusIdInterface} from 'verusid-ts-client';
 import createHash from 'create-hash';
 import {
@@ -85,6 +88,30 @@ describe('credential offer', () => {
     ['uk-driving-licence-expired', OFFER_PROBLEM.expired],
   ])('refuses %s', async (name, problem) => {
     expect((await check(name).result).problem).toBe(problem);
+  });
+
+  // Device round 2026-12-14: the old page showed "Hash verified" for an offer the new sheet
+  // refused as "Data changed". The old page skips the hash check when the URLRef has no
+  // FLAG_HAS_HASH; the parser then leaves dataHash at 32 zero bytes. Such an offer is refused,
+  // with its own reason (not "Data changed").
+  it('refuses an offer whose issuer named no data hash, as "no hash"', async () => {
+    const f = fixture('gym-membership-none');
+    const request = GenericRequest.fromWalletDeeplinkUri(f.deeplink);
+    const descriptor = request.details.find(d => d.data?.signableObjects).data.signableObjects[0];
+    const uni = new VdxfUniValue();
+    uni.fromBuffer(Buffer.from(descriptor.objectdata));
+    const ref = uni.values.find(v => v[CrossChainDataRefKey.vdxfid])[CrossChainDataRefKey.vdxfid].ref;
+    expect(ref.flags.and(URLRef.FLAG_HAS_HASH).isZero()).toBe(false);
+    ref.flags = new BN(0);
+    descriptor.objectdata = uni.toBuffer();
+    const reparsed = new URLRef();
+    reparsed.fromBuffer(ref.toBuffer());
+    expect(reparsed.dataHash.equals(Buffer.alloc(32))).toBe(true);
+
+    const offer = readOffer(request);
+    expect(offer.dataHash).toBeNull();
+    const result = await verifyOffer({offer, bytes: hostedBytes(f.dataHex), verifyIssuer, ownIdentityIds: [RECIPIENT], now: NOW});
+    expect(result.problem).toBe(OFFER_PROBLEM.noHash);
   });
 
   it('refuses an offer for an identity that is not in this wallet', async () => {

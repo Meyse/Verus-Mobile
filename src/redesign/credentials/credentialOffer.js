@@ -6,6 +6,7 @@ import {
   AuthenticationRequestOrdinalVDXFObject,
   CrossChainDataRefKey,
   DataDescriptor,
+  URLRef,
   DataPacketRequestDetails,
   DataPacketRequestOrdinalVDXFObject,
   MMRDescriptorKey,
@@ -73,6 +74,11 @@ const asBuffer = value => {
   return null;
 };
 
+const urlRefHasHash = ref => {
+  const version = BN.isBN(ref?.version) ? ref.version : new BN(ref?.version ?? 0);
+  return version.gte(URLRef.HASHDATA_VERSION) && hasFlag(BN.isBN(ref?.flags) ? ref.flags : new BN(ref?.flags ?? 0), URLRef.FLAG_HAS_HASH);
+};
+
 // URL, data hash and the required recipient of an offer. Throws when the offer has no URL.
 export function readOffer(request) {
   const packet = findDetail(request, DataPacketRequestOrdinalVDXFObject)?.data;
@@ -90,7 +96,9 @@ export function readOffer(request) {
   const isTestnet = !!request.isTestnet?.();
   return {
     url: ref.url,
-    dataHash: asBuffer(ref.dataHash ?? ref.data_hash),
+    // Null when the issuer named no hash: without FLAG_HAS_HASH (or before URLRef version 2) the
+    // parser leaves dataHash at 32 zero bytes, which is not a hash of anything.
+    dataHash: urlRefHasHash(ref) ? asBuffer(ref.dataHash ?? ref.data_hash) : null,
     requiredRecipient: constraint?.identity?.toIAddress?.() ?? null,
     requestSignerID: request.signature?.identityID?.toIAddress?.() ?? null,
     isTestnet,
@@ -134,6 +142,7 @@ export function hostedBytes(body) {
 // Why an offer is refused. Each has its own message on the review sheet.
 export const OFFER_PROBLEM = {
   wrongHash: 'wrong-hash',
+  noHash: 'no-hash',
   invalid: 'invalid',
   badSignature: 'bad-signature',
   unverified: 'unverified',
@@ -166,7 +175,10 @@ export async function verifyOffer({offer, bytes, verifyIssuer, verifyPacket, own
     }
     if (!packetSigned) return refuse(OFFER_PROBLEM.badPacketSignature);
   }
-  if (!offer.dataHash || !createHash('sha256').update(bytes).digest().equals(offer.dataHash)) {
+  // The issuer must name the hash of the data. An offer without one is refused (the old page
+  // accepted it and showed "Hash verified").
+  if (!offer.dataHash) return refuse(OFFER_PROBLEM.noHash);
+  if (!createHash('sha256').update(bytes).digest().equals(offer.dataHash)) {
     return refuse(OFFER_PROBLEM.wrongHash);
   }
   let decoded;

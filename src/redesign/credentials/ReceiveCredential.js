@@ -22,6 +22,7 @@ import {rememberIdentityName} from './identityNames';
 
 const PROBLEM_TEXT = {
   [OFFER_PROBLEM.wrongHash]: 'The downloaded data is not the data the issuer named. Do not accept it.',
+  [OFFER_PROBLEM.noHash]: 'The issuer did not name a hash for this data, so the wallet cannot check it. Do not accept it.',
   [OFFER_PROBLEM.invalid]: 'This data is not a valid credential.',
   [OFFER_PROBLEM.badSignature]: 'The issuer signature is not valid. Do not accept this credential.',
   [OFFER_PROBLEM.unverified]: 'The wallet could not check the issuer signature. Check your connection and try again.',
@@ -51,6 +52,7 @@ const PROBLEM_TITLE = {
   [OFFER_PROBLEM.notMine]: 'Wrong recipient',
   [OFFER_PROBLEM.badSignature]: 'Signature not valid',
   [OFFER_PROBLEM.wrongHash]: 'Data changed',
+  [OFFER_PROBLEM.noHash]: 'Data not checked',
   [OFFER_PROBLEM.unverified]: 'Not checked',
   download: 'No connection',
   network: 'Not checked',
