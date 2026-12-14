@@ -1,6 +1,7 @@
 // Buttons of the design language (DESIGN.md, Primary button, Text button, Sheet buttons).
 import React from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from './Text';
 import {colors, radius, type} from '../theme/tokens';
 import {RIPPLE, RIPPLE_ON_LIGHT, pressedStyle, rippleClip} from './press';
 
@@ -17,6 +18,7 @@ export default function ValuButton({
   testID,
   accessibilityHint,
   icon,
+  hitSlop,
 }) {
   const isAccent = variant === 'accent';
   const isSubtle = variant === 'subtle';
@@ -32,6 +34,7 @@ export default function ValuButton({
       accessibilityLabel={label}
       accessibilityState={{disabled: off, busy: loading}}
       accessibilityHint={accessibilityHint}
+      hitSlop={hitSlop}
       android_ripple={off ? undefined : isAccent || isSubtle ? RIPPLE : RIPPLE_ON_LIGHT}
       style={({pressed}) => [
         rippleClip,
@@ -48,7 +51,7 @@ export default function ValuButton({
         ) : (
           <>
             {icon}
-            <Text style={[type.label, {color: textColor}]} numberOfLines={1}>
+            <Text style={[type.label, styles.label, {color: textColor}]} numberOfLines={1}>
               {label}
             </Text>
           </>
@@ -75,7 +78,9 @@ export function TextLink({label, onPress, style, testID, align = 'center'}) {
 
 const styles = StyleSheet.create({
   base: {
-    height: 50,
+    // minHeight: the button grows with the system text size and its label wraps (rule 6).
+    minHeight: 50,
+    paddingVertical: 8,
     borderRadius: radius.lg,
     alignItems: 'center',
     justifyContent: 'center',
@@ -84,13 +89,14 @@ const styles = StyleSheet.create({
   inner: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8},
   primary: {backgroundColor: colors.primary},
   primaryBorder: {borderWidth: 1, borderColor: colors.borderOnLight},
-  accent: {backgroundColor: colors.accent},
+  accent: {backgroundColor: colors.accentFill},
   danger: {backgroundColor: colors.error},
   subtle: {backgroundColor: colors.fillSubtle, borderWidth: 1, borderColor: colors.border},
   pressed: {opacity: 0.85},
   // The designs define no disabled style (DESIGN.md, Open points). The flow note keeps
   // Continue "off" on error screens; this build dims it to 40 %.
   disabled: {opacity: 0.4},
+  label: {flexShrink: 1, textAlign: 'center'},
   link: {minHeight: 44, justifyContent: 'center', paddingHorizontal: 8},
   linkText: {color: colors.primary, textDecorationLine: 'underline'},
 });

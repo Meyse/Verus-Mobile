@@ -4,7 +4,8 @@
 // the app's existing generator (getKey(256)), and the user does not see them: the backup comes
 // later, inside the wallet (round 5). The wallet is recorded as "not backed up".
 import React, {useEffect, useRef, useState} from 'react';
-import {StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../../components/Text';
 import {useDispatch, useStore} from 'react-redux';
 import {CommonActions} from '@react-navigation/native';
 import Animated, {

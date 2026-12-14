@@ -3,7 +3,8 @@
 // opened deeplink; the parsed request then opens its sheet (state/useDeeplinkForward.js).
 // Paste takes a copied request the same way. Anything else gives one plain line.
 import React, {useEffect, useRef, useState} from 'react';
-import {Clipboard, Platform, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Clipboard, Platform, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../components/Text';
 import {useIsFocused} from '@react-navigation/native';
 import {useDispatch} from 'react-redux';
 import {Camera, useCameraDevice, useCameraPermission, useCodeScanner} from 'react-native-vision-camera';

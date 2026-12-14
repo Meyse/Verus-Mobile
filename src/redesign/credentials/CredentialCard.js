@@ -4,7 +4,8 @@
 // variant 'front': title, logo, photo (credential) or the first fields (pass), issue and expiry.
 // variant 'full': every field. variant 'strip': the header only (a card under another in a stack).
 import React, {useState} from 'react';
-import {Image, StyleSheet, Text, View} from 'react-native';
+import {Image, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 import {colors, fonts, radius, type} from '../theme/tokens';
 import {cardTextColour, CARD_TEXT_DARK, shortDate, shownValue} from './credentialFormat';
@@ -133,6 +134,7 @@ export default function CredentialCard({card, variant = 'front', expired = false
             <Image
               source={{uri: `data:${card.photo.mimetype};base64,${card.photo.base64}`}}
               style={[styles.photo, variant === 'full' && styles.photoLarge]}
+              accessibilityIgnoresInvertColors
               accessibilityLabel="Photo"
             />
           ) : null}
@@ -170,12 +172,14 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     minHeight: 220,
   },
-  strip: {minHeight: STRIP_HEIGHT + 16},
+  // The next card covers the bottom 16 (CredentialsTab overlap): a title that wraps at a large
+  // system text size stays clear of it.
+  strip: {minHeight: STRIP_HEIGHT + 16, paddingBottom: 24},
   header: {flexDirection: 'row', alignItems: 'flex-start', gap: 8, minHeight: 32},
   title: {flex: 1, color: colors.text},
   logo: {
     minWidth: 32,
-    height: 32,
+    minHeight: 32,
     paddingHorizontal: 4,
     borderRadius: 10.667,
     backgroundColor: '#00000014',
@@ -193,7 +197,8 @@ const styles = StyleSheet.create({
   fieldWide: {gap: 2},
   fieldLabel: {color: colors.text},
   fieldValue: {color: colors.text},
-  dates: {flexDirection: 'row', gap: 24, marginTop: 'auto'},
+  // At a large system text size the expiry date wraps under the issue date (rule 6).
+  dates: {flexDirection: 'row', flexWrap: 'wrap', columnGap: 24, rowGap: 4, marginTop: 'auto'},
   date: {color: colors.text},
   dateLabel: {fontFamily: fonts.semibold},
   expiredWrap: {...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center'},
@@ -201,9 +206,12 @@ const styles = StyleSheet.create({
     fontFamily: fonts.semibold,
     fontSize: 56,
     lineHeight: 64,
+    // a11y-reason: the mark lies on the issuer's card colour, which the contrast test cannot know
+    // (a person checks it); the detail rows say "Expired" in plain text too.
     color: '#FFFFFFE6',
     transform: [{rotate: '-40deg'}],
   },
   notVerified: {fontSize: 36, lineHeight: 44, transform: [{rotate: '-30deg'}]},
+  // a11y-reason: the mark on a light issuer card colour (see `expired` above).
   markDark: {color: '#141414B3'},
 });

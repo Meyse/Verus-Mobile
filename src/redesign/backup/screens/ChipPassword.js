@@ -132,7 +132,7 @@ export default function ChipPassword({navigation}) {
   const errorText = {
     wrong: 'This password is not right. Try again.',
     weak: 'Make it longer. Try 3 or 4 unrelated words.',
-    mismatch: 'The passwords do not match.',
+    mismatch: 'The passwords do not match. Enter the same password in both fields.',
   }[error];
 
   return (
@@ -266,5 +266,5 @@ export default function ChipPassword({navigation}) {
 const styles = StyleSheet.create({
   content: {gap: 24},
   fields: {gap: 8},
-  links: {flexDirection: 'row', justifyContent: 'center', height: 44},
+  links: {flexDirection: 'row', justifyContent: 'center', minHeight: 44},
 });

@@ -2,7 +2,8 @@
 // cards from the encrypted attestation store. Every card but the last of a stack shows only its
 // header; the newest is the open front card. A tap opens the detail. Expired cards carry the EXPIRED mark.
 import React from 'react';
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import ValuButton from '../components/ValuButton';
 import {colors, type} from '../theme/tokens';

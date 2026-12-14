@@ -1,14 +1,15 @@
 // R03d Scan QR code: camera view, dim overlay with a 218 x 218 window, corner marks, close mark
 // and one hint line. A valid phrase or key goes on to the password step.
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Platform, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {Text} from '../../components/Text';
 import {useIsFocused} from '@react-navigation/native';
 import {Camera, useCameraDevice, useCodeScanner} from 'react-native-vision-camera';
 import Svg, {Path} from 'react-native-svg';
 import {BACK_LEFT_ANDROID, BackButton, FadeView, useTopBarTop} from '../../components/Layout';
 import {classifyScannedText} from '../../logic/importValidation';
 import {ROUTES, nextRoute} from '../../logic/steps';
-import {colors, type} from '../../theme/tokens';
+import {colors, radius, type} from '../../theme/tokens';
 import {useOnboarding} from '../OnboardingContext';
 
 const WINDOW = 218;
@@ -101,7 +102,20 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   root: {...StyleSheet.absoluteFill, backgroundColor: colors.surfaceRaised},
   corner: {position: 'absolute'},
-  hint: {position: 'absolute', left: 36, right: 36, textAlign: 'center', color: colors.textSecondary},
+  // The hint and the errors sit on an opaque backing: over live camera video a scrim alone cannot
+  // keep 4.5:1 (a white frame gave 3.3:1 for the hint, 1.4:1 for an error; accessibility rule 1).
+  hint: {
+    position: 'absolute',
+    left: 36,
+    right: 36,
+    textAlign: 'center',
+    color: colors.textSecondary,
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    overflow: 'hidden',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
   close: {position: 'absolute', left: 20},
   // Android: a 48 dp high centred row at the top of every top row; the circle's left edge is BACK_LEFT_ANDROID.
   closeAndroid: top => ({top, left: BACK_LEFT_ANDROID, height: 48, justifyContent: 'center'}),

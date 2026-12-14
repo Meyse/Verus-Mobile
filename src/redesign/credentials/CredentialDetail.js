@@ -1,7 +1,8 @@
 // View one credential or pass (Figma "View Credential" 2078:28638): the full card with every field,
 // the issuer, and the dates. A system sheet from the bottom (HomeShell credentialSheets), like the other credential sheets. Read from the store by its key (route param id).
 import React from 'react';
-import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import SheetScreen from './SheetScreen';
 import {colors, radius, type} from '../theme/tokens';
 import CredentialCard from './CredentialCard';

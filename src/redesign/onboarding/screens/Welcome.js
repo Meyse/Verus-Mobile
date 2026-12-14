@@ -4,7 +4,9 @@
 // 2026-12-08)"). Title only; the old body line is gone. "Continue with Valu" is route 1 (not built:
 // shown off, see onboardingConfig.js). "Set up or recover a crypto account" opens V10 (ChooseSheet).
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, StyleSheet, Text, View} from 'react-native';
+import {Platform, ScrollView, StyleSheet, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
+import {Text, useStacked} from '../../components/Text';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -60,6 +62,25 @@ const cloudSheetContent = (kind, copy) =>
 
 let introPlayed = false;
 
+// Default text size: the artboard layout (the group centred on the screen, the buttons at the bottom
+// edge). Large system text: the same parts in one scrolling column (accessibility rule 6).
+function WelcomeLayout({stacked, top, group, actions}) {
+  if (!stacked) {
+    return (
+      <>
+        <View style={styles.center}>{group}</View>
+        {actions}
+      </>
+    );
+  }
+  return (
+    <ScrollView contentContainerStyle={[styles.flowScroll, {paddingTop: top + 16}]} showsVerticalScrollIndicator={false}>
+      <View style={styles.centerFlow}>{group}</View>
+      {actions}
+    </ScrollView>
+  );
+}
+
 // Add account (A1 inside the app): this screen starts the chosen way at once and draws only its
 // sheets. "Recover a wallet" opens the import sheet; "Create a new wallet" the name step. Closing the
 // import sheet, or Back to here from the name step, leaves Add account.
@@ -68,6 +89,11 @@ export default function Welcome({navigation, route}) {
   const reduce = useReducedMotion();
   const bottomGap = useBottomGap();
   const column = useColumnWidth();
+  // Large system text (components/Text.js, STACK_SCALE): the logo and the headline above the buttons
+  // in one scrolling column, as the artboard layout would put the headline over the buttons (and
+  // the logo, with its testnet taps, under the status bar).
+  const stacked = useStacked();
+  const insets = useSafeAreaInsets();
   // Fixed for the life of the screen: a re-render after the intro started must not detach the
   // animated styles (the copy then kept the opacity it had at that moment, often 0).
   const [play] = useState(() => !introPlayed && !reduce);
@@ -350,34 +376,38 @@ export default function Welcome({navigation, route}) {
     <FadeView style={styles.root}>
       {add ? <TopBar onBack={exitAdd} backIcon="close" backLabel="Close" /> : null}
       {add ? null : (
-      <>
-      <View style={styles.center}>
-        <View style={[styles.group, {width: Math.min(298, column)}]}>
-          <Animated.View style={logoStyle}>
-            <LogoTile onPress={onLogoTap} tileStyle={tileStyle} />
-          </Animated.View>
-          <Animated.View style={[styles.copy, copyStyle]}>
-            <Text style={[type.title, styles.title]} accessibilityRole="header">
-              {'Take control of\nyour identity'}
-            </Text>
-            {ob.testProfile ? <Text style={[type.body, styles.test]}>Testnet wallet</Text> : null}
-          </Animated.View>
-        </View>
-      </View>
-      {/* Paper V01-A: two 50 high buttons, 12 apart, the lower one 32 above the screen edge. */}
-      <Animated.View style={[styles.actions, {paddingBottom: bottomGap}, buttonStyle]}>
-        <View style={{width: Math.min(362, column + 32), gap: 12}}>
-          {/* Route 1 is not built: the button shows, off, with no action, until VALU_LOGIN_ENABLED. */}
-          <ValuButton label="Continue with Valu" disabled={!VALU_LOGIN_ENABLED} testID="welcome-valu" />
-          <ValuButton
-            label="Set up or recover a crypto account"
-            variant="subtle"
-            onPress={() => setChooseSheet(true)}
-            testID="welcome-setup"
-          />
-        </View>
-      </Animated.View>
-      </>
+        <WelcomeLayout
+          stacked={stacked}
+          top={insets.top}
+          group={
+            <View style={[styles.group, {width: Math.min(298, column)}]}>
+              <Animated.View style={logoStyle}>
+                <LogoTile onPress={onLogoTap} tileStyle={tileStyle} />
+              </Animated.View>
+              <Animated.View style={[styles.copy, copyStyle]}>
+                <Text style={[type.title, styles.title]} accessibilityRole="header">
+                  {'Take control of\nyour identity'}
+                </Text>
+                {ob.testProfile ? <Text style={[type.body, styles.test]}>Testnet wallet</Text> : null}
+              </Animated.View>
+            </View>
+          }
+          actions={
+            /* Paper V01-A: two 50 high buttons, 12 apart, the lower one 32 above the screen edge. */
+            <Animated.View style={[stacked ? styles.actionsFlow : styles.actions, {paddingBottom: bottomGap}, buttonStyle]}>
+              <View style={{width: Math.min(362, column + 32), gap: 12}}>
+                {/* Route 1 is not built: the button shows, off, with no action, until VALU_LOGIN_ENABLED. */}
+                <ValuButton label="Continue with Valu" disabled={!VALU_LOGIN_ENABLED} testID="welcome-valu" />
+                <ValuButton
+                  label="Set up or recover a crypto account"
+                  variant="subtle"
+                  onPress={() => setChooseSheet(true)}
+                  testID="welcome-setup"
+                />
+              </View>
+            </Animated.View>
+          }
+        />
       )}
       <ChooseSheet
         visible={chooseSheet}
@@ -480,6 +510,10 @@ export default function Welcome({navigation, route}) {
 const styles = StyleSheet.create({
   root: {flex: 1},
   center: {position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center'},
+  // Large text: one scrolling column, the group centred in the room above the buttons.
+  flowScroll: {flexGrow: 1},
+  centerFlow: {flexGrow: 1, alignItems: 'center', justifyContent: 'center', paddingBottom: 24},
+  actionsFlow: {alignItems: 'center'},
   // Paper V01-A: the logo frame top at 298 on 874, so its centre is 83 above the screen centre, where
   // the splash logo sits (the intro moves it up 83). Without the old body line, the bottom pad keeps it.
   group: {alignItems: 'center', gap: 40, paddingBottom: 54},

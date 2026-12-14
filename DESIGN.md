@@ -60,7 +60,8 @@ same subject.
 | 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
 | 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 % (later the same day `#404040A8`, readable on the gradient and the camera; see [Back button and close mark](#back-button-and-close-mark-material-3-icon-button)), and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
 | 2026-12-14 | Android predictive back (Max): on Android 16 and later a back swipe on a pushed page of the new Home stack previews the close (the page shrinks to 90 % with rounded corners and moves with the finger, the page before shows behind it), as Android 17 Settings. Release goes back with the page close from there; a cancelled swipe springs back. Android 15 and older, "Remove animations", sheets and the other places stay as before. See [Back gesture](#back-gesture). |
-| 2026-12-15 | Predictive back strength (measured on an Android 17 emulator): the preview follows the finger's travel, scale `1 − 0.15 (1 − e^(−4x))` (85 % at the end), shift 23 dp from the left edge only, corners 28 dp (token kept; the system has about 40 dp) full from x = 0.1, dim 45 % by a scrim. Replaces the linear 90 % preview. See [Back gesture](#back-gesture). |
+| 2026-12-14 | Predictive back strength (measured on an Android 17 emulator): the preview follows the finger's travel, scale `1 − 0.15 (1 − e^(−4x))` (85 % at the end), shift 23 dp from the left edge only, corners 28 dp (token kept; the system has about 40 dp) full from x = 0.1, dim 45 % by a scrim. Replaces the linear 90 % preview. See [Back gesture](#back-gesture). |
+| 2026-12-14 | iOS, every version: the selected tab has a filled icon (Max, 2026-12-14), so colour is not the only sign. First built for iOS 15 to 18 only; Max asked for it on iOS 26 (Liquid Glass) also, the same day. Android is unchanged. See [Tab bar](#tab-bar). |
 
 ### Artboards
 
@@ -858,6 +859,10 @@ See Open points for back navigation.
 - iOS: the tab bar uses liquid glass (decision of 2026-11-25). The fill and
   border above are the flat Paper import; the iOS system material replaces
   them. Android: see [Platform: Android](#platform-android).
+- iOS, every version (also on the iOS 26 capsule): the selected tab has a filled icon (Max, 2026-12-14). Home,
+  Credentials, Money and Agents use the filled forms (`tab*Filled` in
+  `Icon.js`, `assets/tabs/tab*Filled.png`); Account uses `<letter>.circle.fill`
+  when selected and `<letter>.circle` when not.
 - Do not (iOS): add a top border line or a solid full-width bar. Android
   uses the Material 3 navigation bar, which is a solid full-width bar.
 

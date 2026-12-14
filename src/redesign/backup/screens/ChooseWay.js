@@ -7,7 +7,8 @@
 // phrase, a private key or free text (ShowSecret, secretLane.js). NFC chip: the chip password
 // screen. The NFC way is hidden on a phone without NFC. Cloud: the backup password screen (CloudPassword).
 import React, {useEffect, useRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
 import {FadeView, TopBar, useBottomGap, useColumnWidth} from '../../components/Layout';
 import Sheet from '../../components/Sheet';
@@ -359,7 +360,7 @@ const styles = StyleSheet.create({
   center: {textAlign: 'center'},
   list: {gap: 8},
   row: {
-    height: 58,
+    minHeight: 58,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,

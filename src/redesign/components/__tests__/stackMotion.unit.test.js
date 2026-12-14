@@ -63,3 +63,64 @@ describe('fadeSlide (onboarding, backup)', () => {
     expect(value(fadeSlide(card(1, 1)).cardStyle.transform[0].translateX)).toBeCloseTo(-32);
   });
 });
+
+describe('fadeSlide with Reduce Motion (accessibility rule 11)', () => {
+  function loadReduced(os) {
+    let mod;
+    let changed;
+    jest.isolateModules(() => {
+      const RN = require('react-native');
+      RN.Platform.OS = os;
+      jest.spyOn(RN.AccessibilityInfo, 'isReduceMotionEnabled').mockReturnValue(Promise.resolve(false));
+      jest.spyOn(RN.AccessibilityInfo, 'addEventListener').mockImplementation((name, cb) => {
+        if (name === 'reduceMotionChanged') changed = cb;
+        return {remove: () => {}};
+      });
+      mod = require('../stackMotion');
+    });
+    return {mod, setReduce: on => changed(on)};
+  }
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(['ios', 'android'])('%s: no slide and no growth while Reduce Motion is on', os => {
+    const {mod, setReduce} = loadReduced(os);
+    expect(mod.fadeSlide(card(0)).cardStyle.transform).toHaveLength(1);
+    setReduce(true);
+    expect(mod.fadeSlide(card(0)).cardStyle).toEqual({});
+    expect(mod.fadeSlide(card(1, 1)).cardStyle).toEqual({});
+    setReduce(false);
+    expect(mod.fadeSlide(card(0)).cardStyle.transform).toHaveLength(1);
+  });
+});
+
+describe('useGlassStackOptions (onboarding, backup)', () => {
+  it('gives a new interpolator when Reduce Motion changes while the app runs', async () => {
+    const React = require('react');
+    const TestRenderer = require('react-test-renderer');
+    const RN = require('react-native');
+    let changed;
+    jest.spyOn(RN.AccessibilityInfo, 'isReduceMotionEnabled').mockReturnValue(Promise.resolve(false));
+    jest.spyOn(RN.AccessibilityInfo, 'addEventListener').mockImplementation((name, cb) => {
+      if (name === 'reduceMotionChanged') changed = cb;
+      return {remove: () => {}};
+    });
+    const {useGlassStackOptions, glassStackOptions, glassStackOptionsStill, fadeStill} = require('../stackMotion');
+    let options;
+    function Probe() {
+      options = useGlassStackOptions();
+      return null;
+    }
+    await TestRenderer.act(async () => {
+      TestRenderer.create(React.createElement(Probe));
+    });
+    expect(options).toBe(glassStackOptions);
+    await TestRenderer.act(async () => changed(true));
+    expect(options).toBe(glassStackOptionsStill);
+    expect(options.cardStyleInterpolator).toBe(fadeStill);
+    expect(fadeStill(card(0)).cardStyle).toEqual({});
+    await TestRenderer.act(async () => changed(false));
+    expect(options).toBe(glassStackOptions);
+    jest.restoreAllMocks();
+  });
+});

@@ -1,6 +1,7 @@
 // R03e Import private key and R03f invalid key.
 import React, {useRef, useState} from 'react';
-import {Platform, StyleSheet, TextInput, View} from 'react-native';
+import {Platform, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 // Same clipboard API as the rest of the app (SendWizardRecipient, AddressBook).
 import {Clipboard} from 'react-native';
 import ValuButton, {TextLink} from '../../components/ValuButton';
@@ -71,6 +72,7 @@ export default function ImportKey({navigation}) {
               body="Type or paste the key of your wallet."
             />
             <View>
+              <Text style={[type.bodyStrong, styles.label]}>Private key</Text>
               <View style={[styles.field, focused && styles.focused, invalid && styles.error]}>
                 <TextInput
                   ref={input}
@@ -98,7 +100,7 @@ export default function ImportKey({navigation}) {
                   {...NO_AUTOFILL}
                 />
               </View>
-              <ErrorText style={{marginTop: 8}}>
+              <ErrorText reveal style={{marginTop: 8}}>
                 {invalid ? 'This key is not valid. Check it and try again.' : null}
               </ErrorText>
             </View>
@@ -114,16 +116,18 @@ export default function ImportKey({navigation}) {
 const styles = StyleSheet.create({
   content: {gap: 24},
   field: {
-    height: 112,
+    minHeight: 112,
     paddingHorizontal: 20,
     paddingVertical: 16,
     borderRadius: radius.lg,
     backgroundColor: colors.fillSubtle,
     borderWidth: 1,
-    borderColor: 'transparent',
+    // A field needs an edge of 3:1 (accessibility rule 2).
+    borderColor: colors.borderField,
   },
+  label: {color: colors.textSecondary, marginBottom: 8},
   focused: {borderColor: colors.accent},
   error: {borderColor: colors.error},
   input: {flex: 1, color: colors.text, lineHeight: 22, padding: 0, textAlignVertical: 'top'},
-  links: {flexDirection: 'row', justifyContent: 'center', height: 44},
+  links: {flexDirection: 'row', justifyContent: 'center', minHeight: 44},
 });

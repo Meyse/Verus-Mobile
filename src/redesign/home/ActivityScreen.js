@@ -2,7 +2,8 @@
 // frame for this page; it uses the Home card and the page form of the credential detail.
 // route.params.rows: the rows Home made (ActivityList.js).
 import React from 'react';
-import {Platform, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Platform, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_LEFT_ANDROID, BackButton, useTopBarTop} from '../components/Layout';
 import {colors, type} from '../theme/tokens';

@@ -31,7 +31,7 @@ import MoneyScreen from '../money/MoneyScreen';
 import MoneyDetailsScreen from '../money/MoneyDetailsScreen';
 import CoinDetailScreen from '../money/CoinDetailScreen';
 import {useSelector} from 'react-redux';
-import {TAB_ICONS, iosAccountSymbol} from './tabs';
+import {iosTabIcon} from './tabs';
 import {AccountsProvider} from '../accounts/AccountsContext';
 import AccountTab from '../accounts/AccountTab';
 import ManageAccounts from '../accounts/ManageAccounts';
@@ -58,10 +58,8 @@ const TAB_NAMES = ['Home', 'Credentials', 'Money', 'Agents', 'Account'];
 
 const iosOptions = (name, initial) => ({
   title: name,
-  tabBarIcon: () =>
-    name === 'Account'
-      ? {type: 'sfSymbol', name: iosAccountSymbol(initial)}
-      : {type: 'image', source: TAB_ICONS[name].image},
+  // The library calls this with focused true and false (@react-navigation/bottom-tabs 7.22, unstable native tabs).
+  tabBarIcon: ({focused}) => iosTabIcon(name, initial, focused),
 });
 
 // Home starts again for each account: nothing of one account (backup card, welcome card) shows
@@ -89,6 +87,8 @@ const BACKUP_OPTIONS = {
   presentation: 'transparentModal',
   cardStyle: {backgroundColor: 'transparent'},
 };
+// Reduce Motion / Remove animations: Backup opens and closes at once (accessibility rule 11).
+const BACKUP_OPTIONS_STILL = {...BACKUP_OPTIONS, transitionSpec: {open: OPEN_AT_ONCE, close: OPEN_AT_ONCE}};
 
 // Credential sheets (Figma: sheets over Home).
 // iOS: the system sheet at full height, with the system grabber; a swipe down closes it and runs
@@ -241,7 +241,7 @@ function MainStack() {
         <Stack.Screen name="RedesignSettings" component={SettingsScreen} />
         <Stack.Screen name="RedesignMoneyDetails" component={MoneyDetailsScreen} />
         <Stack.Screen name="RedesignCoin" component={CoinDetailScreen} />
-        <Stack.Screen name="RedesignBackup" component={BackupNavigator} options={BACKUP_OPTIONS} />
+        <Stack.Screen name="RedesignBackup" component={BackupNavigator} options={reduceMotion ? BACKUP_OPTIONS_STILL : BACKUP_OPTIONS} />
         <Stack.Screen name="RedesignManageAccounts" component={ManageAccounts} />
         <Stack.Screen name="RedesignSecurity" component={SecurityScreen} />
         <Stack.Screen name="RedesignChangePassword" component={ChangePassword} />

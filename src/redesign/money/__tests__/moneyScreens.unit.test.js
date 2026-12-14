@@ -14,6 +14,10 @@ jest.mock('react-native-svg', () => {
   const Stub = ({children}) => <View>{children}</View>;
   return {__esModule: true, default: Stub, Svg: Stub, SvgXml: () => null, Defs: Stub, LinearGradient: Stub, Rect: Stub, Stop: Stub};
 });
+// The default text size layout unless a test turns large text on (React Native's test screen has a
+// font scale of 2).
+let mockStacked = false;
+jest.mock('../../components/Text', () => ({...jest.requireActual('../../components/Text'), useStacked: () => mockStacked}));
 jest.mock('react-native-safe-area-context', () => ({useSafeAreaInsets: () => ({top: 20, bottom: 0, left: 0, right: 0})}));
 jest.mock('../../components/Sheet', () => {
   const {View} = require('react-native');
@@ -214,4 +218,27 @@ it('coin detail: a transaction row opens its details; an address copies; the exp
   expect(openUrl).toHaveBeenCalledWith(`https://testex.verus.io/tx/${txid}`);
   act(() => tree.unmount());
   setString.mockRestore();
+});
+
+it('large system text: the Money cards take one column, the coin actions two', () => {
+  const {ActionGrid, ActionRow} = require('../parts');
+  mockStacked = true;
+  try {
+    let tree;
+    act(() => {
+      tree = create(<ActionGrid kinds={['receive', 'transfer', 'buy', 'sell']} testID="grid" />);
+    });
+    // One row per card.
+    const host = id => tree.root.find(n => n.type === 'View' && n.props.testID === id);
+    expect(host('grid').children).toHaveLength(4);
+    act(() => tree.update(<ActionRow kinds={['receive', 'transfer', 'convert']} testID="row" />));
+    // Two rows: two tiles, then one tile and an empty cell.
+    const rows = host('row').children;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].findAll(n => /^row-/.test(n.props.testID ?? '') && n.type === 'View')).not.toHaveLength(0);
+    expect(['receive', 'transfer', 'convert'].map(k => tree.root.findAllByProps({testID: `row-${k}`}).length > 0)).toEqual([true, true, true]);
+    act(() => tree.unmount());
+  } finally {
+    mockStacked = false;
+  }
 });
