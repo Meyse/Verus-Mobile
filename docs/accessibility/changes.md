@@ -70,7 +70,8 @@ The Home scanner shows its hint and errors in an opaque top band (`surfaceCard`)
 - Onboarding Scan QR: the hint now sits on a dark rounded backing.
 - Android tab bar: heavier selected icon and Regular unselected labels.
 - iOS tab bar: the selected tab is the system tab bar (tint plus, on iOS 26, the system selection
-  capsule). A filled selected icon would need new PNG assets; check in greyscale on a device.
+  capsule). Done on 2026-12-14: on iOS 15 to 18 the selected tab has a filled icon (see "iOS tab bar,
+  selected tab (rule 3)"); check in greyscale on a device.
 - `DESIGN.md` still lists the old values (`accent`, `textPlaceholder`, no `accentFill`,
   `borderField`); it was out of this task's scope.
 
@@ -179,8 +180,11 @@ state for VoiceOver. On iOS 26 the system also draws its selection capsule behin
 shape). On iOS 15 to 18 (the app supports 15.1 and up) there is no second sign. The tab icons are the
 same image in both states (`tabBarIcon` ignores `focused`). A second sign needs a filled variant of
 each tab icon for the selected state: four new PNG assets (Home, Credentials, Money, Agents); the
-Account tab could use the SF Symbol `a.circle` / `a.circle.fill` pair. Not built (no new assets in
-this round).
+Account tab could use the SF Symbol `a.circle` / `a.circle.fill` pair. Done on 2026-12-14 (see the row below).
+
+| Screen and how to reach it | Component | Before | After | Rule | Why |
+| --- | --- | --- | --- | --- | --- |
+| iOS 15 to 18, tab bar on any main tab | `home/tabs.js` `iosTabIcon`, `home/HomeShell.js` `iosOptions`, `assets/tabs/*Filled*.png`, `components/Icon.js` `tab*Filled` | the same line icon in both states; only the colour showed the selected tab | the selected tab has a filled icon (Account: `<letter>.circle.fill`; the others: `<letter>.circle`); iOS 26 and later and Android unchanged | 3 | A second sign for the selected tab; device check still open |
 
 ### Needs Max's eye (round 2)
 
@@ -191,8 +195,7 @@ this round).
   At sizes above the default, names, addresses and titles wrap instead of ending in "...".
 - Android tab bar labels: up to 150 %, then they shrink to fit their tab.
 - Chart ranges wrap to a second line at a large text size.
-- iOS tab bar on iOS 15 to 18: the selected tab has no second sign (see above); filled icons need
-  four new assets.
+- iOS tab bar on iOS 15 to 18: done on 2026-12-14, the selected tab has a filled icon (see above).
 - Money chart: a visible way to read one value without a drag (sighted users) is not built.
 
 ### Found by review (Codex, round 2)
