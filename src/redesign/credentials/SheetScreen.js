@@ -56,7 +56,7 @@ const styles = StyleSheet.create({
   handleRow: {height: 36, alignItems: 'center', justifyContent: 'center'},
   handle: {width: 32, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF66'},
   // Android: the left edge of the close circle is the content edge (20), as the cards below.
-  top: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: Platform.OS === 'android' ? 20 : 16, minHeight: BACK_SIZE, gap: 8},
+  top: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: TITLE_LEFT ? 20 : 16, gap: 8, ...(TITLE_LEFT ? {minHeight: BACK_SIZE} : null)},
   title: {flex: 1, textAlign: 'center', color: colors.text},
   titleLeft: {...type.titlePage, textAlign: 'left', marginLeft: 8},
   side: {width: BACK_SIZE},
