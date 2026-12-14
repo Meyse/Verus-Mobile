@@ -112,6 +112,9 @@ export default function ReceiveCredential({navigation, route}) {
         if (isNetworkFailure(e)) return {phase: 'refused', problem: 'network'};
         return {phase: 'refused', problem: 'request', reason: e?.message};
       }
+      // No data hash: refused before the download (verifyOffer refuses it too), so a host that
+      // is down does not offer Try again for an offer that cannot pass.
+      if (!offer.dataHash) return {phase: 'refused', problem: OFFER_PROBLEM.noHash};
       if (!downloadAllowed(offer.url, {testnet: offer.isTestnet && accountIsTestnet})) {
         return {phase: 'refused', problem: 'insecure'};
       }

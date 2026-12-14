@@ -11,8 +11,10 @@ jest.mock('@sumsub/react-native-mobilesdk-module', () => ({
 
 // NetInfo state at the native boundary. Default: connected.
 const mockNetFetch = jest.fn();
+const mockNetRefresh = jest.fn();
 jest.mock('@react-native-community/netinfo', () => ({
   fetch: (...args) => mockNetFetch(...args),
+  refresh: (...args) => mockNetRefresh(...args),
 }));
 
 const {
@@ -151,9 +153,14 @@ describe('token refresh handler', () => {
   });
 });
 
+const ONLINE = {type: 'wifi', isConnected: true, isInternetReachable: true};
+const OFFLINE = {type: 'none', isConnected: false, isInternetReachable: false};
+
 beforeEach(() => {
   mockNetFetch.mockReset();
-  mockNetFetch.mockResolvedValue({isConnected: true, isInternetReachable: true});
+  mockNetRefresh.mockReset();
+  mockNetFetch.mockResolvedValue(ONLINE);
+  mockNetRefresh.mockResolvedValue(ONLINE);
 });
 
 describe('launchSumsubSdk', () => {
@@ -163,7 +170,8 @@ describe('launchSumsubSdk', () => {
   });
 
   it('throws at once when the phone is offline, without the token call', async () => {
-    mockNetFetch.mockResolvedValue({isConnected: false, isInternetReachable: false});
+    mockNetFetch.mockResolvedValue(OFFLINE);
+    mockNetRefresh.mockResolvedValue(OFFLINE);
     const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));
 
     const error = await launchSumsubSdk(getToken, {}).catch(e => e);
@@ -174,11 +182,27 @@ describe('launchSumsubSdk', () => {
     expect(mockInit).not.toHaveBeenCalled();
   });
 
+  it('asks again before it blocks: a stale offline answer from fetch() does not block', async () => {
+    mockNetFetch.mockResolvedValue(OFFLINE);
+    mockNetRefresh.mockResolvedValue(ONLINE);
+    mockInit.mockReturnValue(builder());
+    mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
+    const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));
+
+    await launchSumsubSdk(getToken, {});
+
+    expect(mockNetRefresh).toHaveBeenCalledTimes(1);
+    expect(getToken).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
-    ['connection not known yet', {isConnected: null, isInternetReachable: null}],
-    ['reachability not known yet', {isConnected: true, isInternetReachable: null}],
+    ['connection not known yet', {type: 'unknown', isConnected: null, isInternetReachable: null}],
+    ['reachability not known yet', {type: 'wifi', isConnected: true, isInternetReachable: null}],
+    // Android before its first network callback
+    ['an unknown network type', {type: 'unknown', isConnected: false, isInternetReachable: null}],
   ])('treats %s as online', async (_, state) => {
     mockNetFetch.mockResolvedValue(state);
+    mockNetRefresh.mockResolvedValue(state);
     mockInit.mockReturnValue(builder());
     mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
     const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));

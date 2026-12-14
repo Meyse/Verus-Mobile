@@ -76,13 +76,18 @@ export const isSumsubTokenRouteMissing = error => error?.status === 404;
 // True when launchSumsubSdk stopped because the phone has no network connection.
 export const isSumsubOffline = error => error?.offline === true;
 
-// Only an explicit isConnected false counts as offline. Null (not known yet) or a failed
-// NetInfo call counts as online, and the token call then fails or passes by itself.
+// Only an explicit isConnected false on a known network type counts as offline. Null (not known
+// yet), type 'unknown' (Android reports isConnected false before its first network callback) or
+// a failed NetInfo call counts as online, and the token call then fails or passes by itself.
 // isInternetReachable is not used: it can be null while it is not known.
+const saysOffline = state => state?.isConnected === false && state?.type !== 'unknown';
+
+// fetch() can return the last state (iOS, right after the user turns airplane mode off in
+// Settings), so an offline answer is asked again with refresh() before the wallet blocks.
 const isOffline = async () => {
   try {
-    const state = await NetInfo.fetch();
-    return state?.isConnected === false;
+    if (!saysOffline(await NetInfo.fetch())) return false;
+    return saysOffline(await NetInfo.refresh());
   } catch (error) {
     return false;
   }

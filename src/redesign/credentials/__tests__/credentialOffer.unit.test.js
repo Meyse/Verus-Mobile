@@ -111,7 +111,8 @@ describe('credential offer', () => {
     const offer = readOffer(request);
     expect(offer.dataHash).toBeNull();
     const result = await verifyOffer({offer, bytes: hostedBytes(f.dataHex), verifyIssuer, ownIdentityIds: [RECIPIENT], now: NOW});
-    expect(result.problem).toBe(OFFER_PROBLEM.noHash);
+    expect(result.problem).toBe('no-hash');
+    expect(OFFER_PROBLEM.noHash).toBe('no-hash');
   });
 
   it('refuses an offer for an identity that is not in this wallet', async () => {
