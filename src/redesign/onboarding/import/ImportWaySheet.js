@@ -82,7 +82,7 @@ export function SmallTileRow({children}) {
 // cloud: null for the sheet without cloud, else {title, body} of the cloud tile.
 export default function ImportWaySheet({visible, onClose, onChoose, cloud = null}) {
   return (
-    <SheetFrame visible={visible} onClose={onClose} grabber cardStyle={styles.card} testID="import-way-sheet">
+    <SheetFrame visible={visible} onClose={onClose} grabber title="Choose a way" cardStyle={styles.card} testID="import-way-sheet">
       {cloud ? (
         <>
           <BigTile

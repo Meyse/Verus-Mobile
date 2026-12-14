@@ -90,3 +90,13 @@ it('stores the new order after "Move down" and after "Move up"', async () => {
   await act(async () => button(root, 'Move Carol up').props.onPress());
   expect(setAccountOrder).toHaveBeenLastCalledWith(['h-Bob', 'h-Carol', 'h-Alice']);
 });
+
+it('announces the new place of the row after a move', async () => {
+  const {AccessibilityInfo} = require('react-native');
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  const root = render();
+  reorder(root);
+  await act(async () => button(root, 'Move Alice down').props.onPress());
+  expect(announce).toHaveBeenLastCalledWith('Alice moved to position 2 of 3');
+  announce.mockRestore();
+});

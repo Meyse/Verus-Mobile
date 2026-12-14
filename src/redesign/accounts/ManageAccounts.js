@@ -7,7 +7,7 @@
 // The rows are as high as their content (they grow with the system text size); the drag places
 // them on one step, the highest row plus the gap.
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {AccessibilityInfo, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {Text, useStacked} from '../components/Text';
 import {useDispatch} from 'react-redux';
 import {Gesture, GestureDetector, GestureHandlerRootView} from 'react-native-gesture-handler';
@@ -19,7 +19,7 @@ import {BACK_SIZE, HeaderButton, TopBar, useTopBarTop} from '../components/Layou
 import Icon from '../components/Icon';
 import {colors, type} from '../theme/tokens';
 import {AccountRow} from './AccountUi';
-import {moveAccount} from './accountList';
+import {moveAccount, movedText} from './accountList';
 import {useAccountRows, useAccounts} from './AccountsContext';
 import {RIPPLE, RIPPLE_ICON, pressedStyle, rippleClip} from '../components/press';
 
@@ -163,6 +163,10 @@ export default function ManageAccounts({navigation}) {
     const next = moveAccount(order, from, to);
     setOrder(next);
     setError(null);
+    // Screen readers hear the new place (TalkBack round, 2026-12-14): the move button keeps the
+    // focus and says nothing new. The same for the handle's actions and a drag.
+    const name = byHash[order[from]]?.name;
+    if (name) AccessibilityInfo.announceForAccessibility?.(movedText(name, to, next.length));
     try {
       dispatch(setAccounts(await setAccountOrder(next)));
     } catch (e) {
@@ -187,7 +191,9 @@ export default function ManageAccounts({navigation}) {
           </Text>
           <Text style={[type.body, styles.sub]}>Reorder or add accounts here.</Text>
         </View>
-        <Text style={[type.titleSmall, styles.text, styles.section]}>Your accounts</Text>
+        <Text style={[type.titleSmall, styles.text, styles.section]} accessibilityRole="header">
+          Your accounts
+        </Text>
         <View style={styles.card}>
           <View style={{height: shown.length * STEP - GAP}}>
             {shown.map((row, index) => (

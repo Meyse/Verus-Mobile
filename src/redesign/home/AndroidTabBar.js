@@ -95,7 +95,10 @@ function Tab({route, focused, label, labelSize, navigation, accounts, openName})
       onAccessibilityAction={isAccount ? e => e.nativeEvent.actionName === 'longpress' && onLongPress() : undefined}
       testID={`tab-${route.name}`}
       style={styles.item}>
-      {/* The ripple stays inside the pill, as in Material 3. */}
+      {/* The ripple stays inside the pill, as in Material 3. The inner pressable is out of the
+          accessibility tree (TalkBack, 2026-12-14): a Pressable is focusable by default, and
+          accessible={false} alone left one "Unlabelled" stop per tab and, on Account, the letter. The
+          tab itself is the one stop. */}
       <View style={styles.pill}>
         <Animated.View style={[styles.pillFill, pillStyle]} />
         <Pressable
@@ -103,7 +106,9 @@ function Tab({route, focused, label, labelSize, navigation, accounts, openName})
           onLongPress={onLongPress}
           android_ripple={{color: '#FFFFFF29', borderless: false}}
           style={styles.pillTouch}
-          accessible={false}>
+          accessible={false}
+          focusable={false}
+          importantForAccessibility="no-hide-descendants">
           {isAccount ? (
             <Animated.View style={popStyle}>
               <AccountTile initial={accountInitial(openName)} size={24} active={focused} />

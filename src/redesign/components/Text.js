@@ -59,6 +59,11 @@ export const stackStyles = StyleSheet.create({
 // The same outside a component (a style computed once); prefer useStacked, which follows a change.
 export const isStacked = () => PixelRatio.getFontScale() >= STACK_SCALE;
 
+// The visible label of a field whose input carries the same accessibilityLabel (accessibility rule 9:
+// the label stays on the screen). Screen readers then read the name once, on the field (TalkBack
+// round, 2026-12-14: "Account name" was read twice). Spread it on the label: <Text {...FIELD_LABEL}>.
+export const FIELD_LABEL = {accessibilityElementsHidden: true, importantForAccessibility: 'no'};
+
 export function Text({fixedLines = false, numberOfLines, maxFontSizeMultiplier, ...props}) {
   const {fontScale} = useWindowDimensions();
   const wraps = fontScale > 1 && !fixedLines && !props.adjustsFontSizeToFit;

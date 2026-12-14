@@ -16,6 +16,7 @@ export default function BackupWaySheet({visible, onClose, onDismiss, onChoose, c
       onClose={onClose}
       onDismiss={onDismiss}
       grabber
+      title="Choose a way"
       cardStyle={sheetStyles.card}
       testID="backup-way-sheet">
       <BigTile

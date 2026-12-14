@@ -41,6 +41,9 @@ export const accountAfterRemoval = (accounts = [], removedHash, previousHash) =>
 };
 
 // M1: the list order after moving the account at `from` to `to`.
+// What a screen reader says after a move in Manage accounts. to: the new index (from 0).
+export const movedText = (name, to, count) => `${name} moved to position ${to + 1} of ${count}`;
+
 export const moveAccount = (hashes, from, to) => {
   if (from === to || from < 0 || to < 0 || from >= hashes.length || to >= hashes.length) {
     return hashes;

@@ -8,7 +8,7 @@ import {BigTile, RowTile, sheetStyles} from './ImportWaySheet';
 
 export default function ChooseSheet({visible, onClose, onCreate, onRecover}) {
   return (
-    <SheetFrame visible={visible} onClose={onClose} grabber cardStyle={sheetStyles.card} testID="choose-sheet">
+    <SheetFrame visible={visible} onClose={onClose} grabber title="Create or recover a wallet" cardStyle={sheetStyles.card} testID="choose-sheet">
       <BigTile
         icon="wayCreate"
         title="Create a new wallet"

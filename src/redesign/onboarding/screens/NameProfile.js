@@ -8,7 +8,7 @@
 // account that holds it opens instead, with A5, and the name step is skipped.
 import React, {useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Platform, Pressable, StyleSheet, View} from 'react-native';
-import {Text, TextInput} from '../../components/Text';
+import {FIELD_LABEL, Text, TextInput} from '../../components/Text';
 import {readStoredAccounts} from '../../../utils/asyncStore/authDataStorage';
 import {publicIdsForSecret} from '../../accounts/walletIdentity';
 import {accountHoldingWallet} from '../../accounts/accountList';
@@ -147,7 +147,7 @@ export default function NameProfile({navigation, route}) {
       }>
       <Steps {...stepProps}>
         <View style={styles.content}>
-          <Pressable accessible={false} onPress={add ? onTitleTap : undefined} testID="name-title-tap">
+          <Pressable accessible={false} focusable={false} onPress={add ? onTitleTap : undefined} testID="name-title-tap">
             <Heading icon={<StepIcon name="profile" />} title="Name your account" body="This name shows on this phone and in your cloud backup." />
           </Pressable>
           {add && ob.testProfile ? (
@@ -161,7 +161,7 @@ export default function NameProfile({navigation, route}) {
             </Text>
           ) : null}
           <View style={styles.group}>
-            <Text style={[type.labelSmall, styles.label]}>Account name</Text>
+            <Text {...FIELD_LABEL} style={[type.labelSmall, styles.label]}>Account name</Text>
             <View style={[styles.field, focused && styles.focused, duplicate && styles.error]}>
               <TextInput
                 ref={input}
