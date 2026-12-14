@@ -67,7 +67,8 @@ export default function ProofOfPersonhood({navigation}) {
   const [progress, setProgress] = useState({step: STEP.PURCHASE, paymentRequired: true});
   // The SDK said approved before the server moved on: show Get your proof already.
   const [approved, setApproved] = useState(false);
-  const [note, setNote] = useState(null); // {text, retry?, final?, oldUi?}
+  // A text for one step: it shows only while that step is the current one.
+  const [stepNote, setNote] = useState(null); // {step, text, retry?, final?, oldUi?}
   const [busy, setBusy] = useState(false);
   // The error sheet keeps its text while it closes.
   const [sheet, setSheet] = useState(null); // {title, body, retry?, oldUi?}
@@ -111,6 +112,7 @@ export default function ProofOfPersonhood({navigation}) {
   );
 
   const step = approved && progress.step === STEP.VERIFY ? STEP.PROOF : progress.step;
+  const note = stepNote?.step === step ? stepNote : null;
 
   // The screen reader hears the new step when it changes on this screen.
   const shownStep = useRef(null);
@@ -122,8 +124,8 @@ export default function ProofOfPersonhood({navigation}) {
     shownStep.current = step;
   }, [phase, step]);
   useEffect(() => {
-    if (note?.text) AccessibilityInfo.announceForAccessibility?.(note.text);
-  }, [note]);
+    if (stepNote?.text) AccessibilityInfo.announceForAccessibility?.(stepNote.text);
+  }, [stepNote]);
 
   const showError = useCallback(error => {
     setSheet(error);
@@ -156,14 +158,15 @@ export default function ProofOfPersonhood({navigation}) {
       // result.message is a fixed text of sumsubSdk.js (never the SDK's errorMsg).
       showError({title: COPY.startError, body: result.message || COPY.startErrorBody, retry: 'verify'});
     } else {
-      setNote(noteOfOutcome(result) ?? null);
+      const outcomeNote = noteOfOutcome(result);
+      setNote(outcomeNote ? {...outcomeNote, step: STEP.VERIFY} : null);
     }
   }, [reload, showError]);
 
   const getProof = useCallback(async () => {
     setNote(null);
     if (hasPendingId) {
-      setNote({text: COPY.linkId, oldUi: true});
+      setNote({text: COPY.linkId, oldUi: true, step: STEP.PROOF});
       return;
     }
     setBusy(true);
@@ -172,7 +175,7 @@ export default function ProofOfPersonhood({navigation}) {
       if (!alive.current) return;
       if (fresh?.step !== STEP.PROOF) {
         setBusy(false);
-        if (fresh?.step !== STEP.DONE) setNote({text: COPY.proofNotReady});
+        if (fresh?.step !== STEP.DONE) setNote({text: COPY.proofNotReady, step: STEP.PROOF});
         return;
       }
     }
