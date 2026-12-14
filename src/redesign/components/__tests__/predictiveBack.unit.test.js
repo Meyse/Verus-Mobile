@@ -34,6 +34,7 @@ describe('previewApplies', () => {
     ['a native sheet over the stack', {focused: false}],
     ['Home (the tabs)', {routeName: 'RedesignTabs', index: 0}],
     ['a flow with its own steps', {routeName: 'RedesignAddAccount'}],
+    ['Scan QR (camera)', {routeName: 'RedesignScanRequest'}],
     ['an in-app sheet', {sheetOpen: true}],
     ['the keyboard', {keyboard: true}],
     ['a page change running', {transitioning: true}],

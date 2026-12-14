@@ -16,7 +16,8 @@ import {Animated} from 'react-native';
 export const BACK_EVENT = 'ValuPredictiveBack';
 
 // The pages of the Home stack that preview (HomeShell.js, MainStack). Not: the tabs (Back leaves
-// the app), Backup and Add account (flows with their own steps and sheets).
+// the app), Backup and Add account (flows with their own steps and sheets), Scan QR (the camera
+// preview is a SurfaceView: it ignores the card's rounded clip and fade).
 export const PREVIEW_ROUTES = [
   'RedesignSettings',
   'RedesignMoneyDetails',
@@ -24,7 +25,6 @@ export const PREVIEW_ROUTES = [
   'RedesignManageAccounts',
   'RedesignSecurity',
   'RedesignChangePassword',
-  'RedesignScanRequest',
   'RedesignActivity',
 ];
 
