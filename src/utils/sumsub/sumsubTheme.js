@@ -26,7 +26,7 @@ const colour = (hex) => ({light: hex, dark: hex});
 // Max, 2026-12-14: lighter greys so they pass 4.5:1 (contrast question q0133; small text needs
 // 4.5:1, .claude/skills/accessibility/SKILL.md rule 1). Before: #737373 on #292929 (3.07:1) and
 // #777777 on the field fill #1C1C1C (3.8:1).
-const CONTENT_WEAK = '#8F8F8FFF'; // 4.499:1 on #292929, just under 4.5 (#909090: 4.56:1); asked
+const CONTENT_WEAK = '#909090FF'; // 4.557:1 on #292929 (#8F8F8F gives 4.499:1, under 4.5)
 const FIELD_PLACEHOLDER = '#848484FF'; // 4.56:1 on the field fill #1C1C1C
 
 // The SDK draws links and info text in this colour (token androidActive, 6.7:1 on #292929).
