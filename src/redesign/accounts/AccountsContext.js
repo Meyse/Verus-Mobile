@@ -21,7 +21,7 @@ import Icon from '../components/Icon';
 import {ErrorText} from '../components/Layout';
 import {colors, type} from '../theme/tokens';
 import {readBackupStrict} from '../state/backupState';
-import {AccountRow, AccountTile} from './AccountUi';
+import {AccountRow, ProfileIcon, ProfilePhoto} from './AccountUi';
 import {accountAfterRemoval, accountRows} from './accountList';
 import {useModalHandover} from './modalHandover';
 import {
@@ -79,8 +79,14 @@ function SelectAccountSheet({visible, onClose, onDismiss, onPick, onAdd}) {
                   : undefined
               }>
               <AccountRow
-                row={row}
-                leading={<AccountTile initial={row.initial} size={40} />}
+                row={{...row, line: row.valuId}}
+                leading={<ProfilePhoto size={40} />}
+                trailing={
+                  <View style={styles.rowEnd}>
+                    <ProfileIcon icon={row.icon} size={32} />
+                    {row.open ? <Icon name="checkDisc" /> : null}
+                  </View>
+                }
                 onPress={() => (row.open ? onClose() : onPick(row))}
                 style={styles.groupRow}
                 testID={`account-select-row-${row.name}`}
@@ -505,6 +511,7 @@ const styles = StyleSheet.create({
   // Figma: card fill #00000052, radius 24, 16 inside on each side; rows 16 above and below, 8 at
   // the sides; a 1 px #FFFFFF14 line under each account row.
   group: {flexShrink: 1, backgroundColor: colors.fillSubtle, borderRadius: 24, paddingHorizontal: 16, overflow: 'hidden'},
+  rowEnd: {flexDirection: 'row', alignItems: 'center', gap: 12},
   groupItem: {borderBottomWidth: 1, borderBottomColor: colors.borderSubtle},
   groupRow: {backgroundColor: 'transparent', borderWidth: 0, borderRadius: 0, paddingVertical: 16, paddingLeft: 8, paddingRight: 8, gap: 12},
   listScroll: {flexShrink: 1, flexGrow: 0},
