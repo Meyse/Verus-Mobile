@@ -1,0 +1,21 @@
+diff --git a/node_modules/@sumsub/react-native-mobilesdk-module/android/src/main/java/com/sumsub/msdk/plugins/reactnative/SNSMobileSdkReactNativeModule.java b/node_modules/@sumsub/react-native-mobilesdk-module/android/src/main/java/com/sumsub/msdk/plugins/reactnative/SNSMobileSdkReactNativeModule.java
+--- a/node_modules/@sumsub/react-native-mobilesdk-module/android/src/main/java/com/sumsub/msdk/plugins/reactnative/SNSMobileSdkReactNativeModule.java
++++ b/node_modules/@sumsub/react-native-mobilesdk-module/android/src/main/java/com/sumsub/msdk/plugins/reactnative/SNSMobileSdkReactNativeModule.java
+@@ -58,7 +58,7 @@ public class SNSMobileSdkReactNativeModule extends ReactContextBaseJavaModule {
+ 
+     @ReactMethod
+     public void updateAccessToken(String accessToken) {
+-        Log.d(LOG_TAG, "Sumsub: updateAccessToken " + accessToken + " " + this);
++        Log.d(LOG_TAG, "Sumsub: updateAccessToken " + (accessToken != null ? "<token>" : "null") + " " + this);
+         newAccessToken = accessToken;
+     }
+ 
+@@ -160,7 +160,7 @@ public class SNSMobileSdkReactNativeModule extends ReactContextBaseJavaModule {
+                                     return newAccessToken;
+                                 }
+                             }
+-                            Log.d(LOG_TAG, "Sumsub: Received new token: " + newAccessToken + ' ' + Thread.currentThread().getName());
++                            Log.d(LOG_TAG, "Sumsub: Received new token @ " + Thread.currentThread().getName());
+                             return newAccessToken;
+                         }
+                     };

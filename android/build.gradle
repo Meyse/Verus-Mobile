@@ -30,6 +30,8 @@ allprojects {
         mavenCentral()
         google()
         maven { url 'https://www.jitpack.io' }
+        // Sumsub Mobile SDK (identity check, @sumsub/react-native-mobilesdk-module).
+        maven { url 'https://maven.sumsub.com/repository/maven-public/' }
     }
 }
 
