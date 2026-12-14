@@ -299,3 +299,45 @@ Open after review (Codex), check on a device:
 10. Unlock and Home titles: whole words.
 11. Android drawn password sheet at 200 %: a swipe on the content scrolls it (see "Open after review").
 12. Money > Receive > Request amount at the largest size with the keyboard: field and buttons reachable.
+
+## Round 3b
+
+Corrections after the Android device test (tested on 5f429e88, before round 3; phones 412 x 923 dp
+and 360 x 640 dp, font size 200 %). At the default text size only findings 1 and 2 change what you
+see.
+
+| No. | Finding | Screen and how to reach it | Component | Now | Rule |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Default size: row text at the top of the row | Account tab: every row (Recovery, Security, Lock wallet, Remove account) | `accounts/AccountTab.js` `Row` | Round 2 made the row wrap (`flexWrap`) inside its 56 minimum: a wrapping row puts its line at the top. `alignContent: 'center'` puts one line in the middle again; at large text the lines still wrap. The other rows that got a `minHeight` in rounds 2 and 3 were checked: none wraps inside a taller minimum (they centre with `alignItems` / `justifyContent`, or their content fills the minimum), so they look as before | 6 |
+| 2 | 360 dp, default size: account names end in "..." next to the Move buttons | Account > Manage accounts | `accounts/ManageAccounts.js`, `components/Layout.js` `HeaderButton` (new) | A reorder state. At rest each row has its name and the drag handle, as before round 2, so the name has its old width. "Reorder" at the right of the top bar (shown with two or more accounts) shows "Move up" / "Move down" on each row; the same button, now "Done", hides them. The handle drags in both states; its screen reader actions (Move up, Move down) work in both states. Header button: iOS a capsule of interactive Liquid Glass with the word (the iOS 26 bar button with a title; below iOS 26 a plain capsule that dims); Android a Material 3 text button in the top bar, no fill, ripple, 48 dp. Its label stops at 150 % (fixed bar) | 12, 4, 8 |
+| 3 | 200 %: words break inside ("pump / kin"); on 360 dp the Verify choices barely show above "Finish backup" | Backup > Write down your phrase; Backup > Verify your phrase | `components/PhraseGrid.js` `Grid` (round 3), `backup/screens/VerifyPhrase.js`, `components/Layout.js` `DenseScreen` | Write down: already fixed by round 3 (one word per row from 130 %). Verify: from 130 % one choice per row (four rows a word), so each chip holds its whole word. The screen already scrolled (`DenseScreen`) and still does; from 130 % its scroll bar shows, so it is plain that more is below. "Finish backup" stays at the bottom, as in the design | 6 |
+| 4 | 200 %, 360 dp: remove-account sheet button on the bottom edge, gesture bar over its label | Account > Remove account | `components/Sheet.js` | Already fixed by round 3. The Android sheet content already has the bottom inset as padding (`Math.max(16, insets.bottom)`), but before round 3 a question sheet had no height limit: at 200 % it was taller than the room and the system sheet cut its bottom (the padding first, then the button). Since round 3 (`limitFor`, `SheetScroll`) the sheet is at most the screen under the status bar, the body scrolls, and the buttons and the inset stay on the screen | 6 |
+| 5 | 200 %: names break inside words; rows very tall | Account > Manage accounts | `accounts/AccountUi.js` `AccountRow` | Already fixed by round 3: from 130 % the controls go on a line of their own under the name, so the name has the full row width and breaks between words; a single word longer than the row may still break. With finding 2 a row at rest holds only the handle there, so it is lower | 6 |
+| 6 | 200 %: "Credentials" smaller than the other labels; "Account" near the right edge | Android tab bar (any tab) | `home/AndroidTabBar.js` | One label size for all five tabs at any text size: the labels are measured out of sight at the system text size (up to 150 %); when the widest is wider than its tab (less 4 dp each side), every label takes the size at which the widest fits. The labels no longer shrink one by one (`adjustsFontSizeToFit` is gone). At the default size every label fits, so they look as before | 6 |
+| 7 | Import phrase: a long typed word shows only its last letters while typing | Welcome > Recover > Import phrase | `components/PhraseGrid.js` | Already fixed by round 3 at large text (from 130 % one word field per row). At the default size two fields per row hold every BIP-39 word (at most 8 letters); not changed |
+| Round 3 open question 1 | Android drawn sheet whose content scrolls: a swipe may drag the sheet | Old wallet account password sheet (Account > Select account > an account with its own password); Share Request confirm and result | `components/drawnSheet.js`, `components/Sheet.js` `SheetScroll` | While the body scrolls (its content is taller than its room), a touch that starts below the handle row (36 dp) is left to the scroll and does not drag the sheet; the handle row still drags it down. A sheet that fits drags from anywhere, as before. Built from the code; a device must confirm the feel | 6, 12 |
+
+Tests: `accounts/__tests__/manageAccountsMove.unit.test.js` (buttons only in the reorder state; the
+handle action moves outside it), `components/__tests__/sheetLock.unit.test.js` (drag from the
+content only while it fits).
+
+### Needs Max's eye (round 3b)
+
+- Manage accounts: the "Reorder" / "Done" header button is a new part (DESIGN.md has no top-bar text
+  action yet; Platform: Android, "Full-screen page" allows an action on the right). Form chosen: iOS
+  glass capsule, Android Material 3 text button.
+- Android tab bar at large text: all labels take the size of the one that fits "Credentials".
+
+### Check on a device (Android 412 and 360 dp, iOS)
+
+1. Account tab at the default size: each row's text in the vertical middle. At 200 %: values wrap
+   under the titles.
+2. Manage accounts, default size, 360 dp: names as wide as before round 2. "Reorder": Move up / Move
+   down show; move a row; "Done": they go. The drag on the handle in both states. TalkBack /
+   VoiceOver: the handle's actions outside the reorder state.
+3. Backup > Verify your phrase at 200 % on 360 dp: one chip per row, whole words, scroll to every
+   choice and to "Finish backup". Write down your phrase: whole words.
+4. Remove account sheet at 200 % on 360 dp: both buttons above the gesture bar.
+5. Android tab bar at 100 %, 130 % and 200 %: five labels of one size, "Account" clear of the edge.
+6. Old wallet password sheet at 200 %: a swipe on the body scrolls; a drag on the handle row moves
+   and closes the sheet; at the default size a drag anywhere still closes it.
