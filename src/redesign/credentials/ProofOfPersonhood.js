@@ -17,7 +17,12 @@ import ValuButton from '../components/ValuButton';
 import {useAfterDismiss} from '../components/useAfterDismiss';
 import {setRedesignEnabled} from '../state/redesignState';
 import ValuProvider from '../../utils/services/ValuProvider';
-import {SUMSUB_OUTCOME, isSumsubTokenRouteMissing, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
+import {
+  SUMSUB_OUTCOME,
+  isSumsubOffline,
+  isSumsubTokenRouteMissing,
+  launchSumsubSdk,
+} from '../../utils/sumsub/sumsubSdk';
 import {updateDeeplinkUrl} from '../../actions/actions/deeplink/dispatchers/deeplinkListener';
 import {STEP, STEP_NAMES, isOfferDeeplink, loadProofStatus, stepList} from './proofOfPersonhoodStatus';
 
@@ -38,6 +43,8 @@ const COPY = {
   doneBody: 'Your Proof of Personhood is in Credentials.',
   startError: 'The identity check could not start',
   startErrorBody: 'Check your connection and try again.',
+  offline: 'No internet connection',
+  offlineBody: 'Check your connection and try again.',
   webOnly: 'The identity check opens on the web for now. Use Proof of Personhood in the old wallet UI.',
   proofError: 'Your proof could not be fetched',
   proofErrorBody: 'Check your connection and try again.',
@@ -161,11 +168,13 @@ export default function ProofOfPersonhood({navigation}) {
     } catch (error) {
       if (!alive.current) return;
       setBusy(false);
-      showError(
-        isSumsubTokenRouteMissing(error)
-          ? {title: COPY.startError, body: COPY.webOnly, oldUi: true}
-          : {title: COPY.startError, body: COPY.startErrorBody, retry: 'verify'},
-      );
+      if (isSumsubOffline(error)) {
+        showError({title: COPY.offline, body: COPY.offlineBody, retry: 'verify'});
+      } else if (isSumsubTokenRouteMissing(error)) {
+        showError({title: COPY.startError, body: COPY.webOnly, oldUi: true});
+      } else {
+        showError({title: COPY.startError, body: COPY.startErrorBody, retry: 'verify'});
+      }
       return;
     }
     // As the old page: read the server status again once the SDK screens close.

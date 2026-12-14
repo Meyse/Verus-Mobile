@@ -9,11 +9,18 @@ jest.mock('@sumsub/react-native-mobilesdk-module', () => ({
   init: (...args) => mockInit(...args),
 }));
 
+// NetInfo state at the native boundary. Default: connected.
+const mockNetFetch = jest.fn();
+jest.mock('@react-native-community/netinfo', () => ({
+  fetch: (...args) => mockNetFetch(...args),
+}));
+
 const {
   SUMSUB_OUTCOME,
   mapSumsubResult,
   sumsubReviewMessage,
   isSumsubTokenRouteMissing,
+  isSumsubOffline,
   launchSumsubSdk,
 } = require('../../sumsub/sumsubSdk');
 
@@ -144,10 +151,53 @@ describe('token refresh handler', () => {
   });
 });
 
+beforeEach(() => {
+  mockNetFetch.mockReset();
+  mockNetFetch.mockResolvedValue({isConnected: true, isInternetReachable: true});
+});
+
 describe('launchSumsubSdk', () => {
   beforeEach(() => {
     mockInit.mockReset();
     mockLaunch.mockReset();
+  });
+
+  it('throws at once when the phone is offline, without the token call', async () => {
+    mockNetFetch.mockResolvedValue({isConnected: false, isInternetReachable: false});
+    const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));
+
+    const error = await launchSumsubSdk(getToken, {}).catch(e => e);
+
+    expect(isSumsubOffline(error)).toBe(true);
+    expect(isSumsubTokenRouteMissing(error)).toBe(false);
+    expect(getToken).not.toHaveBeenCalled();
+    expect(mockInit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['connection not known yet', {isConnected: null, isInternetReachable: null}],
+    ['reachability not known yet', {isConnected: true, isInternetReachable: null}],
+  ])('treats %s as online', async (_, state) => {
+    mockNetFetch.mockResolvedValue(state);
+    mockInit.mockReturnValue(builder());
+    mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
+    const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));
+
+    const result = await launchSumsubSdk(getToken, {});
+
+    expect(getToken).toHaveBeenCalledTimes(1);
+    expect(result.outcome).toBe(SUMSUB_OUTCOME.PENDING);
+  });
+
+  it('treats a failed NetInfo call as online', async () => {
+    mockNetFetch.mockRejectedValue(new Error('no native module'));
+    mockInit.mockReturnValue(builder());
+    mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
+    const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));
+
+    await launchSumsubSdk(getToken, {});
+
+    expect(getToken).toHaveBeenCalledTimes(1);
   });
 
   it('launches the SDK with the server token and maps the result', async () => {

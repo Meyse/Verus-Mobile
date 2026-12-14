@@ -1,6 +1,7 @@
 // Launches the native Sumsub Mobile SDK (identity check for Valu Proof of Personhood).
 // The access token comes from the Valu server (POST /sumsub-sdk-token); it lives 600 s and the
 // SDK asks for a new one through the token handler. Never log the token.
+import NetInfo from '@react-native-community/netinfo';
 import SNSMobileSDK from '@sumsub/react-native-mobilesdk-module';
 
 import {sumsubTheme} from './sumsubTheme';
@@ -72,6 +73,21 @@ export const sumsubReviewMessage = ({outcome, status} = {}) => {
 // True when the server has no /sumsub-sdk-token route yet: the caller then uses the web flow.
 export const isSumsubTokenRouteMissing = error => error?.status === 404;
 
+// True when launchSumsubSdk stopped because the phone has no network connection.
+export const isSumsubOffline = error => error?.offline === true;
+
+// Only an explicit isConnected false counts as offline. Null (not known yet) or a failed
+// NetInfo call counts as online, and the token call then fails or passes by itself.
+// isInternetReachable is not used: it can be null while it is not known.
+const isOffline = async () => {
+  try {
+    const state = await NetInfo.fetch();
+    return state?.isConnected === false;
+  } catch (error) {
+    return false;
+  }
+};
+
 // Calls the token route and returns the token. Errors carry the HTTP status (ValuService).
 export const fetchSumsubToken = async (getSumsubSdkToken, payload) => {
   const reply = await getSumsubSdkToken(payload);
@@ -107,11 +123,16 @@ const sdkHandlers = {
 };
 
 // Gets a token, opens the SDK screens and resolves when they close.
+// Throws at once when the phone is offline (isSumsubOffline), so the user does not wait for the
+// token call to time out (airplane mode).
 // Throws when the token request fails (check isSumsubTokenRouteMissing for the web fallback).
 // Resolves to { outcome, status, message? } once the SDK screens close.
 // shouldLaunch (optional): asked once the token is there; false (the user left the screen) skips
 // the SDK screens and resolves as INCOMPLETE.
 export const launchSumsubSdk = async (getSumsubSdkToken, payload, {shouldLaunch} = {}) => {
+  if (await isOffline()) {
+    throw Object.assign(new Error('No internet connection'), {offline: true});
+  }
   const token = await fetchSumsubToken(getSumsubSdkToken, payload);
   if (shouldLaunch && !shouldLaunch()) {
     return {outcome: SUMSUB_OUTCOME.INCOMPLETE, status: undefined};
