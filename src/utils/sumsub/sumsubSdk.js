@@ -16,16 +16,28 @@ export const SUMSUB_OUTCOME = Object.freeze({
 
 const DEFAULT_ERROR_MESSAGE = 'The identity check could not be completed. Please try again later.';
 
+// Fixed texts per SDK fail reason (errorType). The SDK's own errorMsg (iOS: verboseStatus) can
+// hold the access token, for example on Unauthorized, so it is never shown or logged.
+const SDK_ERROR_MESSAGES = Object.freeze({
+  Unauthorized: 'The identity check session expired. Please try again.',
+  NetworkError: 'The identity check could not reach the server. Check your connection and try again.',
+  InitialLoadingFailed: 'The identity check could not start. Please try again later.',
+});
+
+const sdkErrorMessage = errorType => SDK_ERROR_MESSAGES[errorType] || DEFAULT_ERROR_MESSAGE;
+
 // Maps the SDK launch result { success, status, errorType?, errorMsg? } to
-// { outcome, status, message? }.
+// { outcome, status, errorType?, message? }. errorMsg is dropped on purpose.
 export const mapSumsubResult = result => {
   const status = result?.status;
 
   if (!result || status === 'Failed' || result.success === false) {
+    const errorType = typeof result?.errorType === 'string' ? result.errorType : undefined;
     return {
       outcome: SUMSUB_OUTCOME.ERROR,
       status,
-      message: result?.errorMsg || result?.errorType || DEFAULT_ERROR_MESSAGE,
+      errorType,
+      message: sdkErrorMessage(errorType),
     };
   }
 
@@ -93,8 +105,9 @@ export const launchSumsubSdk = async (getSumsubSdkToken, payload) => {
       .build()
       .launch();
   } catch (error) {
-    // launch() rejects only when another SDK instance is open or the native call fails
-    return {outcome: SUMSUB_OUTCOME.ERROR, status: undefined, message: error?.message || DEFAULT_ERROR_MESSAGE};
+    // launch() rejects only when another SDK instance is open or the native call fails.
+    // The native text is not shown.
+    return {outcome: SUMSUB_OUTCOME.ERROR, status: undefined, message: DEFAULT_ERROR_MESSAGE};
   }
 
   return mapSumsubResult(result);

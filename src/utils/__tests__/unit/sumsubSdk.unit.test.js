@@ -47,14 +47,29 @@ describe('mapSumsubResult', () => {
     expect(mapSumsubResult({success: true, status})).toEqual({outcome, status});
   });
 
-  it('maps a failed launch to an error with the SDK message', () => {
-    expect(
-      mapSumsubResult({success: false, status: 'Failed', errorType: 'Unauthorized', errorMsg: 'Token expired'}),
-    ).toEqual({outcome: SUMSUB_OUTCOME.ERROR, status: 'Failed', message: 'Token expired'});
+  it('never passes on SDK error text, which can hold the access token', () => {
+    const token = '_act-sbx-jwt-eyJhbGciOiJub25lIn0.eyJ1cmwiOiJ0ZXN0In0.secret';
+    const result = mapSumsubResult({
+      success: false,
+      status: 'Failed',
+      errorType: 'Unauthorized',
+      errorMsg: `Invalid access token: ${token}`,
+    });
+
+    expect(result).toEqual({
+      outcome: SUMSUB_OUTCOME.ERROR,
+      status: 'Failed',
+      errorType: 'Unauthorized',
+      message: 'The identity check session expired. Please try again.',
+    });
+    expect(JSON.stringify(result)).not.toContain(token);
   });
 
-  it('uses the error type when the SDK gives no message', () => {
-    expect(mapSumsubResult({success: false, status: 'Failed', errorType: 'Network'}).message).toBe('Network');
+  it('uses a fixed text for an unknown error type and for a missing result', () => {
+    const unknown = mapSumsubResult({success: false, status: 'Failed', errorType: 'Something', errorMsg: 'raw'});
+    expect(unknown.message).toBe('The identity check could not be completed. Please try again later.');
+    expect(JSON.stringify(unknown)).not.toContain('raw');
+    expect(mapSumsubResult(null).message).toBe('The identity check could not be completed. Please try again later.');
   });
 });
 
@@ -113,5 +128,16 @@ describe('launchSumsubSdk', () => {
 
     expect(isSumsubTokenRouteMissing(error)).toBe(true);
     expect(mockInit).not.toHaveBeenCalled();
+  });
+
+  it('does not show the native text when launch() rejects', async () => {
+    mockInit.mockReturnValue(builder());
+    mockLaunch.mockRejectedValue(new Error('native detail first-token'));
+    const getToken = jest.fn().mockResolvedValue(tokenReply('first-token'));
+
+    const result = await launchSumsubSdk(getToken, {});
+
+    expect(result.outcome).toBe(SUMSUB_OUTCOME.ERROR);
+    expect(result.message).not.toContain('first-token');
   });
 });
