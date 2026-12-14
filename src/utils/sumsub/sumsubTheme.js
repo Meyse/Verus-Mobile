@@ -1,12 +1,36 @@
 // Theme for the native Sumsub screens (identity check), from the Valu design tokens
 // (src/redesign/theme/tokens.js, DESIGN.md "Colour", "Radii", "Typography").
-// Keys: https://docs.sumsub.com/docs/plugins-customization
+//
+// Sources for the keys and values (keep this list when you change a key):
+// - Structure (universal / ios / android; colors, fonts, metrics), colour format #RRGGBBAA,
+//   fonts.assets: https://docs.sumsub.com/docs/plugins-customization
+// - iOS SDK 1.47.1 headers SNSThemeColors.h, SNSThemeFonts.h, SNSThemeMetrics.h (in
+//   ios/Pods/IdensicMobileSDK after pod install).
+// - Android SDK 1.47.0 (com.sumsub.sns:idensic-mobile-sdk): SNSColorElement,
+//   SNSTypographyElement, SNSMetricElement, SNSThemeMetric$CardStyle, and the theme parser
+//   that reads fonts.assets (name, file) with Typeface.createFromAsset.
+// - Android colour keys: https://docs.sumsub.com/docs/android-theme-api
+// - The mapping from each SDK element to the redesign pattern: the Sumsub plan of 2026-12-14,
+//   table A. The key list in src/utils/__tests__/unit/sumsubTheme.unit.test.js comes from the
+//   same sources; a wrong key fails without an error at runtime, so the test catches it.
+//
+// What the SDK does not let us set: layout, line height, letter spacing, a primary button
+// border, the Android button font, Android press and disabled fills, the card border colour.
 //
 // The app is dark only, so every colour has the same value for light and dark.
-// Keys that sit under text get solid colours: the alpha tokens are blended onto #292929
-// (for example the border #FFFFFF1A becomes #3E3E3E).
+// Keys that sit under text get solid colours: the alpha tokens are blended onto the surface
+// they sit on (for example the border #FFFFFF1A on #292929 becomes #3F3F3F).
 
 const colour = (hex) => ({light: hex, dark: hex});
+
+// Contrast question q0133: Max decides #8F8F8F / #848484.
+// contentWeak #737373 on #292929 is 3.07:1 and fieldPlaceholder #777777 on #1C1C1C is 3.8:1;
+// small text needs 4.5:1 (.claude/skills/accessibility/SKILL.md rule 1). Change one line each.
+const CONTENT_WEAK = '#737373FF';
+const FIELD_PLACEHOLDER = '#777777FF'; // white at 40 % on the field fill #1C1C1C
+
+// The SDK draws links and info text in this colour (token androidActive, 6.7:1 on #292929).
+const LINK = '#6DB4FFFF';
 
 const colors = {
   // Common
@@ -21,7 +45,7 @@ const colors = {
   backgroundWarning: '#4B4534FF', // highlight at 16 % on the surface
   backgroundInfo: '#27384AFF', // accent at 16 % on the surface
   bottomSheetBackground: '#292929FF',
-  bottomSheetHandle: '#737373FF',
+  bottomSheetHandle: '#7F7F7FFF', // white at 40 % on the sheet
 
   // Content
   cameraBackground: '#000000FF',
@@ -31,69 +55,135 @@ const colors = {
   cardPlainBackground: '#1F1F1FFF',
   contentStrong: '#FFFFFFFF',
   contentNeutral: '#EBEBEBFF',
-  contentWeak: '#737373FF',
-  contentLink: '#1F89FAFF',
-  contentInfo: '#1F89FAFF',
+  contentWeak: CONTENT_WEAK,
+  contentLink: LINK,
+  contentInfo: LINK,
   contentSuccess: '#42DF5EFF',
   contentWarning: '#FFD56FFF',
   contentCritical: '#FF6B6BFF',
 
-  // Fields
-  fieldBackground: '#272727FF',
+  // Fields (the country search field): the redesign text field, fill #00000052 on #292929
+  fieldBackground: '#1C1C1CFF',
   fieldBackgroundInvalid: '#412F2FFF',
-  fieldBorder: '#3E3E3EFF',
+  fieldBorder: '#737373FF', // 3.07:1, a field edge needs 3:1
   fieldContent: '#FFFFFFFF',
-  fieldPlaceholder: '#7D7D7DFF', // white at 40 % on the field
+  fieldPlaceholder: FIELD_PLACEHOLDER,
   fieldTint: '#1F89FAFF',
 
   // List
   listSelectedItemBackground: '#3D3D3DFF',
-  listSeparator: '#3E3E3EFF',
+  listSeparator: '#3F3F3FFF',
+
+  // Progress bar: the redesign ProgressBar, fill #FAFAFA on the track white at 15 %
+  progressBarTint: '#FAFAFAFF',
+  progressBarBackground: '#494949FF',
 
   // Primary button: white fill, dark label
   primaryButtonBackground: '#FAFAFAFF',
-  primaryButtonBackgroundHighlighted: '#E3E3E3FF',
-  primaryButtonBackgroundDisabled: '#3D3D3DFF',
   primaryButtonContent: '#3D3D3DFF',
-  primaryButtonContentHighlighted: '#3D3D3DFF',
-  primaryButtonContentDisabled: '#737373FF',
 
   // Secondary button: the round icon button fill (white at 10 %) on the surface
-  secondaryButtonBackground: '#3E3E3EFF',
-  secondaryButtonBackgroundHighlighted: '#4B4B4BFF',
-  secondaryButtonBackgroundDisabled: '#333333FF',
+  secondaryButtonBackground: '#3F3F3FFF',
   secondaryButtonContent: '#FFFFFFFF',
-  secondaryButtonContentHighlighted: '#FFFFFFFF',
-  secondaryButtonContentDisabled: '#737373FF',
+
+  // Link button
+  linkButtonContent: LINK,
+  linkButtonContentDisabled: '#737373FF',
 };
 
+// Press and disabled colours exist on iOS only (the Android SDK draws its own press).
 const iosColors = {
   toolbarTint: '#FFFFFFFF',
   toolbarBackground: '#292929FF',
+
+  primaryButtonBackgroundHighlighted: '#DBDBDBFF',
+  primaryButtonContentHighlighted: '#3A3A3AFF',
+  primaryButtonBackgroundDisabled: '#7D7D7DFF', // the button at 40 % opacity
+  primaryButtonContentDisabled: '#313131FF',
+
+  secondaryButtonBackgroundHighlighted: '#4B4B4BFF',
+  secondaryButtonBackgroundDisabled: '#333333FF',
+  secondaryButtonContentHighlighted: '#FFFFFFFF',
+  secondaryButtonContentDisabled: '#737373FF',
+
+  linkButtonBackgroundHighlighted: '#3F3F3FFF',
 };
 
 const androidColors = {
   statusBarColor: '#292929FF',
+  primaryButtonContentDisabled: '#737373FF',
+  fieldBorderFocused: '#1F89FAFF',
+  fieldBorderDisabled: '#3F3F3FFF',
 };
 
 const metrics = {
+  // The Android full-screen page and the onboarding gutter are 20, so the X and the content
+  // share one edge. Titles are left-aligned, as on StepScreen.
+  screenHorizontalMargin: 20,
+  screenHeaderAlignment: 'left',
+  sectionHeaderAlignment: 'left',
+
   buttonCornerRadius: 24,
   buttonHeight: 50,
-  fieldCornerRadius: 30,
+  buttonBorderWidth: 0, // otherwise the secondary button gets a white outline
+
+  fieldCornerRadius: 24,
+  fieldBorderWidth: 1,
+
   cardCornerRadius: 24,
-  bottomSheetCornerRadius: 24,
+  cardBorderWidth: 1,
+  documentTypeCardStyle: 'bordered',
+  selectedCountryCardStyle: 'bordered',
+  verificationStepCardStyle: 'bordered',
+
+  listSeparatorMarginLeft: 20,
+  listSeparatorMarginRight: 20,
+
+  activityIndicatorStyle: 'medium',
+
+  documentFrameBorderWidth: 3, // the scanner corner marks
+  documentFrameCornerRadius: 16,
 };
 
-// Inter is bundled natively and registered on iOS (Info.plist UIAppFonts), so the iOS SDK can
-// find it by name. Android keeps the SDK fonts: the plugin's Android font loading for React
-// Native is not documented, and Inter is only an asset file there.
+const iosMetrics = {
+  bottomSheetCornerRadius: 38, // Figma "Sheet Top Radius"
+  agreementItemCardStyle: 'bordered',
+  preferredCloseBarItemAlignment: 'left',
+  preferredCloseBarItemStyle: 'icon',
+};
+
+const androidMetrics = {
+  bottomSheetCornerRadius: 28, // M3 modal bottom sheet
+  agreementCardStyle: 'bordered',
+};
+
+const SEMIBOLD = 'Inter18pt-SemiBold';
+const REGULAR = 'Inter18pt-Regular';
+
+// The text roles of both platforms. Line height and letter spacing cannot be set.
+const fontRoles = {
+  headline1: {name: SEMIBOLD, size: 28},
+  headline2: {name: SEMIBOLD, size: 20},
+  subtitle1: {name: SEMIBOLD, size: 16},
+  subtitle2: {name: REGULAR, size: 16},
+  body: {name: REGULAR, size: 14},
+  caption: {name: REGULAR, size: 12},
+};
+
+// iOS finds Inter by name: it is registered in Info.plist UIAppFonts.
 const iosFonts = {
-  headline1: {name: 'Inter18pt-SemiBold', size: 28},
-  headline2: {name: 'Inter18pt-SemiBold', size: 20},
-  subtitle1: {name: 'Inter18pt-SemiBold', size: 16},
-  subtitle2: {name: 'Inter18pt-SemiBold', size: 14},
-  body: {name: 'Inter18pt-Regular', size: 14},
-  caption: {name: 'Inter18pt-Regular', size: 12},
+  ...fontRoles,
+  button: {name: SEMIBOLD, size: 16}, // ValuButton label, Inter 600 16
+};
+
+// Android loads Inter from android/app/src/main/assets/fonts/ (Typeface.createFromAsset).
+// Android 1.47.0 has no button font role.
+const androidFonts = {
+  assets: [
+    {name: SEMIBOLD, file: 'fonts/Inter18pt-SemiBold.ttf'},
+    {name: REGULAR, file: 'fonts/Inter18pt-Regular.ttf'},
+  ],
+  ...fontRoles,
 };
 
 const mapColours = (map) =>
@@ -107,8 +197,11 @@ export const sumsubTheme = {
   ios: {
     colors: mapColours(iosColors),
     fonts: iosFonts,
+    metrics: iosMetrics,
   },
   android: {
     colors: mapColours(androidColors),
+    fonts: androidFonts,
+    metrics: androidMetrics,
   },
 };
