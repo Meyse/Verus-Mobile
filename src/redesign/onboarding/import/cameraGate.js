@@ -2,7 +2,7 @@
 // then the system prompt. Used by the import sheet on Welcome.
 import React, {useState} from 'react';
 import {Linking} from 'react-native';
-import {Camera} from 'react-native-vision-camera';
+import {cameraPermissionStatus, requestCameraPermission} from '../../components/safeCamera';
 import Sheet from '../../components/Sheet';
 import Icon from '../../components/Icon';
 import {ROUTES} from '../../logic/steps';
@@ -12,7 +12,9 @@ export function useCameraGate(navigation) {
   const [denied, setDenied] = useState(false);
   const open = async () => {
     setDenied(false);
-    if (Camera.getCameraPermissionStatus() === 'granted') {
+    // 'unavailable' (the camera library failed): the scanner shows its "no camera" state.
+    const status = cameraPermissionStatus();
+    if (status === 'granted' || status === 'unavailable') {
       navigation.navigate(ROUTES.scanQr);
     } else {
       setSheet(true);
@@ -22,8 +24,8 @@ export function useCameraGate(navigation) {
     setSheet(false);
     // The system prompt shows once; after a refusal it returns at once.
     await new Promise(r => setTimeout(r, 320));
-    const status = await Camera.requestCameraPermission();
-    if (status === 'granted') navigation.navigate(ROUTES.scanQr);
+    const status = await requestCameraPermission();
+    if (status === 'granted' || status === 'unavailable') navigation.navigate(ROUTES.scanQr);
     else setDenied(true);
   };
   const element = (

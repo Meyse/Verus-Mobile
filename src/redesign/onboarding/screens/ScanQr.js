@@ -4,7 +4,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {Platform, StyleSheet, View, useWindowDimensions} from 'react-native';
 import {Text} from '../../components/Text';
 import {useIsFocused} from '@react-navigation/native';
-import {Camera, useCameraDevice, useCodeScanner} from 'react-native-vision-camera';
+import {CameraScope, SafeCamera} from '../../components/safeCamera';
 import Svg, {Path} from 'react-native-svg';
 import {BACK_LEFT_ANDROID, BackButton, FadeView, useTopBarTop} from '../../components/Layout';
 import {classifyScannedText} from '../../logic/importValidation';
@@ -27,7 +27,6 @@ const IS_ANDROID = Platform.OS === 'android';
 export default function ScanQr({navigation}) {
   const ob = useOnboarding();
   const focused = useIsFocused();
-  const device = useCameraDevice('back');
   const top = useTopBarTop();
   const {width, height} = useWindowDimensions();
   const [error, setError] = useState(null);
@@ -40,7 +39,7 @@ export default function ScanQr({navigation}) {
     }
   }, [focused]);
 
-  const scanner = useCodeScanner({
+  const scan = {
     codeTypes: ['qr'],
     onCodeScanned: codes => {
       if (handled.current) return;
@@ -61,17 +60,19 @@ export default function ScanQr({navigation}) {
       ob.setRecoverySecret(found.secret);
       navigation.navigate(nextRoute('import', ROUTES.scanQr));
     },
-  });
+  };
 
   // Window position: centred, as in Paper (x 92, y 328 on 402 x 874).
   const left = (width - WINDOW) / 2;
   const winTop = Math.round(height * (328 / 874));
 
   return (
+    <CameraScope position="back" scan={scan}>
+      {({device, scanner, fail}) => (
     <View style={styles.flex} testID="scan-qr">
       <FadeView style={styles.root}>
       {device && focused ? (
-        <Camera style={StyleSheet.absoluteFill} device={device} isActive={focused} codeScanner={scanner} />
+        <SafeCamera style={StyleSheet.absoluteFill} device={device} isActive={focused} codeScanner={scanner} onFail={fail} />
       ) : null}
       <Svg width={width} height={height} style={StyleSheet.absoluteFill} pointerEvents="none">
         <Path
@@ -95,6 +96,8 @@ export default function ScanQr({navigation}) {
         <BackButton onPress={() => navigation.goBack()} icon="close" label="Close" testID="scan-close" />
       </View>
     </View>
+      )}
+    </CameraScope>
   );
 }
 
