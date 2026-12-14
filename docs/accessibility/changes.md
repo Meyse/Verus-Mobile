@@ -169,3 +169,28 @@ size and display size at maximum), most at risk first:
 Not built (needs a visible component, a design decision): a visible way to read one chart value
 without a drag for a sighted user (for example a tap that keeps the point selected, or arrow
 buttons under the chart).
+
+### iOS tab bar, selected tab (rule 3)
+
+From the code (`home/HomeShell.js`, `home/tabs.js`): the iOS tab bar is the system tab bar. The
+selected tab differs by its tint (`accent` `#2E91FA`, others `textSecondary` `#EBEBEB`: 2.69:1
+between the two, so in greyscale the selected tab is darker, but below 3:1) and the system's "selected"
+state for VoiceOver. On iOS 26 the system also draws its selection capsule behind the selected tab (a
+shape). On iOS 15 to 18 (the app supports 15.1 and up) there is no second sign. The tab icons are the
+same image in both states (`tabBarIcon` ignores `focused`). A second sign needs a filled variant of
+each tab icon for the selected state: four new PNG assets (Home, Credentials, Money, Agents); the
+Account tab could use the SF Symbol `a.circle` / `a.circle.fill` pair. Not built (no new assets in
+this round).
+
+### Needs Max's eye (round 2)
+
+- Manage accounts: two chevron buttons (Move up, Move down) on each row, left of the drag handle.
+  The name column is narrower (about 120 pt on a 393 pt phone); long names end in "..." at the
+  default size. On Android the step between rows is 76 instead of 72 (the 48 dp buttons).
+- Text size: the redesign now follows iOS Larger Text and Android font size (it did not before).
+  At sizes above the default, names, addresses and titles wrap instead of ending in "...".
+- Android tab bar labels: up to 150 %, then they shrink to fit their tab.
+- Chart ranges wrap to a second line at a large text size.
+- iOS tab bar on iOS 15 to 18: the selected tab has no second sign (see above); filled icons need
+  four new assets.
+- Money chart: a visible way to read one value without a drag (sighted users) is not built.
