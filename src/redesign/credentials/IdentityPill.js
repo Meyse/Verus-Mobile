@@ -1,7 +1,8 @@
 // The ID a request is for or answered by (Figma "Screens V3" 2078:31544): a rounded pill with a
 // light-green outline. No avatar: the wallet has no picture for an ID.
 import React from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {colors, fonts} from '../theme/tokens';
 
 export default function IdentityPill({name, testID}) {

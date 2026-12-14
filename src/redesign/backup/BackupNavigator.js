@@ -14,7 +14,7 @@ import {useSelector} from 'react-redux';
 import {colors} from '../theme/tokens';
 import OnboardingBackground, {useBackgroundControls} from '../components/OnboardingBackground';
 import {SCENES} from '../components/gradientMorph';
-import {glassStackOptions} from '../components/stackMotion';
+import {useGlassStackOptions} from '../components/stackMotion';
 import {ContentFadeContext, SharedBack} from '../components/Layout';
 import {BACKUP_ROUTES, BackupProvider} from './BackupContext';
 import ChooseWay from './screens/ChooseWay';
@@ -48,6 +48,7 @@ const SCENE_FOR = {
 };
 
 export default function BackupNavigator({navigation}) {
+  const stackOptions = useGlassStackOptions();
   const theme = useTheme();
   const clearTheme = useMemo(
     () => ({...theme, dark: true, colors: {...theme.colors, background: 'transparent'}}),
@@ -131,7 +132,7 @@ export default function BackupNavigator({navigation}) {
             <SharedBack visible={showBack}>
               <Stack.Navigator
                 initialRouteName={BACKUP_ROUTES.choose}
-                screenOptions={glassStackOptions}
+                screenOptions={stackOptions}
                 screenListeners={({route}) => ({
                   focus: () => onFocus(route.name),
                   transitionStart: applyScene,

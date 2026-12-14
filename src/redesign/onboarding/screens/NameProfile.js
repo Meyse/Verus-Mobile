@@ -7,7 +7,8 @@
 // account". After a recover way, the wallet is first looked up among the accounts on the phone: an
 // account that holds it opens instead, with A5, and the name step is skipped.
 import React, {useEffect, useRef, useState} from 'react';
-import {ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
+import {ActivityIndicator, Platform, Pressable, StyleSheet, View} from 'react-native';
+import {Text, TextInput} from '../../components/Text';
 import {readStoredAccounts} from '../../../utils/asyncStore/authDataStorage';
 import {publicIdsForSecret} from '../../accounts/walletIdentity';
 import {accountHoldingWallet} from '../../accounts/accountList';
@@ -183,7 +184,7 @@ export default function NameProfile({navigation, route}) {
                 {...NO_AUTOFILL}
               />
             </View>
-            <ErrorText>{duplicate ? 'An account with this name already exists.' : null}</ErrorText>
+            <ErrorText reveal>{duplicate ? 'An account with this name already exists. Choose a different name.' : null}</ErrorText>
           </View>
         </View>
       </Steps>
@@ -208,13 +209,14 @@ const styles = StyleSheet.create({
   note: {color: colors.textSecondary},
   test: {color: colors.highlight},
   field: {
-    height: 56,
+    minHeight: 56,
     justifyContent: 'center',
     paddingHorizontal: 20,
     borderRadius: radius.field,
     backgroundColor: colors.fillField,
     borderWidth: 1,
-    borderColor: 'transparent',
+    // A field needs an edge of 3:1 (accessibility rule 2).
+    borderColor: colors.borderField,
   },
   focused: {borderColor: colors.accent},
   error: {borderColor: colors.error},

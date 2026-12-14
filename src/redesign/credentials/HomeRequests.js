@@ -2,7 +2,8 @@
 // (issuer, what it is, time, Dismiss and See more), the "Requests & Credentials" empty state, and
 // the activity rows of accepted credentials and passes.
 import React from 'react';
-import {StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {SvgXml} from 'react-native-svg';
 import ValuButton from '../components/ValuButton';
 import {colors, radius, type} from '../theme/tokens';
@@ -11,6 +12,10 @@ import {closeRequest, useOpenRequests, useSharedActivity} from './credentialRequ
 import {useStoredCredentials} from './useStoredCredentials';
 import {cardTextColour, NEUTRAL_CARD_COLOUR} from './credentialFormat';
 import {HOME_SVG} from '../home/homeArt';
+
+// The two buttons are 40 high (design): 4 above and below reach 48 (accessibility rule 4). Not to
+// the sides: the buttons are 8 apart.
+const BUTTON_SLOP = {top: 4, bottom: 4};
 
 const KIND_TAG = {offer: 'Credential', pass: 'Pass', credential: 'Credential', share: 'Request'};
 
@@ -53,8 +58,8 @@ function RequestCard({item, onOpen}) {
         </View>
       </View>
       <View style={styles.buttons}>
-        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} testID="home-request-dismiss" />
-        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} testID="home-request-open" />
+        <ValuButton label="Dismiss" variant="secondary" onPress={() => closeRequest(item.hex)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-dismiss" />
+        <ValuButton label="See more" variant="accent" onPress={() => onOpen(item)} style={styles.button} hitSlop={BUTTON_SLOP} testID="home-request-open" />
       </View>
     </View>
   );
@@ -129,7 +134,7 @@ const styles = StyleSheet.create({
   cardText: {flex: 1, gap: 2},
   titleRow: {flexDirection: 'row', alignItems: 'center', gap: 8},
   buttons: {flexDirection: 'row', gap: 8},
-  button: {flex: 1, height: 40, borderRadius: 20},
+  button: {flex: 1, minHeight: 40, borderRadius: 20},
   // Figma Home 2078:34913: header bottom at 111, "Activity" at 486, with 32 above it in HomeScreen.
   area: {minHeight: 343},
   // Icon at top 221 (110 under the header), text column 323 wide on 393.

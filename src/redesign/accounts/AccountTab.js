@@ -3,7 +3,8 @@
 // (Max, 2026-12-08): Recovery, Security, Lock wallet, Old wallet UI. Remove account: the open
 // account only, never the last one ("Only account").
 import React, {useCallback, useState} from 'react';
-import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useSelector} from 'react-redux';
@@ -33,6 +34,8 @@ function Row({title, value, valueIcon, valueColor, chevron = true, onPress, disa
       testID={testID}
       android_ripple={disabled || busy ? undefined : RIPPLE}
       style={({pressed}) => [rippleClip, styles.row, !disabled && pressedStyle(pressed, styles.pressed)]}>
+      {/* a11y-reason: a disabled row (an inactive control, WCAG 1.4.3 exception) is dimmed to 40 %;
+          screen readers read its state "dimmed". */}
       <Text style={[type.label, {color: danger ? colors.error : colors.text}, disabled && styles.dim]} numberOfLines={1}>
         {title}
       </Text>
@@ -94,6 +97,7 @@ export default function AccountTab({navigation}) {
         <View style={styles.head}>
           <AccountTile initial={accountInitial(name)} size={124} />
           <Pressable
+            hitSlop={4}
             onPress={() => ctx?.openSelect()}
             accessibilityRole="button"
             accessibilityLabel={`Account ${name}. Select account`}
@@ -163,14 +167,17 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 40,
+    minHeight: 40,
     paddingHorizontal: 18,
     borderRadius: 20,
     backgroundColor: colors.surfaceCard,
     maxWidth: 280,
   },
   card: {backgroundColor: colors.surfaceCard, borderRadius: 24, paddingHorizontal: 16},
-  row: {minHeight: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12},
+  // At a large system text size the value wraps under the title (accessibility rule 6).
+  // alignContent: a wrapping row puts its lines at the top of the minimum height; centred, one line
+  // sits in the middle of the 56 row as before.
+  row: {minHeight: 56, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', alignContent: 'center', justifyContent: 'space-between', columnGap: 12, rowGap: 4, paddingVertical: 8},
   value: {flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1},
   divider: {height: 1, backgroundColor: colors.borderSubtle},
   dim: {opacity: 0.4},

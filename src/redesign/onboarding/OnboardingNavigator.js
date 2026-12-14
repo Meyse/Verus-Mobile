@@ -1,14 +1,15 @@
 // Redesigned onboarding (Paper p-2-0: create 01-08, import 01-04). The shared background is mounted once here, behind the
 // stack, so its clock never resets on navigation. Screens have transparent cards.
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {Platform, StatusBar, StyleSheet, TextInput, View} from 'react-native';
+import {Platform, StatusBar, StyleSheet, View} from 'react-native';
+import {TextInput} from '../components/Text';
 import {createStackNavigator} from '@react-navigation/stack';
 import {useSelector} from 'react-redux';
 import {ThemeProvider, useTheme} from '@react-navigation/native';
 import {colors} from '../theme/tokens';
 import OnboardingBackground, {useBackgroundControls} from '../components/OnboardingBackground';
 import {SCENES} from '../components/gradientMorph';
-import {glassStackOptions} from '../components/stackMotion';
+import {useGlassStackOptions} from '../components/stackMotion';
 import {BackdropSourceContext} from '../components/Sheet';
 import {SheetHost} from '../components/systemSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
@@ -67,7 +68,7 @@ function TextFieldWarmup() {
   if (Platform.OS !== 'ios') return null;
   return (
     <View style={styles.warmup} pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <TextInput editable={false} secureTextEntry textContentType="oneTimeCode" style={styles.warmup} />
+      <TextInput accessible={false} editable={false} secureTextEntry textContentType="oneTimeCode" style={styles.warmup} />
     </View>
   );
 }
@@ -76,6 +77,7 @@ function TextFieldWarmup() {
 const NO_BACK = [ROUTES.welcome, ROUTES.creating];
 
 function Screens({background, onRoute, add, path}) {
+  const stackOptions = useGlassStackOptions();
   // The glow starts with the card. "focus" comes before the card starts to move (the new screen
   // mounts first), so it only names the scene; "transitionStart" applies it. Screens that open
   // without a transition (the first screen, the end of a swipe back) apply it from the fallback.
@@ -101,7 +103,7 @@ function Screens({background, onRoute, add, path}) {
   return (
     <Stack.Navigator
       initialRouteName={ROUTES.welcome}
-      screenOptions={glassStackOptions}
+      screenOptions={stackOptions}
       screenListeners={({route}) => ({
         focus: () => onFocus(route.name),
         transitionStart: applyScene,

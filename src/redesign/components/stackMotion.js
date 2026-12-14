@@ -6,12 +6,25 @@
 // glow travel over the same time with the same curve. The stack animates in screen points.
 // Android: the new screen grows from 90 % instead of the short slide (the page motion of Android 17,
 // see androidPageOptions below). iOS: unchanged.
-import {Animated, Easing, Platform} from 'react-native';
+import {useEffect, useState} from 'react';
+import {AccessibilityInfo, Animated, Easing, Platform} from 'react-native';
 import {W_BOX} from './gradientMorph';
 
 const IS_ANDROID = Platform.OS === 'android';
 // Android 17: a new page fades in and grows from about 90 % (DESIGN.md, Platform: Android).
 export const PAGE_SCALE_FROM = 0.9;
+
+// Reduce Motion (accessibility rule 11): the slide (iOS) and the growth (Android) stop and only the
+// content fade stays. The interpolator runs outside React, so it reads the system setting kept here.
+let reduceMotion = false;
+AccessibilityInfo.isReduceMotionEnabled?.()
+  .then(on => {
+    reduceMotion = on;
+  })
+  .catch(() => {});
+AccessibilityInfo.addEventListener?.('reduceMotionChanged', on => {
+  reduceMotion = on;
+});
 
 export const CARD_SPRING = {
   animation: 'spring',
@@ -25,7 +38,7 @@ export const CARD_SPRING = {
   },
 };
 
-export const fadeSlide = ({current, next, layouts}) => ({
+export const fadeSlide = ({current, next, layouts}) => reduceMotion ? {cardStyle: {}} : ({
   cardStyle: {
     transform: [
       IS_ANDROID && !next
@@ -46,6 +59,35 @@ export const glassStackOptions = {
   transitionSpec: {open: CARD_SPRING, close: CARD_SPRING},
   gestureEnabled: true,
 };
+
+// Reduce Motion: no slide and no growth, only the content fade. React Navigation keeps the style of a
+// card that is already open until its interpolator changes, so a stack takes these options (a new
+// interpolator) when the setting changes while the app runs (useGlassStackOptions).
+export const fadeStill = () => ({cardStyle: {}});
+export const glassStackOptionsStill = {...glassStackOptions, cardStyleInterpolator: fadeStill};
+
+// The system Reduce Motion (iOS) / Remove animations (Android) setting, also when it changes while
+// the app runs.
+export function useReduceMotion() {
+  const [on, setOn] = useState(reduceMotion);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled?.()
+      .then(v => alive && setOn(v))
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', setOn);
+    return () => {
+      alive = false;
+      sub?.remove?.();
+    };
+  }, []);
+  return on;
+}
+
+// Screen options of the onboarding and backup stacks.
+export function useGlassStackOptions() {
+  return useReduceMotion() ? glassStackOptionsStill : glassStackOptions;
+}
 
 // Android: the page motion of the new Home stack (DESIGN.md, Platform: Android, Full-screen page),
 // as Android 17 Settings (measured 2026-12-14): the new page fades in while it grows from 90 % to

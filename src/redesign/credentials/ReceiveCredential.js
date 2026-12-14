@@ -3,7 +3,8 @@
 // Accept. A refused offer shows why and has only Close. Accept stores it in the encrypted
 // attestation store of the open account.
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSelector} from 'react-redux';
 import ValuButton from '../components/ValuButton';
 import {colors, fonts, radius, type} from '../theme/tokens';

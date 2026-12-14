@@ -19,6 +19,8 @@ import {SafeAreaProvider} from 'react-native-safe-area-context';
 
 // Text and TextInput default to allowFontScaling={false}. React 19 ignores defaultProps on
 // function components, so patches/react-native+0.88.1.patch sets that default in React Native.
+// The redesign (src/redesign) follows the system text size: its Text and TextInput come from
+// src/redesign/components/Text.js, which turns scaling on (accessibility rule 6).
 
 BigNumber.set({ EXPONENTIAL_AT: 1000000, ROUNDING_MODE: BigNumber.ROUND_FLOOR });
 

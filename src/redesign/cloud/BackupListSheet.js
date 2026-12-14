@@ -3,7 +3,8 @@
 // (or "Backup" for a file without one) and "Backed up <date>". A tap goes to the password step of
 // that backup. The list scrolls inside a sheet that fits the screen (as "Select account").
 import React from 'react';
-import {ScrollView, StyleSheet, Text} from 'react-native';
+import {ScrollView, StyleSheet} from 'react-native';
+import {Text} from '../components/Text';
 import {AccountRow} from '../accounts/AccountUi';
 import {SheetDragArea, SheetFrame} from '../components/Sheet';
 import Icon from '../components/Icon';

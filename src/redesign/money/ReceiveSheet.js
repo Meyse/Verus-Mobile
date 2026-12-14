@@ -12,11 +12,10 @@ import {
   ScrollView,
   Share,
   StyleSheet,
-  Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
+import {STACK_SCALE, Text, TextInput} from '../components/Text';
 import QRCode from 'react-native-qrcode-svg';
 import RNFS from 'react-native-fs';
 import {CameraRoll} from '@react-native-camera-roll/camera-roll';
@@ -88,6 +87,7 @@ export function ReceiveQr({value, size, qrRef, testID}) {
 // A row of a choice list (Select account look): the selected row has the soft fill, the full
 // gradient outline and the blue check.
 function ChoiceRow({title, sub, leading, selected, chevron, ellipsize = 'tail', onPress, testID}) {
+  const {fontScale} = useWindowDimensions();
   return (
     <Pressable
       onPress={onPress}
@@ -99,11 +99,12 @@ function ChoiceRow({title, sub, leading, selected, chevron, ellipsize = 'tail', 
       style={({pressed}) => [rippleClip, styles.row, pressedStyle(pressed, styles.pressed)]}>
       {leading}
       <View style={styles.rowTexts}>
+        {/* a11y-reason: shrinks to fit at the default text size only; larger text wraps the name. */}
         <Text
           style={[type.label, styles.white]}
           numberOfLines={1}
           ellipsizeMode={ellipsize}
-          adjustsFontSizeToFit
+          adjustsFontSizeToFit={fontScale <= 1}
           minimumFontScale={0.75}>
           {title}
         </Text>
@@ -132,7 +133,7 @@ function ListTitle({children}) {
 // visible, onClose; coinId: the coin (coin detail), or null (Money tab: the asset step first).
 // assets: the Money overview rows (Money tab), in their order.
 export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = null, assets = [], showBalance = true}) {
-  const {width: screenW, height: screenH} = useWindowDimensions();
+  const {width: screenW, height: screenH, fontScale} = useWindowDimensions();
   const coins = useObjectSelector(state => state.coins.activeCoinsForUser ?? []);
   const subWallets = useObjectSelector(state => extractDisplaySubWallets(state));
   const accountHash = useSelector(state => state.authentication.activeAccount?.accountHash);
@@ -371,11 +372,12 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
     const lines = address ? (
       <View style={styles.addressTexts}>
         {name ? (
+          // a11y-reason: shrinks to fit at the default text size only; larger text wraps the name.
           <Text
             style={[type.label, styles.white]}
             numberOfLines={1}
             ellipsizeMode="middle"
-            adjustsFontSizeToFit
+            adjustsFontSizeToFit={fontScale <= 1}
             minimumFontScale={0.75}
             testID="receive-name">
             {name}
@@ -393,6 +395,7 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
       <>
         {choice ? (
           <Pressable
+            hitSlop={2}
             onPress={() => setStep('pick')}
             accessibilityRole="button"
             accessibilityLabel={`Change address. Current: ${name ?? address ?? 'none'}`}
@@ -435,6 +438,7 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
     const border = error ? colors.error : focused ? colors.accent : colors.text;
     body = (
       <View style={styles.amountGroup}>
+        <Text style={[type.bodyStrong, styles.secondary]}>Amount</Text>
         <View style={[styles.field, {borderColor: border}]}>
           <TextInput
             value={amount}
@@ -479,6 +483,7 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
               <CoinAvatar coin={coin} size={32} badge={false} />
             </View>
           ) : null}
+          {/* a11y-reason: an amount is one number on one line: it shrinks to fit rather than wrap digits. */}
           <Text style={[styles.requestAmount, styles.shrink]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.4} testID="receive-request-amount">
             {request.amount}
           </Text>
@@ -516,6 +521,9 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
   }
 
   const list = step === 'asset' || step === 'pick';
+  // Large system text: the buttons scroll with the content, so a tall keyboard on a short phone
+  // cannot leave the field no room between the title and the buttons (accessibility rule 6).
+  const buttonsInScroll = fontScale >= STACK_SCALE;
   return (
     <SheetFrame
       visible={visible}
@@ -533,8 +541,9 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
         bounces={false}
         nestedScrollEnabled>
         {body}
+        {buttons && buttonsInScroll ? <View style={[styles.buttons, step === 'amount' && styles.buttonsNear]}>{buttons}</View> : null}
       </ScrollView>
-      {buttons ? <View style={[styles.buttons, step === 'amount' && styles.buttonsNear]}>{buttons}</View> : null}
+      {buttons && !buttonsInScroll ? <View style={[styles.buttons, step === 'amount' && styles.buttonsNear]}>{buttons}</View> : null}
     </SheetFrame>
   );
 }
@@ -581,14 +590,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 16,
+    minHeight: 53,
     paddingLeft: 20,
     paddingRight: 20,
     borderRadius: 30,
     borderWidth: 1,
     backgroundColor: '#0000000F',
   },
-  input: {flex: 1, color: colors.text, padding: 0, lineHeight: 19, minHeight: 19},
+  // The input fills the field (53 high, grows with the system text size), so a tap anywhere on the
+  // pill focuses it and large text is not cut (accessibility rules 4 and 6).
+  input: {flex: 1, alignSelf: 'stretch', minHeight: 51, color: colors.text, padding: 0, lineHeight: 19},
   // Figma 3: the logo, "615" (about 40 SemiBold) and the small ticker on its baseline.
   requestHead: {flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', gap: 8, marginTop: 8, marginBottom: 16},
   requestAmount: {fontFamily: fonts.semibold, fontSize: 40, lineHeight: 48, color: colors.text},

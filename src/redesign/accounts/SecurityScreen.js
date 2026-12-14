@@ -1,7 +1,8 @@
 // "Security" of the Account tab (not drawn; Max 2026-12-08: it holds Face ID and Change password).
 // One Face ID entry and one password for all accounts on this phone.
 import React, {useEffect, useState} from 'react';
-import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {Text} from '../components/Text';
 import {useSelector} from 'react-redux';
 import {useObjectSelector} from '../../hooks/useObjectSelector';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';

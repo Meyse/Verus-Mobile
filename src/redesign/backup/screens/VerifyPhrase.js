@@ -3,7 +3,8 @@
 // wrong pick locks the picks and offers "Show words again". A right answer records the backup.
 import React, {useMemo, useState} from 'react';
 import {markBackedUp} from '../../state/backupState';
-import {Pressable, StyleSheet, Text, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
+import {Text, useStacked} from '../../components/Text';
 import ValuButton from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar} from '../../components/Layout';
 import StepIcon from '../../components/StepIcons';
@@ -22,9 +23,10 @@ const SHOW_STEP_LIST = true;
 function Chip({word, selected, wrong, onPress, disabled}) {
   return (
     <Pressable
+      hitSlop={2}
       onPress={disabled ? undefined : onPress}
       accessibilityRole="radio"
-      accessibilityState={{selected, disabled}}
+      accessibilityState={{checked: selected, disabled}}
       testID={`verify-chip-${word}`}
       android_ripple={disabled ? undefined : RIPPLE}
       style={[rippleClip, styles.chip, selected && styles.chipOn, wrong && styles.chipWrong]}>
@@ -76,6 +78,9 @@ export default function VerifyPhrase({navigation}) {
   };
 
   const firstWrong = failed ? mismatches.findIndex(Boolean) : -1;
+  // Large system text (components/Text.js, STACK_SCALE): one choice per row, so a chip holds its
+  // whole word (accessibility rule 6). The screen scrolls (DenseScreen).
+  const per = useStacked() ? 1 : 2;
 
   return (
     <DenseScreen
@@ -105,7 +110,8 @@ export default function VerifyPhrase({navigation}) {
             {questions.map((q, qi) => {
               const wrongHere = failed && mismatches[qi];
               const dim = failed && !wrongHere;
-              const rows = [q.options.slice(0, 2), q.options.slice(2, 4)];
+              const rows = [];
+              for (let i = 0; i < q.options.length; i += per) rows.push(q.options.slice(i, i + per));
               return (
                 <View key={`${round}-${qi}`} style={[styles.group, dim && {opacity: 0.4}]} accessibilityRole="radiogroup">
                   <Text style={[type.bodyStrong, {color: colors.textSecondary}]}>{`Word ${q.index + 1}`}</Text>
@@ -152,7 +158,7 @@ const styles = StyleSheet.create({
   row: {flexDirection: 'row', gap: 8},
   chip: {
     flex: 1,
-    height: 44,
+    minHeight: 44,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
