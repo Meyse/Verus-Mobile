@@ -1,5 +1,5 @@
 // T1, T2, T3: the Account tab, the place of the open account (Paper page "Accounts - switcher and
-// Add account", draft 2026-12-08). The pill opens "Select account". The Settings rows live here
+// Add profile", draft 2026-12-08). The pill opens "Select profile". The Settings rows live here
 // (Max, 2026-12-08): Recovery, Security, Lock wallet, Old wallet UI. Remove account: the open
 // account only, never the last one ("Only account").
 import React, {useCallback, useState} from 'react';
@@ -100,7 +100,7 @@ export default function AccountTab({navigation}) {
             hitSlop={4}
             onPress={() => ctx?.openSelect()}
             accessibilityRole="button"
-            accessibilityLabel={`Account ${name}. Select account`}
+            accessibilityLabel={`Profile ${name}. Select profile`}
             testID="account-pill"
             android_ripple={RIPPLE}
             style={({pressed}) => [rippleClip, styles.pill, pressedStyle(pressed, styles.pressed)]}>
@@ -131,7 +131,7 @@ export default function AccountTab({navigation}) {
         </Card>
         <Card>
           <Row
-            title="Manage accounts"
+            title="Manage profiles"
             value={String(accounts.length)}
             onPress={() => navigation.navigate('RedesignManageAccounts')}
             testID="account-manage"
@@ -144,10 +144,10 @@ export default function AccountTab({navigation}) {
         </Card>
         <Card>
           <Row
-            title="Remove account"
+            title="Remove profile"
             danger
             chevron={false}
-            value={only ? 'Only account' : null}
+            value={only ? 'Only profile' : null}
             disabled={only}
             onPress={() => ctx?.askRemove()}
             testID="account-remove"

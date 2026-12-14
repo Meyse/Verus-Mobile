@@ -1,5 +1,5 @@
 // Parts shared by the account switcher screens and sheets (Paper page "Accounts - switcher and Add
-// account", draft 2026-12-08): the letter tile, the gradient outline of the open account, the
+// account", draft 2026-12-08): the letter tile, the gradient outline of the Profile tab pill, the
 // account row of the sheet and of Manage, the close button of a sheet.
 import React, {useRef, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
@@ -83,7 +83,7 @@ export function AccountTile({initial, size = 32, active = false, style}) {
 // One account: tile, name, Valu ID or short address, "Not backed up" (sheet only), and at the
 // right a check (open account), a shield (not backed up) or `trailing`. row.notes: more short
 // lines under the second line (the cloud backup list). trailingControls: `trailing` holds its own
-// buttons (Manage accounts), so the texts, not the whole row, are one screen reader element (an
+// buttons (Manage profiles), so the texts, not the whole row, are one screen reader element (an
 // element inside an accessible view cannot be reached).
 // Large system text (components/Text.js, STACK_SCALE): own buttons in `trailing` go to a line of their
 // own under the name, so the name column keeps its width (accessibility rule 6).
@@ -127,7 +127,6 @@ export function AccountRow({row, onPress, onLongPress, leading, trailing, traili
         ) : showBackup && row.notBackedUp ? (
           <Icon name="shieldSmall" size={22} />
         ) : null)}
-      {row.open ? <GradientOutline radius={ROW_RADIUS} /> : null}
     </>
   );
   if (!onPress && !onLongPress) {

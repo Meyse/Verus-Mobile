@@ -77,7 +77,7 @@ function Tab({route, focused, label, labelSize, navigation, accounts, openName})
   const pillStyle = usePillStyle(motion);
   const popStyle = usePopStyle(motion);
   const isAccount = route.name === 'Account';
-  // Account: a long press opens "Select account" from any tab (Max, 2026-12-08).
+  // Account: a long press opens "Select profile" from any tab (Max, 2026-12-08).
   const onLongPress = isAccount ? () => accounts?.openSelect() : undefined;
   const onPress = () => {
     const event = navigation.emit({type: 'tabPress', target: route.key, canPreventDefault: true});
@@ -90,8 +90,8 @@ function Tab({route, focused, label, labelSize, navigation, accounts, openName})
       accessibilityRole="tab"
       accessibilityState={{selected: focused}}
       accessibilityLabel={isAccount ? `${label}, ${openName ?? ''}` : label}
-      accessibilityHint={isAccount ? 'Long press to select an account' : undefined}
-      accessibilityActions={isAccount ? [{name: 'longpress', label: 'Select account'}] : undefined}
+      accessibilityHint={isAccount ? 'Long press to select a profile' : undefined}
+      accessibilityActions={isAccount ? [{name: 'longpress', label: 'Select profile'}] : undefined}
       onAccessibilityAction={isAccount ? e => e.nativeEvent.actionName === 'longpress' && onLongPress() : undefined}
       testID={`tab-${route.name}`}
       style={styles.item}>
