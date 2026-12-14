@@ -342,3 +342,57 @@ content only while it fits).
 5. Android tab bar at 100 %, 130 % and 200 %: five labels of one size, "Account" clear of the edge.
 6. Old wallet password sheet at 200 %: a swipe on the body scrolls; a drag on the handle row moves
    and closes the sheet; at the default size a drag anywhere still closes it.
+
+## Merge of main, 2026-12-14
+
+Merge of `origin/main` bf6de589 into `accessibility` (merge commit 0c8d1ac7, fixes 33ee3184). Main
+brings the Android back and close circle at one fixed place, tall sheets to the status bar, the
+sheet title next to the X, the Android page motion (fade and grow) and the close circle
+`#404040A8`.
+
+### Conflicts and how they were resolved
+
+| File | Main | Branch | Resolution |
+| --- | --- | --- | --- |
+| `components/stackMotion.js` | Android: `fadeSlide` grows the new screen from 90 %; `forFadeScaleAndroid`, `androidPageOptions` | Reduce Motion listener (`AccessibilityInfo`); `fadeSlide` gives no transform while it is on | Both kept. One import line with `AccessibilityInfo`, `Animated`, `Easing`, `Platform`. With Reduce Motion on, `fadeSlide` stops the slide (iOS) and the growth (Android); the content fade (`FadeView`) stays. The Home stack on Android keeps main's `androidPageOptions(true)` (duration 0) |
+| `credentials/SheetScreen.js` | `Platform` import (title next to the X on Android) | `Text` from `components/Text.js` | Both kept: `Platform` from `react-native`, `Text` from `components/Text.js` |
+| `onboarding/screens/ScanQr.js` | `Platform` import (close circle at `BACK_LEFT_ANDROID`) | `Text` from `components/Text.js` | Both kept, as `SheetScreen.js` |
+
+### Gate failures from main's new code
+
+`corepack pnpm a11y` on the merge with main's side of the two import lines gave 2 failures; the
+resolution above corrects both. After the merge: `Failures: 0`.
+
+| Rule | File | Failure | Fix |
+| --- | --- | --- | --- |
+| 6 | `credentials/SheetScreen.js:6` | `Text` from `react-native` (does not follow the system text size) | `Text` from `components/Text.js` |
+| 6 | `onboarding/screens/ScanQr.js:4` | the same | the same |
+
+### Hand checks of main's new parts (from the code)
+
+- Android back and close button (`components/Layout.js` `BackButton`): one `Pressable` of 48 x 48 dp,
+  `accessibilityRole="button"`, `accessibilityLabel` ("Back", "Close"). Rule 4 and rule 8: pass.
+- White icon on the circle `fillBackButton` (`#404040A8`), new pairs in `theme/contrastPairs.js`:
+  over `surface` 11.7:1, `surfaceCard` 12.3:1, `surfaceRaised` 10.5:1, over white (the worst case: a
+  white camera frame, the light end of the onboarding gradient) 3.89:1. Minimum 3:1. Pass.
+- Sheet title next to the X (Android, `type.titlePage` 22/28): `Text` from `components/Text.js`,
+  cap 200 % (below 24 px). `numberOfLines={1}` is lifted above the default size, so the title wraps;
+  the row has `minHeight`, not `height`. The same for the Home Scan QR band title
+  (`credentials/ScanRequest.js`). Pass from the code; a device must confirm.
+- Android page motion: the Home stack uses `androidPageOptions(true)` (duration 0) while "Remove
+  animations" is on, also when it changes while the app runs (`HomeShell.js`
+  `useAndroidReduceMotion`). The onboarding and backup stacks use `fadeSlide`, which stops its
+  growth with Reduce Motion. Test: `components/__tests__/stackMotion.unit.test.js`.
+
+### To check on a device
+
+1. Android, any pushed Home page (Activity, Coin detail) and the onboarding steps: the back circle
+   at the same place; TalkBack reads "Back, button"; the focus box is the 48 dp area.
+2. Android, onboarding Scan QR and Home Scan QR, camera on a white sheet of paper: the white X on
+   the dark circle is clear.
+3. Android, Receive Credential and Share Request (tall sheet): at 200 % font size the title next to
+   the X wraps and is not cut; the content scrolls; the X, a drag down and Back close the sheet.
+4. Android, "Remove animations" on (also switched while the app runs): Home pages change at once;
+   onboarding and backup steps change with a fade only, no growth.
+5. iOS, Reduce Motion on: onboarding and backup steps change with a fade only, no slide.
+6. Android, onboarding at 200 %: the progress bar next to the back circle does not cover the circle.
