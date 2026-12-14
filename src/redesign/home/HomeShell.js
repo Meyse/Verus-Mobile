@@ -6,21 +6,20 @@
 // The credential sheets (Receive Credential, Share Request) are system sheets from a native stack
 // around the JS stack (components/nativeSheet.js). Scan QR: a system sheet on iOS, a full-screen
 // page of the JS stack on Android (DESIGN.md, Platform: Android).
-import React, {useEffect, useMemo, useState} from 'react';
-import {AccessibilityInfo, Platform, StatusBar} from 'react-native';
-import {TransitionPresets, createStackNavigator} from '@react-navigation/stack';
+import React, {useEffect, useMemo} from 'react';
+import {Platform, StatusBar} from 'react-native';
+import {CardStyleInterpolators, TransitionPresets, createStackNavigator} from '@react-navigation/stack';
 import {ThemeProvider, useTheme} from '@react-navigation/native';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {createNativeBottomTabNavigator} from '@react-navigation/bottom-tabs/unstable';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
-import {useReducedMotion} from 'react-native-reanimated';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors} from '../theme/tokens';
 import {FULL_SHEET_FILL, NATIVE_SHEET} from '../components/nativeSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import {SheetHost} from '../components/systemSheet';
 import {SharedBack} from '../components/Layout';
-import {androidPageOptions} from '../components/stackMotion';
+import {androidPageOptions, useReduceMotion} from '../components/stackMotion';
 import BackupNavigator from '../backup/BackupNavigator';
 import AndroidTabBar from './AndroidTabBar';
 import HomeScreen from './HomeScreen';
@@ -190,37 +189,23 @@ export default function HomeShell({navigation}) {
 const MAIN_STACK_OPTIONS = {headerShown: false, cardStyle: {backgroundColor: colors.surface}};
 const ANDROID_MAIN_STACK_OPTIONS = {...MAIN_STACK_OPTIONS, ...androidPageOptions(false)};
 const ANDROID_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, ...androidPageOptions(true)};
-
-// Android: the system "Remove animations" setting, also when it changes while the app runs (the
-// Reanimated value is read once at start).
-function useAndroidReduceMotion() {
-  const atStart = useReducedMotion();
-  const [reduce, setReduce] = useState(atStart);
-  useEffect(() => {
-    if (IS_IOS) return undefined;
-    let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then(v => alive && setReduce(v))
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
-    return () => {
-      alive = false;
-      sub?.remove();
-    };
-  }, []);
-  return reduce;
-}
+// iOS Reduce Motion: a pushed page fades in and out instead of the slide (accessibility rule 11).
+const IOS_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, cardStyleInterpolator: CardStyleInterpolators.forFadeFromCenter};
 
 // Every screen of the new Home. Android: also Scan QR, a full-screen page with the platform motion.
 // iOS: one fixed glass back button above the stack (SharedBack); each pushed screen gives it its
 // icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add profile
 // give theirs to it too.
 // Android: each page opens with the page motion of Android 17 (fade and grow, stackMotion.js).
-// iOS: the default slide, unchanged.
+// iOS: the default slide; a fade with Reduce Motion.
+// Reduce Motion (iOS) and Remove animations (Android) are followed also when they change while the
+// app runs: React Navigation keeps a card's style until its interpolator changes (stackMotion.js).
 function MainStack() {
-  const reduceMotion = useAndroidReduceMotion();
+  const reduceMotion = useReduceMotion();
   const screenOptions = IS_IOS
-    ? MAIN_STACK_OPTIONS
+    ? reduceMotion
+      ? IOS_MAIN_STACK_OPTIONS_STILL
+      : MAIN_STACK_OPTIONS
     : reduceMotion
       ? ANDROID_MAIN_STACK_OPTIONS_STILL
       : ANDROID_MAIN_STACK_OPTIONS;
