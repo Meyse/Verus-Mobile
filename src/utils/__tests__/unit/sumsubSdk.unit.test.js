@@ -14,7 +14,6 @@ const {
   mapSumsubResult,
   sumsubReviewMessage,
   isSumsubTokenRouteMissing,
-  createTokenRefreshHandler,
   launchSumsubSdk,
 } = require('../../sumsub/sumsubSdk');
 
@@ -106,21 +105,42 @@ describe('isSumsubTokenRouteMissing', () => {
 });
 
 describe('token refresh handler', () => {
-  it('calls the token route again with the same payload and returns the new token', async () => {
+  beforeEach(() => {
+    mockInit.mockReset();
+    mockLaunch.mockReset();
+  });
+
+  it('the handler passed to the SDK fetches a new token with the same payload', async () => {
+    mockInit.mockReturnValue(builder());
+    mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
     const payload = {identityName: 'alice', isNew: true};
-    const getToken = jest.fn().mockResolvedValue(tokenReply('new-token'));
+    const getToken = jest
+      .fn()
+      .mockResolvedValueOnce(tokenReply('first-token'))
+      .mockResolvedValueOnce(tokenReply('second-token'));
 
-    const refresh = createTokenRefreshHandler(getToken, payload);
-    await expect(refresh()).resolves.toBe('new-token');
-    await expect(refresh()).resolves.toBe('new-token');
+    await launchSumsubSdk(getToken, payload);
 
+    const [initialToken, refresh] = mockInit.mock.calls[0];
+    expect(initialToken).toBe('first-token');
+    await expect(refresh()).resolves.toBe('second-token');
     expect(getToken).toHaveBeenCalledTimes(2);
+    expect(getToken).toHaveBeenNthCalledWith(1, payload);
     expect(getToken).toHaveBeenNthCalledWith(2, payload);
   });
 
-  it('rejects when the server answers success false', async () => {
-    const getToken = jest.fn().mockResolvedValue({success: false, error: 'No session', data: null});
-    await expect(createTokenRefreshHandler(getToken, {})()).rejects.toThrow('No session');
+  it('the handler passed to the SDK rejects when the server answers success false', async () => {
+    mockInit.mockReturnValue(builder());
+    mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
+    const getToken = jest
+      .fn()
+      .mockResolvedValueOnce(tokenReply('first-token'))
+      .mockResolvedValueOnce({success: false, error: 'No session', data: null});
+
+    await launchSumsubSdk(getToken, {});
+
+    const refresh = mockInit.mock.calls[0][1];
+    await expect(refresh()).rejects.toThrow('No session');
   });
 });
 
