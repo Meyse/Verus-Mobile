@@ -12,6 +12,7 @@ jest.mock('@sumsub/react-native-mobilesdk-module', () => ({
 const {
   SUMSUB_OUTCOME,
   mapSumsubResult,
+  sumsubReviewMessage,
   isSumsubTokenRouteMissing,
   createTokenRefreshHandler,
   launchSumsubSdk,
@@ -70,6 +71,27 @@ describe('mapSumsubResult', () => {
     expect(unknown.message).toBe('The identity check could not be completed. Please try again later.');
     expect(JSON.stringify(unknown)).not.toContain('raw');
     expect(mapSumsubResult(null).message).toBe('The identity check could not be completed. Please try again later.');
+  });
+});
+
+describe('sumsubReviewMessage', () => {
+  it('explains in review, rejected and a retryable decline', () => {
+    expect(sumsubReviewMessage(mapSumsubResult({success: true, status: 'Pending'}))).toBe(
+      'Your identity check is in review. Your proof is issued once it is approved.',
+    );
+    expect(sumsubReviewMessage(mapSumsubResult({success: true, status: 'FinallyRejected'}))).toBe(
+      'Your identity check was rejected.',
+    );
+    expect(sumsubReviewMessage(mapSumsubResult({success: true, status: 'TemporarilyDeclined'}))).toBe(
+      'Your identity check was declined. You can try again.',
+    );
+  });
+
+  it('has no message for other outcomes', () => {
+    ['Approved', 'Incomplete'].forEach(status =>
+      expect(sumsubReviewMessage(mapSumsubResult({success: true, status}))).toBeUndefined(),
+    );
+    expect(sumsubReviewMessage(mapSumsubResult({success: false, status: 'Failed'}))).toBeUndefined();
   });
 });
 

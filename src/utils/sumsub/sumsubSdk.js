@@ -55,6 +55,20 @@ export const mapSumsubResult = result => {
   }
 };
 
+// Text for the wallet to show when the SDK closes with a decision the Valu server has not acted on
+// yet. Undefined for other outcomes.
+export const sumsubReviewMessage = ({outcome, status} = {}) => {
+  if (outcome === SUMSUB_OUTCOME.PENDING) {
+    return 'Your identity check is in review. Your proof is issued once it is approved.';
+  }
+  if (outcome === SUMSUB_OUTCOME.REJECTED) {
+    return status === 'TemporarilyDeclined'
+      ? 'Your identity check was declined. You can try again.'
+      : 'Your identity check was rejected.';
+  }
+  return undefined;
+};
+
 // True when the server has no /sumsub-sdk-token route yet: the caller then uses the web flow.
 export const isSumsubTokenRouteMissing = error => error?.status === 404;
 

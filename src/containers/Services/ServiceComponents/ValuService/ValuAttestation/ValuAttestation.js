@@ -40,7 +40,7 @@ import {
 } from '../../../../../utils/constants/services';
 import AnimatedActivityIndicator from "../../../../../components/AnimatedActivityIndicator";
 import ValuProvider from "../../../../../utils/services/ValuProvider";
-import { launchSumsubSdk, isSumsubTokenRouteMissing, SUMSUB_OUTCOME } from "../../../../../utils/sumsub/sumsubSdk";
+import { launchSumsubSdk, isSumsubTokenRouteMissing, sumsubReviewMessage, SUMSUB_OUTCOME } from "../../../../../utils/sumsub/sumsubSdk";
 import { VALU_SERVICE_ID, ATTESTATION_SERVICE_ID } from "../../../../../utils/constants/services";
 import { VALU_SERVICE } from "../../../../../utils/constants/intervalConstants";
 import { setServiceLoading } from "../../../../../actions/actionCreators";
@@ -263,11 +263,18 @@ const ValuAttestation = (props) => {
                 isNew: !identityInfo.isExisting
             } : {});
 
-            await fetchData();
+            const valuStatus = await fetchData();
             if (sdkResult.outcome === SUMSUB_OUTCOME.ERROR) {
                 createAlertDialog(
                     'An error occurred while continuing with your proof of personhood. ' + sdkResult.message, "OK"
                 );
+            } else if (valuStatus === VALU_POL_PENDING || valuStatus === VALU_POL_IDENTITY_CONFIRMED) {
+                // Sumsub has a decision (in review or rejected) the Valu server has not acted on yet.
+                // The proof still follows the server status only.
+                const reviewMessage = sumsubReviewMessage(sdkResult);
+                if (reviewMessage) {
+                    createAlertDialog(reviewMessage, "OK");
+                }
             }
         } catch (error) {
             if (isSumsubTokenRouteMissing(error)) {
@@ -459,7 +466,7 @@ const ValuAttestation = (props) => {
             // Use the navigation object
             setStatus(POP_RECEIVED);
             setLoading(false);
-            return;
+            return POP_RECEIVED;
         }
 
         try {
@@ -496,6 +503,7 @@ const ValuAttestation = (props) => {
                 // maybe add notification.
             }
             setLoading(false);
+            return POLStatus;
 
         } catch (e) {
             console.log("Error from check status of POL: ", e.message ? e.message : e)
