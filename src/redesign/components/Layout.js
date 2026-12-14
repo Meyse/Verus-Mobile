@@ -28,6 +28,12 @@ const IS_ANDROID = Platform.OS === 'android';
 // iOS: 44 pt glass circle (R03 to R13). Android: a Material 3 icon button, a plain icon in a
 // 48 dp touch area with a round ripple and no circle (DESIGN.md, Platform: Android).
 export const BACK_SIZE = IS_ANDROID ? 48 : 44;
+// Android: the soft round fill is 40 dp. The touch area is 4 dp wider on each side (hitSlop), so the
+// circle's left edge is the left edge of the button's place.
+const BACK_CIRCLE = 40;
+// Android: the circle's left edge is at one fixed place on every screen (Android 17 keeps the button
+// fixed; the content below keeps its own edge). The 48 dp touch area starts 4 dp further left.
+export const BACK_LEFT_ANDROID = 20;
 const SIDE = IS_ANDROID ? 16 : 20;
 
 // Top of the back-button row: 8 below the status bar, as in Paper (T62 under a 54 bar, T44 under 36).
@@ -557,6 +563,25 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
   if (!IS_ANDROID && glass) {
     return <GlassIconButton onPress={onPress} onPressIn={Keyboard.dismiss} icon={icon} label={label} testID={testID} />;
   }
+  const glyph = <Icon name={IS_ANDROID && icon === 'back' ? 'backAndroid' : icon} />;
+  if (IS_ANDROID) {
+    // ONE pressable: the 48 x 48 dp touch and TalkBack target, the only clickable, focusable node.
+    // The 40 dp circle inside it is a plain View. The -4 margins keep the circle on the content edge
+    // and the row at 40 dp. The ripple is borderless with radius 20 and drawn as the foreground of the
+    // pressable, centred on the circle: round, over the fill, and never outside the circle.
+    return (
+      <Pressable
+        onPress={onPress}
+        onPressIn={Keyboard.dismiss}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={testID}
+        android_ripple={{...RIPPLE, borderless: true, radius: BACK_CIRCLE / 2}}
+        style={styles.backTouchAndroid}>
+        <FadeView style={styles.backAndroid}>{glyph}</FadeView>
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       onPress={onPress}
@@ -565,11 +590,9 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
       accessibilityLabel={label}
       hitSlop={4}
       testID={testID}
-      android_ripple={{color: '#FFFFFF29', borderless: true, radius: 20}}
-      style={({pressed}) => [styles.backHit, pressed && !IS_ANDROID && {opacity: 0.7}]}>
-      <FadeView style={[styles.back, IS_ANDROID ? styles.backAndroid : styles.backPlain]}>
-        <Icon name={IS_ANDROID && icon === 'back' ? 'backAndroid' : icon} />
-      </FadeView>
+      android_ripple={{color: '#FFFFFF29', borderless: true, radius: BACK_CIRCLE / 2}}
+      style={({pressed}) => [styles.backHit, pressed && {opacity: 0.7}]}>
+      <FadeView style={[styles.back, styles.backPlain]}>{glyph}</FadeView>
     </Pressable>
   );
 }
@@ -603,22 +626,24 @@ export function PillButton({icon, label, onPress, testID}) {
 }
 
 // Back button + thin progress bar (+ an optional pill at the right).
+// Android: the circle of the back button is at BACK_LEFT_ANDROID on every screen. iOS: unchanged.
 export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID}) {
   const top = useTopBarTop();
+  const barLeft = IS_ANDROID ? BACK_LEFT_ANDROID : SIDE;
   const {width} = useWindowDimensions();
   // Paper: bar from x 80; iOS ends 80 from the right edge (W242 on 402), Android 16 (W316 on 412).
   // With the Scan QR pill the bar stops 36 before the pill (W176 on 402).
   const rightGap = right ? SIDE + 110 + 36 : IS_ANDROID ? 16 : 80;
   const barWidth = Math.max(40, width - 80 - rightGap);
   return (
-    <View style={[styles.topBar, {top}]} pointerEvents="box-none">
+    <View style={[styles.topBar, {top}, IS_ANDROID && {left: barLeft}]} pointerEvents="box-none">
       {onBack ? (
         <BackButton onPress={onBack} icon={backIcon} label={backLabel} testID={backTestID} />
       ) : (
-        <View style={{width: BACK_SIZE}} />
+        <View style={{width: IS_ANDROID ? BACK_CIRCLE : BACK_SIZE}} />
       )}
       {progress ? (
-        <FadeView style={{position: 'absolute', left: 80 - SIDE, width: barWidth}}>
+        <FadeView style={{position: 'absolute', left: 80 - barLeft, width: barWidth}}>
           <ProgressBar done={progress[0]} total={progress[1]} />
         </FadeView>
       ) : null}
@@ -1007,8 +1032,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // Android: the icon alone, centred in the 48 dp touch area.
-  backAndroid: {width: 48, height: 48},
+  // Android: the 48 dp touch target (margin -4 keeps the layout box at 40) around the 40 dp round circle.
+  backTouchAndroid: {width: 48, height: 48, margin: -4, alignItems: 'center', justifyContent: 'center'},
+  backAndroid: {width: BACK_CIRCLE, height: BACK_CIRCLE, borderRadius: BACK_CIRCLE / 2, backgroundColor: colors.fillBackButton, alignItems: 'center', justifyContent: 'center'},
   // iOS: the close button of a system sheet while the sheet closes.
   backPlain: {backgroundColor: colors.fillIconButton},
   sharedGlass: {position: 'absolute', left: SIDE, width: 44, height: 44},

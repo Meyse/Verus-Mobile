@@ -1,11 +1,11 @@
 // R03d Scan QR code: camera view, dim overlay with a 218 x 218 window, corner marks, close mark
 // and one hint line. A valid phrase or key goes on to the password step.
 import React, {useEffect, useRef, useState} from 'react';
-import {StyleSheet, Text, View, useWindowDimensions} from 'react-native';
+import {Platform, StyleSheet, Text, View, useWindowDimensions} from 'react-native';
 import {useIsFocused} from '@react-navigation/native';
 import {Camera, useCameraDevice, useCodeScanner} from 'react-native-vision-camera';
 import Svg, {Path} from 'react-native-svg';
-import {BackButton, FadeView, useTopBarTop} from '../../components/Layout';
+import {BACK_LEFT_ANDROID, BackButton, FadeView, useTopBarTop} from '../../components/Layout';
 import {classifyScannedText} from '../../logic/importValidation';
 import {ROUTES, nextRoute} from '../../logic/steps';
 import {colors, type} from '../../theme/tokens';
@@ -20,6 +20,8 @@ function Corner({style, rotate}) {
     </Svg>
   );
 }
+
+const IS_ANDROID = Platform.OS === 'android';
 
 export default function ScanQr({navigation}) {
   const ob = useOnboarding();
@@ -88,7 +90,7 @@ export default function ScanQr({navigation}) {
         {error ?? (device ? 'Hold the QR code inside the frame.' : 'No camera found on this device.')}
       </Text>
       </FadeView>
-      <View style={[styles.close, {top}]}>
+      <View style={[styles.close, IS_ANDROID ? styles.closeAndroid(top) : {top}]}>
         <BackButton onPress={() => navigation.goBack()} icon="close" label="Close" testID="scan-close" />
       </View>
     </View>
@@ -101,4 +103,6 @@ const styles = StyleSheet.create({
   corner: {position: 'absolute'},
   hint: {position: 'absolute', left: 36, right: 36, textAlign: 'center', color: colors.textSecondary},
   close: {position: 'absolute', left: 20},
+  // Android: a 48 dp high centred row at the top of every top row; the circle's left edge is BACK_LEFT_ANDROID.
+  closeAndroid: top => ({top, left: BACK_LEFT_ANDROID, height: 48, justifyContent: 'center'}),
 });

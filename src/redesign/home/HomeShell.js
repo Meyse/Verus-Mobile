@@ -101,13 +101,15 @@ const IOS_SHEET_OPTIONS = {
   contentStyle: {backgroundColor: colors.surfaceCard},
 };
 // Android: the Material 3 modal bottom sheet. The system draws the 28 top corners and the scrim;
-// a drag down, a tap outside and Back close it and run the same leave logic. It stops below the
-// top of the screen, so the screen behind stays in view. The screen draws the drag handle
-// (credentials/SheetScreen.js).
+// a drag down and Back close it and run the same leave logic. Detent 1.0 is the full
+// height below the status bar, as the Android photo picker: react-native-screens takes the system
+// top inset off the height it multiplies (sheetShouldOverflowTopInset stays false), so the sheet
+// never goes under the status bar, so no scrim strip is left above a tall sheet to tap: it closes with
+// the X, a drag down and Back. The screen draws the drag handle (credentials/SheetScreen.js).
 const ANDROID_SHEET_OPTIONS = {
   headerShown: false,
   presentation: 'formSheet',
-  sheetAllowedDetents: [0.93],
+  sheetAllowedDetents: [1.0],
   sheetCornerRadius: 28,
   contentStyle: {backgroundColor: FULL_SHEET_FILL},
 };
