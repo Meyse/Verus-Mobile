@@ -71,6 +71,9 @@ export function SheetStackView({sheets, style}) {
   // A sheet that left in this render; the effect below records it. Until then the stack stays.
   const removing = [...shown.current.keys()].some(id => !ids.has(id));
 
+  // Runs after each render on purpose. It cannot loop: it calls setLeaving only for a sheet that left,
+  // and it removes that sheet from `shown` first.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     const left = [];
     shown.current.forEach((sheet, id) => {
