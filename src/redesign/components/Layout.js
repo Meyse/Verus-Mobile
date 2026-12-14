@@ -562,10 +562,10 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
   }
   const glyph = <Icon name={IS_ANDROID && icon === 'back' ? 'backAndroid' : icon} />;
   if (IS_ANDROID) {
-    // The pressable is the 48 x 48 dp touch and TalkBack target. The 40 dp circle is drawn inside it;
-    // the -4 margins keep the circle on the content edge and the row at 40 dp. The round foreground
-    // ripple (radius 20) sits on the circle itself, so it shows over the fill. The circle is a
-    // Pressable with no accessibility of its own: it takes the taps on the circle, the outer one the ring.
+    // ONE pressable: the 48 x 48 dp touch and TalkBack target, the only clickable, focusable node.
+    // The 40 dp circle inside it is a plain View. The -4 margins keep the circle on the content edge
+    // and the row at 40 dp. The ripple is borderless with radius 20 and drawn as the foreground of the
+    // pressable, centred on the circle: round, over the fill, and never outside the circle.
     return (
       <Pressable
         onPress={onPress}
@@ -573,18 +573,9 @@ export function BackButton({onPress, icon = 'back', label = 'Back', testID = 're
         accessibilityRole="button"
         accessibilityLabel={label}
         testID={testID}
+        android_ripple={{...RIPPLE, borderless: true, radius: BACK_CIRCLE / 2}}
         style={styles.backTouchAndroid}>
-        <FadeView>
-          <Pressable
-            onPress={onPress}
-            onPressIn={Keyboard.dismiss}
-            accessible={false}
-            importantForAccessibility="no-hide-descendants"
-            android_ripple={{...RIPPLE, radius: BACK_CIRCLE / 2}}
-            style={[rippleClip, styles.backAndroid]}>
-            {glyph}
-          </Pressable>
-        </FadeView>
+        <FadeView style={styles.backAndroid}>{glyph}</FadeView>
       </Pressable>
     );
   }
