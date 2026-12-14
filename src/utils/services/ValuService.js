@@ -493,6 +493,15 @@ class ValuService {
     });
   }
 
+  // Access token for the native Sumsub SDK (identity check). Body { identityName?, isNew? },
+  // as for /start-sumsub-session. Reply data: { token, userId, levelName, network }; the token
+  // lives 600 s. The server picks the Sumsub environment from the network.
+  getSumsubSdkToken = async (payload) => {
+    return await ValuService.formatCall(() => {
+      return this.service.post(`${this.url}/sumsub-sdk-token`, payload);
+    });
+  }
+
   // Check if user is eligible for Proof of Personhood after completing KYC
   // Uses x-api-key header to identify user and check Paybis KYC status
   checkPopEligibility = async (payload) => {

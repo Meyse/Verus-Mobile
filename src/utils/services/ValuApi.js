@@ -41,6 +41,7 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
         getOnRampURL: async (payload) => this.getOnRampURL(payload),
         checkIdentityAvailable: async (payload) => this.checkIdentityAvailable(payload),
         startSumsubSession: async (payload) => this.startSumsubSession(payload),
+        getSumsubSdkToken: async (payload) => this.getSumsubSdkToken(payload),
         checkPopEligibility: async (payload) => this.checkPopEligibility(payload),
         claimSponsoredAttestation: async (payload) => this.claimSponsoredAttestation(payload),
     });
@@ -390,6 +391,10 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   startSumsubSession = async (payload) => {
     return await this.service.startSumsubSession(payload);
+  }
+
+  getSumsubSdkToken = async (payload) => {
+    return await this.service.getSumsubSdkToken(payload);
   }
 
   checkPopEligibility = async (payload) => {

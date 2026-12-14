@@ -1,0 +1,101 @@
+// Launches the native Sumsub Mobile SDK (identity check for Valu Proof of Personhood).
+// The access token comes from the Valu server (POST /sumsub-sdk-token); it lives 600 s and the
+// SDK asks for a new one through the token handler. Never log the token.
+import SNSMobileSDK from '@sumsub/react-native-mobilesdk-module';
+
+import {sumsubTheme} from './sumsubTheme';
+
+// What the caller gets when the SDK screens close
+export const SUMSUB_OUTCOME = Object.freeze({
+  APPROVED: 'approved',
+  PENDING: 'pending',
+  REJECTED: 'rejected',
+  INCOMPLETE: 'incomplete', // closed before the check was submitted
+  ERROR: 'error',
+});
+
+const DEFAULT_ERROR_MESSAGE = 'The identity check could not be completed. Please try again later.';
+
+// Maps the SDK launch result { success, status, errorType?, errorMsg? } to
+// { outcome, status, message? }.
+export const mapSumsubResult = result => {
+  const status = result?.status;
+
+  if (!result || status === 'Failed' || result.success === false) {
+    return {
+      outcome: SUMSUB_OUTCOME.ERROR,
+      status,
+      message: result?.errorMsg || result?.errorType || DEFAULT_ERROR_MESSAGE,
+    };
+  }
+
+  switch (status) {
+    case 'Approved':
+      return {outcome: SUMSUB_OUTCOME.APPROVED, status};
+    case 'Pending':
+      return {outcome: SUMSUB_OUTCOME.PENDING, status};
+    case 'TemporarilyDeclined':
+    case 'FinallyRejected':
+      return {outcome: SUMSUB_OUTCOME.REJECTED, status};
+    default:
+      // Ready, Initial, Incomplete: the user closed the screens before submitting
+      return {outcome: SUMSUB_OUTCOME.INCOMPLETE, status};
+  }
+};
+
+// True when the server has no /sumsub-sdk-token route yet: the caller then uses the web flow.
+export const isSumsubTokenRouteMissing = error => error?.status === 404;
+
+// Calls the token route and returns the token. Errors carry the HTTP status (ValuService).
+export const fetchSumsubToken = async (getSumsubSdkToken, payload) => {
+  const reply = await getSumsubSdkToken(payload);
+
+  if (reply?.success === false) {
+    throw new Error(reply.error || DEFAULT_ERROR_MESSAGE);
+  }
+
+  const token = reply?.data?.token;
+  if (!token) {
+    throw new Error('The Valu server did not return an identity check session. Please try again later.');
+  }
+  return token;
+};
+
+// Token handler for the SDK: asks the server again with the same payload.
+export const createTokenRefreshHandler = (getSumsubSdkToken, payload) => () =>
+  fetchSumsubToken(getSumsubSdkToken, payload);
+
+const sdkHandlers = {
+  onStatusChanged: event => {
+    if (__DEV__) {
+      console.log(`Sumsub SDK status: ${event?.prevStatus} -> ${event?.newStatus}`);
+    }
+  },
+  onEvent: event => {
+    if (__DEV__) {
+      console.log(`Sumsub SDK event: ${event?.eventType}`);
+    }
+  },
+};
+
+// Gets a token, opens the SDK screens and resolves when they close.
+// Throws when the token request fails (check isSumsubTokenRouteMissing for the web fallback).
+// Resolves to { outcome, status, message? } once the SDK screens close.
+export const launchSumsubSdk = async (getSumsubSdkToken, payload) => {
+  const token = await fetchSumsubToken(getSumsubSdkToken, payload);
+
+  let result;
+  try {
+    result = await SNSMobileSDK.init(token, createTokenRefreshHandler(getSumsubSdkToken, payload))
+      .withHandlers(sdkHandlers)
+      .withLocale('en')
+      .withTheme(sumsubTheme)
+      .build()
+      .launch();
+  } catch (error) {
+    // launch() rejects only when another SDK instance is open or the native call fails
+    return {outcome: SUMSUB_OUTCOME.ERROR, status: undefined, message: error?.message || DEFAULT_ERROR_MESSAGE};
+  }
+
+  return mapSumsubResult(result);
+};

@@ -40,6 +40,7 @@ import {
 } from '../../../../../utils/constants/services';
 import AnimatedActivityIndicator from "../../../../../components/AnimatedActivityIndicator";
 import ValuProvider from "../../../../../utils/services/ValuProvider";
+import { launchSumsubSdk, isSumsubTokenRouteMissing, SUMSUB_OUTCOME } from "../../../../../utils/sumsub/sumsubSdk";
 import { VALU_SERVICE_ID, ATTESTATION_SERVICE_ID } from "../../../../../utils/constants/services";
 import { VALU_SERVICE } from "../../../../../utils/constants/intervalConstants";
 import { setServiceLoading } from "../../../../../actions/actionCreators";
@@ -252,8 +253,37 @@ const ValuAttestation = (props) => {
         }
     }
 
-    // New function to continue with proof of personhood
+    // Continue with proof of personhood in the native Sumsub SDK screens. Falls back to the
+    // web flow below while the server has no /sumsub-sdk-token route (HTTP 404).
     const continueProofOfPersonhood = async (identityInfo) => {
+        try {
+            setLoading(true);
+            const sdkResult = await launchSumsubSdk(ValuProvider.getSumsubSdkToken, identityInfo ? {
+                identityName: identityInfo.identityName,
+                isNew: !identityInfo.isExisting
+            } : {});
+
+            await fetchData();
+            if (sdkResult.outcome === SUMSUB_OUTCOME.ERROR) {
+                createAlertDialog(
+                    'An error occurred while continuing with your proof of personhood. ' + sdkResult.message, "OK"
+                );
+            }
+        } catch (error) {
+            if (isSumsubTokenRouteMissing(error)) {
+                await continueProofOfPersonhoodOnWeb(identityInfo);
+                return;
+            }
+            console.error("Error continuing proof of personhood:", error?.message);
+            setLoading(false);
+            createAlertDialog(
+                'An error occurred while continuing with your proof of personhood. ' + error.message, "OK"
+            );
+        }
+    };
+
+    // Web flow: Sumsub page in the in-app browser (Android) or the system browser (iOS)
+    const continueProofOfPersonhoodOnWeb = async (identityInfo) => {
         try {
             setLoading(true);
 
