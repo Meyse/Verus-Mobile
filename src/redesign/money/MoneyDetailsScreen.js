@@ -8,7 +8,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {BACK_SIZE, TopBar, useTopBarTop} from '../components/Layout';
 import {formatCrypto} from '../logic/balances';
 import {colors, type} from '../theme/tokens';
-import {BalanceBlock, BarChart, CoinAvatar, MoneyIcon, RangeRow, chartWidth} from './parts';
+import {BalanceBlock, BarChart, useChartPoint, CoinAvatar, MoneyIcon, RangeRow, chartWidth} from './parts';
 import {fiatText, flatSeries, sampleSeries, scrubLabel} from './moneyLogic';
 import {useSampleChart} from './moneyPreview';
 import {useMoneyOverview} from './useMoneyData';
@@ -68,11 +68,11 @@ export default function MoneyDetailsScreen({navigation}) {
   const {assets, total, symbol, showBalance} = useMoneyOverview();
   const sample = useSampleChart();
   const [range, setRange] = useState('1D');
-  const [scrub, setScrub] = useState(null);
+  const point = useChartPoint(range, navigation);
   const series = sample && showBalance ? sampleSeries(range, total.toNumber()) : flatSeries();
 
   const amount = !showBalance ? '***' : scrub ? fiatText(symbol, scrub.value) : fiatText(symbol, total);
-  const onScrub = (i, value) => setScrub(i < 0 ? null : {label: scrubLabel(range, i), value});
+  const scrub = point.shown >= 0 && series.values ? {label: scrubLabel(range, point.shown), value: series.values[point.shown]} : null;
 
   return (
     <View style={styles.root} testID="money-details">
@@ -84,13 +84,16 @@ export default function MoneyDetailsScreen({navigation}) {
           paddingHorizontal: 20,
         }}
         showsVerticalScrollIndicator={false}
-        scrollEnabled={!scrub}>
-        <BalanceBlock label="Total Balance" amount={amount} scrubLabel={scrub?.label} testID="money-details-total" />
+        scrollEnabled={!point.dragging}>
+        <BalanceBlock label="Total Balance" amount={amount} scrubLabel={scrub?.label}
+                step={scrub ? point.step : undefined} testID="money-details-total" />
         <View style={styles.chart}>
           <BarChart
             series={series}
             width={chartWidth(width)}
-            onScrub={onScrub}
+            onScrub={point.onScrub}
+            pin={point.pin}
+            onPin={point.setPin}
             label="Balance over time"
             describe={(i, value) => `${scrubLabel(range, i)}, ${fiatText(symbol, value)}`}
             testID="money-details-chart"

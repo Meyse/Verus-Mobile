@@ -76,8 +76,9 @@ The Home scanner shows its hint and errors in an opaque top band (`surfaceCard`)
   `borderField`); it was out of this task's scope.
 
 - Rule 12, not met: Manage accounts reorders accounts by drag only; screen readers have "Move up" /
-  "Move down", but a sighted user who cannot drag has no button. The Money chart shows a value only
-  by touching the chart. Both need a visible control: a design decision.
+  "Move down", but a sighted user who cannot drag has no button. The Money chart showed a value only
+  by touching the chart (done on 2026-12-14: a tap pins a bar, two buttons step). The Manage accounts
+  buttons are done too (see "A way without a gesture").
 - Reduce Motion in Onboarding and Backup is read when a step opens: a change of the setting while a
   flow is open applies from the next step.
 
@@ -166,10 +167,9 @@ size and display size at maximum), most at risk first:
 | Account > Manage accounts: each account row | `accounts/ManageAccounts.js` | order changes only by a drag on the handle (screen readers: actions on the handle) | a "Move up" and a "Move down" button on each row, left of the drag handle: chevron icon with no fill, 44 x 44 pt on iOS, 48 x 48 dp on Android, round ripple on Android, dimmed press on iOS; screen reader names "Move Alice up" / "Move Alice down"; off (dimmed, state "dimmed") at the top and bottom row. The drag stays | 12, 4, 8 | A visible way that needs no drag |
 | Account > Manage accounts: each account row | `accounts/ManageAccounts.js`, `accounts/AccountUi.js` | rows on a fixed 60 high slot; the whole row was one screen reader element, so the handle inside it could not be reached on iOS | the step between rows is the highest measured row (at least 60 + 12, as before); the row's texts are one element and the buttons and handle are their own | 6, 8 | Rows grow with the system text size; each control is reachable |
 | Money > a coin; Money > details: the chart | `money/parts.js` BarChart, `CoinDetailScreen.js`, `MoneyDetailsScreen.js` | the value shows only while a finger drags on the chart; screen readers heard "Value over time" | screen readers: one adjustable element; its value sums up the range ("From Today 1:00 AM, $10.00, to Now, $12.40. Low ..., High ..."); swipe up / down moves point by point and reads each point. No visible change | 12 | A way that needs no drag (screen readers) |
+| Money > a coin; Money > details: the chart and the label row above it | `money/parts.js` BarChart, BalanceBlock, `useChartPoint`; `CoinDetailScreen.js`, `MoneyDetailsScreen.js` | the value shows only while a finger drags on the chart | a tap on the chart (no real movement) pins the bar: it keeps the selected colour, the label row shows its time and the amount its value. Two round buttons (30 circle, 48 touch area with `hitSlop`, fill `fillIconButton`, chevron icon, ripple on Android, dimmed press on iOS) go one bar back or forward: "Previous point" and "Next point"; "Previous" is dimmed and disabled on the first bar; "Next" on the newest bar clears the pin. A new range, a drag or leaving the screen also clears it. A pin does not lock the scroll. The time label has a minimum width; the row wraps at a large text size. Screen readers: the adjustable value reads the pinned bar | 12, 4, 8 | A way that needs no hold and no drag (sighted users) |
 
-Not built (needs a visible component, a design decision): a visible way to read one chart value
-without a drag for a sighted user (for example a tap that keeps the point selected, or arrow
-buttons under the chart).
+Done on 2026-12-14: a visible way to read one chart value without a drag (see the row above).
 
 ### iOS tab bar, selected tab (rule 3)
 
@@ -196,7 +196,7 @@ Account tab could use the SF Symbol `a.circle` / `a.circle.fill` pair. Done on 2
 - Android tab bar labels: up to 150 %, then they shrink to fit their tab.
 - Chart ranges wrap to a second line at a large text size.
 - iOS tab bar on iOS 15 to 18: done on 2026-12-14, the selected tab has a filled icon (see above). The same day Max asked for the filled icon on iOS 26 also: `iosTabIcon` no longer tests the iOS version; the Account symbol has no fill when not selected on every version.
-- Money chart: a visible way to read one value without a drag (sighted users) is not built.
+- Money chart: done on 2026-12-14, a tap pins a bar and two round buttons step one bar (see "A way without a gesture").
 
 ### Found by review (Codex, round 2)
 

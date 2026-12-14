@@ -60,6 +60,7 @@ same subject.
 | 2026-12-12 | iOS back button on a pushed screen (Max, option C): one round Liquid Glass back button for the whole stack, fixed in place, as in the iOS 26 navigation bar. The screens slide under it. It is glass in every frame in which it shows; it never moves with a screen and never shows as a plain circle. Replaces the rule "a plain circle while the card moves". See [Platform: iOS](#platform-ios). |
 | 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 % (later the same day `#404040A8`, readable on the gradient and the camera; see [Back button and close mark](#back-button-and-close-mark-material-3-icon-button)), and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
 | 2026-12-14 | iOS, every version: the selected tab has a filled icon (Max, 2026-12-14), so colour is not the only sign. First built for iOS 15 to 18 only; Max asked for it on iOS 26 (Liquid Glass) also, the same day. Android is unchanged. See [Tab bar](#tab-bar). |
+| 2026-12-14 | Money chart: a tap pins a bar; two round buttons step one bar (Max's idea round, accessibility rule 12). |
 
 ### Artboards
 
@@ -826,6 +827,23 @@ Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
   the label (left 109, top 156).
 - Do: keep the amount on one line (`white-space: pre`).
 - Do not: add a currency code or a change percentage; the designs have none.
+
+### Money chart (bar chart and label row)
+
+- 24 bars. A drag shows the bar under the finger (its time label and value in the label row of the
+  balance block); on release the value goes away.
+- A tap (press and release with no real movement) pins the bar under the finger. It keeps the
+  selected colour; the label row shows its time label and the amount shows its value. A pin does
+  not lock the page scroll. A new range, a drag, "Next" on the newest bar, or leaving the screen
+  clears it.
+- While a bar is pinned the label row has a round button on each side of the time label: "Previous
+  point" and "Next point" (one bar back or forward). The circle is 30, fill `#FFFFFF1A` (as the
+  copy button), white chevron 16; the touch area is 48 (`hitSlop`). Press feedback is the platform
+  form (Material ripple on Android, dimmed circle on iOS). "Previous" on the first bar is dimmed
+  and disabled. The time label has a minimum width, so the buttons do not move. At a large text
+  size the row wraps.
+- The flat empty chart has no tap and no buttons. Screen readers keep the one adjustable element;
+  its value reads the pinned bar.
 
 ### Navigation bar (top)
 
