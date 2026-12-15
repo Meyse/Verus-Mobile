@@ -119,7 +119,7 @@ describe('Valu API v2 signer', () => {
     });
 
     expect((await service.getOnRampOptions({ a: 1 })).success).toBe(true);
-    expect(onCredentialsRejected).toHaveBeenCalledWith('VRSCTEST', 'AUTH_UPGRADE_REQUIRED');
+    expect(onCredentialsRejected).toHaveBeenCalledWith('VRSCTEST', 'AUTH_UPGRADE_REQUIRED', null);
     const nonce = c => header(c.headers.toJSON ? c.headers.toJSON() : c.headers, 'x-api-nonce');
     expect(nonce(calls[1])).not.toBe(nonce(calls[0]));
   });
@@ -138,7 +138,7 @@ describe('Valu API v2 signer', () => {
 
     expect((await service.getSumsubSdkToken({ identityName: 'x@' })).success).toBe(true);
     expect(onCredentialsRejected).toHaveBeenCalledTimes(1);
-    expect(onCredentialsRejected).toHaveBeenCalledWith('VRSCTEST', code);
+    expect(onCredentialsRejected).toHaveBeenCalledWith('VRSCTEST', code, null);
     expect(calls).toHaveLength(2);
   });
 

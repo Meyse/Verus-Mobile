@@ -112,3 +112,40 @@ it('the request signer sends nothing when its guard fails after the credentials 
   await expect(service.getAttestationPaymentStatus({request: 'r'}, {valuGuard: guard})).rejects.toMatchObject({code: 'SESSION_CHANGED'});
   expect(adapter).not.toHaveBeenCalled();
 });
+
+it('the request signer sends nothing when its guard fails while the request is signed', async () => {
+  const {randomBytes} = require('../../crypto/randomBytes');
+  let guardOk = true;
+  randomBytes.mockImplementationOnce(async length => {
+    guardOk = false; // locked or signed out while the nonce was made
+    return require('crypto').randomBytes(length);
+  });
+  const service = ValuService.build(() => ({network: 'VRSCTEST', evmNetwork: 'sepolia'}), {
+    getCredentials: jest.fn(async () => ({apiKey: 'k', apiSecret: 'a'.repeat(64)})),
+    onCredentialsRejected: jest.fn(async () => {}),
+  });
+  const adapter = jest.fn(async config => ({status: 200, data: {success: true}, headers: {}, config}));
+  service.service.defaults.adapter = adapter;
+  const guard = () => {
+    if (!guardOk) throw Object.assign(new Error('changed'), {code: 'SESSION_CHANGED'});
+  };
+  await expect(service.getAttestationPaymentStatus({request: 'r'}, {valuGuard: guard})).rejects.toMatchObject({code: 'SESSION_CHANGED'});
+  expect(randomBytes).toHaveBeenCalled();
+  expect(adapter).not.toHaveBeenCalled();
+});
+
+it('without a scope, a read keeps the profile and session active at entry', async () => {
+  const api = apiWith({challenge: () => openProfile('hashB')});
+  await expect(api.checkAttestationStatus()).rejects.toMatchObject({code: 'SESSION_CHANGED'});
+  expect(api.signWalletChallenge).not.toHaveBeenCalled();
+  expect(api.service.getAttestationPaymentStatus).not.toHaveBeenCalled();
+});
+
+it('without a scope, the read signs and sends with the scope of the active profile', async () => {
+  const api = apiWith();
+  await api.checkAttestationStatus();
+  expect(api.signWalletChallenge).toHaveBeenCalledWith('VRSCTEST', 'ch-1', 'Valu attestation session', {sessionScope: scopeA()});
+  const {valuGuard} = api.service.getAttestationPaymentStatus.mock.calls[0][1];
+  mockState.authentication.sessionEpoch = 2;
+  expect(() => valuGuard()).toThrow(expect.objectContaining({code: 'SESSION_CHANGED'}));
+});

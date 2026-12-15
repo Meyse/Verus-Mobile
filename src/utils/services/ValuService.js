@@ -118,9 +118,12 @@ class ValuService {
    * @param {import('axios').AxiosInstance} service
    * @param {() => {network: string, evmNetwork: string}} getNetworkContext
    * @param {{
-   *   getCredentials: (network: string) => Promise<{apiKey: string, apiSecret: string}>,
-   *   onCredentialsRejected: (network: string, code: string) => Promise<void>,
+   *   sessionScope?: () => object,
+   *   getCredentials: (network: string, sessionScope?: object) => Promise<{apiKey: string, apiSecret: string}>,
+   *   onCredentialsRejected: (network: string, code: string, sessionScope?: object) => Promise<void>,
    * }} auth
+   * sessionScope (optional): the profile and session active now. A request keeps the one it was
+   * first signed for through credential lookup, wallet login, recovery and the retry.
    */
   constructor(url, service, getNetworkContext = null, auth = null) {
     this.url = url;
@@ -189,11 +192,12 @@ class ValuService {
     if (this.auth == null) throw new Error("Valu API client has no credential provider");
 
     // valuGuard (optional, a request option): throws when the request must not go out any more
-    // (another profile became active). Checked before and after the credentials are read, so a
-    // request never goes out signed for another profile.
+    // (another profile became active). Checked before and after the credentials are read, and
+    // after signing, so a request never goes out signed for another profile or after a sign-out.
     config.valuGuard?.();
     const network = this.currentNetwork();
-    const { apiKey, apiSecret } = await this.auth.getCredentials(network);
+    const sessionScope = config.valuSessionScope ?? this.auth.sessionScope?.() ?? null;
+    const { apiKey, apiSecret } = await this.auth.getCredentials(network, sessionScope);
     config.valuGuard?.();
 
     // Serialise once, sign that string, and send the same string
@@ -207,7 +211,10 @@ class ValuService {
       ...this.networkHeaders(),
       ...await signValuRequest(config.method, this.fullUrl(config), bodyString, apiKey, apiSecret),
     };
+    // Signing waits for native random bytes: check once more right before the request leaves
+    config.valuGuard?.();
     config.valuNetwork = network;
+    config.valuSessionScope = sessionScope;
 
     return config;
   }
@@ -224,6 +231,7 @@ class ValuService {
 
     const network = config.valuNetwork || this.currentNetwork();
     let retry = false;
+    let login = false;
 
     if (response.status === 401) {
       switch (code) {
@@ -242,7 +250,7 @@ class ValuService {
         case VALU_AUTH_CODES.V2_REQUIRED:
         case VALU_AUTH_CODES.INVALID:
           // Stored credentials are stale or were never upgraded: run the wallet login again
-          await this.auth.onCredentialsRejected(network, code);
+          login = true;
           retry = true;
           break;
         default:
@@ -256,14 +264,19 @@ class ValuService {
     ].includes(code)) {
       // NETWORK_MISMATCH / NETWORK_UNBOUND / ACCOUNT_CHANGED: the stored key does not fit this
       // network or account; a fresh wallet login gets (and binds) credentials for this one
-      await this.auth.onCredentialsRejected(network, code);
+      login = true;
       retry = true;
     } else if (response.status === 410 && code === VALU_AUTH_CODES.LEGACY_AUTH_DISABLED) {
-      await this.auth.onCredentialsRejected(network, code);
+      login = true;
       retry = true;
     }
 
     if (!retry) return Promise.reject(error);
+
+    // A late reply: no login and no retry once the request's guard fails. The login is for the
+    // profile and session the request was signed for, never the one active now.
+    config.valuGuard?.();
+    if (login) await this.auth.onCredentialsRejected(network, code, config.valuSessionScope ?? null);
 
     // Re-runs the request interceptor: new timestamp, new nonce, current credentials
     return this.service.request({ ...config, valuRetried: true });

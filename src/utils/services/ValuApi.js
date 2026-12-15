@@ -18,6 +18,8 @@ const ATTESTATION_CHALLENGE_MARGIN_MS = 60 * 1000;
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
+const LOGIN_SCOPE_CHANGED = "The profile changed while signing in to Valu";
+
 export class ValuApi extends AccountBasedFintechApiTemplate {
   constructor() {
     super(VALU_SERVICE_ID, {
@@ -55,9 +57,13 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
   }
 
   buildService() {
+    // sessionScope: the profile and session the request was signed for (see ValuService.signConfig).
+    // Credential lookup and the login that recovers a rejected key stay with it.
     return ValuService.build(() => this.networkContext, {
-      getCredentials: (network) => this.getCredentials(network),
-      onCredentialsRejected: (network) => this.walletLogin(network, { replaceStored: true }),
+      sessionScope: () => this.currentSessionScope(),
+      getCredentials: (network, sessionScope) => this.getCredentials(network, sessionScope),
+      onCredentialsRejected: (network, code, sessionScope) =>
+        this.walletLogin(network, { replaceStored: true, sessionScope }),
     });
   }
 
@@ -93,8 +99,8 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
     };
   }
 
-  credentialKey(network) {
-    return `${this.activeAccount.accountHash}:${network}`;
+  credentialKey(network, accountHash = this.activeAccount.accountHash) {
+    return `${accountHash}:${network}`;
   }
 
   // The wallet's primary R-address on `network`: the address the Valu account is bound to
@@ -123,10 +129,10 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   // ── Credential store (Keychain / Android Keystore) ───────────────────────────
 
-  async readStoredCredentials(network) {
+  async readStoredCredentials(network, accountHash = this.activeAccount.accountHash) {
     try {
       const stored = await Keychain.getGenericPassword({
-        service: credentialService(this.activeAccount.accountHash, network),
+        service: credentialService(accountHash, network),
       });
       if (!stored || !stored.username || !stored.password) return null;
 
@@ -179,64 +185,82 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   // ── Auth service ─────────────────────────────────────────────────────────────
 
+  // The given sessionScope, else the profile and session active now. Throws when signed out, or
+  // (code SESSION_CHANGED) when the given scope is no longer the active one.
+  scopeForCall(sessionScope, message) {
+    const scope = sessionScope ?? this.currentSessionScope();
+    this.assertSessionScope(scope, message);
+    if (scope.accountHash == null) throw new Error("You must be signed in to use the Valu service");
+    return scope;
+  }
+
   // Credentials for `network`: memory, then secure storage, then a wallet login.
-  getCredentials = async (network = this.network) => {
-    const key = this.credentialKey(network);
+  // sessionScope (optional): the profile and session they are for; default the active ones.
+  // Never returns, or logs in for, another profile.
+  getCredentials = async (network = this.network, sessionScope = null) => {
+    const scope = this.scopeForCall(sessionScope, LOGIN_SCOPE_CHANGED);
+    const key = this.credentialKey(network, scope.accountHash);
     if (this.credentials[key]) return this.credentials[key];
 
-    const stored = await this.readStoredCredentials(network);
+    const stored = await this.readStoredCredentials(network, scope.accountHash);
+    this.assertSessionScope(scope, LOGIN_SCOPE_CHANGED);
     if (stored) {
       this.credentials[key] = stored;
       this.markAuthenticated(network);
       return stored;
     }
 
-    return await this.walletLogin(network);
+    return await this.walletLogin(network, { sessionScope: scope });
   };
 
   // Proves wallet ownership to the server and gets apiKey + apiSecret.
   // Only one login runs per profile and network; parallel callers share it.
-  walletLogin = async (network = this.network, { replaceStored = false } = {}) => {
-    const key = this.credentialKey(network);
+  // sessionScope (optional): the profile and session to log in for; default the active ones. The
+  // login stops (code SESSION_CHANGED) once another is active: nothing is signed, sent or stored
+  // for the wrong profile.
+  walletLogin = async (network = this.network, { replaceStored = false, sessionScope = null } = {}) => {
+    const scope = this.scopeForCall(sessionScope, LOGIN_SCOPE_CHANGED);
+    const key = this.credentialKey(network, scope.accountHash);
 
     if (this.loginsInFlight[key] == null) {
-      this.loginsInFlight[key] = (async () => {
+      const login = (async () => {
         if (replaceStored) {
           delete this.credentials[key];
           delete this.attestationChallenges[key];
         }
 
-        const accountHash = this.activeAccount.accountHash;
-        const credentials = await this.runWalletLogin(network);
+        const credentials = await this.runWalletLogin(network, scope);
 
-        // Another profile opened while the login ran: its result belongs to neither key for sure
-        // (the challenge may have been signed by the new profile). Keep nothing.
-        if (this.activeAccount.accountHash !== accountHash) {
-          throw new Error("The profile changed while signing in to Valu");
-        }
+        // Another profile or session opened while the login ran: keep nothing.
+        this.assertSessionScope(scope, LOGIN_SCOPE_CHANGED);
 
         this.credentials[key] = credentials;
-        await this.writeStoredCredentials(network, credentials, accountHash);
         this.markAuthenticated(network);
-        await this.removeLegacyLoginDetails();
+        await this.writeStoredCredentials(network, credentials, scope.accountHash);
+        if (this.inSessionScope(scope)) await this.removeLegacyLoginDetails();
 
         return credentials;
       })().finally(() => {
-        delete this.loginsInFlight[key];
+        if (this.loginsInFlight[key] === login) delete this.loginsInFlight[key];
       });
+      this.loginsInFlight[key] = login;
     }
 
     return await this.loginsInFlight[key];
   };
 
-  async runWalletLogin(network, attempt = 0) {
+  // sessionScope: the profile and session the login is for. Checked before the challenge is
+  // signed and before the signed challenge is sent.
+  async runWalletLogin(network, sessionScope, attempt = 0) {
     try {
       const challenge = await this.service.requestLoginChallenge(network);
       if (!challenge?.success || !challenge.challengeId) {
         throw new Error(challenge?.error || "Could not get a Valu login challenge");
       }
 
-      const request = await this.signWalletChallenge(network, challenge.challengeId);
+      this.assertSessionScope(sessionScope, LOGIN_SCOPE_CHANGED);
+      const request = await this.signWalletChallenge(network, challenge.challengeId, '', { sessionScope });
+      this.assertSessionScope(sessionScope, LOGIN_SCOPE_CHANGED);
       const res = await this.service.submitWalletLogin(network, request);
 
       if (!res?.success || !res.apiKey || !res.apiSecret) {
@@ -247,7 +271,7 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
     } catch (e) {
       // A used/expired challenge just needs a fresh one
       if (e?.code === VALU_AUTH_CODES.CHALLENGE_INVALID && attempt === 0) {
-        return await this.runWalletLogin(network, attempt + 1);
+        return await this.runWalletLogin(network, sessionScope, attempt + 1);
       }
       if (e?.code === VALU_AUTH_CODES.INVALID) {
         throw new Error("Valu could not verify your wallet signature. Check that your device clock is correct and try again.");
@@ -292,20 +316,28 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   // ── /attestation-status ─────────────────────────────────────────────────────
 
-  // sessionScope (optional): {sessionScoped: true, accountHash, sessionEpoch}, the profile and
-  // session a read began for (see sessionScopeOf). Throws an error with code SESSION_CHANGED when
-  // another profile or session is active now: a read never goes on for the profile that is active
-  // by then.
-  assertSessionScope(sessionScope) {
-    if (sessionScope == null) return;
+  // The profile and session active now, as a sessionScope
+  currentSessionScope() {
     const auth = Store.getState().authentication;
-    if (
+    return { sessionScoped: true, accountHash: auth.activeAccount?.accountHash ?? null, sessionEpoch: auth.sessionEpoch || 0 };
+  }
+
+  inSessionScope(sessionScope) {
+    if (sessionScope == null) return true;
+    const auth = Store.getState().authentication;
+    return (
       sessionScope.accountHash === (auth.activeAccount?.accountHash ?? null) &&
       sessionScope.sessionEpoch === (auth.sessionEpoch || 0)
-    ) {
-      return;
-    }
-    const error = new Error("The profile changed while reading the Valu attestation status");
+    );
+  }
+
+  // sessionScope (optional): {sessionScoped: true, accountHash, sessionEpoch}, the profile and
+  // session a read or login began for (see sessionScopeOf). Throws an error with code
+  // SESSION_CHANGED when another profile or session is active now: a read never goes on for the
+  // profile that is active by then.
+  assertSessionScope(sessionScope, message = "The profile changed while reading the Valu attestation status") {
+    if (this.inSessionScope(sessionScope)) return;
+    const error = new Error(message);
     error.code = 'SESSION_CHANGED';
     throw error;
   }
@@ -339,10 +371,11 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   // Signs a fresh attestation-status proof and fetches the status. Returns the reply and
   // the signed request (also accepted by /attestation-retry-new-payment).
-  // sessionScope (optional): the read stays with that profile and session through the challenge,
-  // the signature, the request and the retry; it throws (code SESSION_CHANGED) once another is
-  // active, and sends nothing more.
-  checkAttestationStatus = async ({ sessionScope = null } = {}) => {
+  // sessionScope (optional, default the profile and session active at entry): the read stays with
+  // that profile and session through the challenge, the signature, the request and the retry; it
+  // throws (code SESSION_CHANGED) once another is active, and sends nothing more.
+  checkAttestationStatus = async ({ sessionScope: givenScope = null } = {}) => {
+    const sessionScope = givenScope ?? this.currentSessionScope();
     const guard = () => this.assertSessionScope(sessionScope);
     const send = async (refresh) => {
       const challengeId = await this.getAttestationChallengeId({ refresh, sessionScope });
@@ -351,7 +384,7 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
         this.network,
         challengeId,
         "Valu attestation session",
-        sessionScope ? { sessionScope } : null
+        { sessionScope }
       );
       guard();
       const reply = await this.service.getAttestationPaymentStatus({ request }, { valuGuard: guard });
