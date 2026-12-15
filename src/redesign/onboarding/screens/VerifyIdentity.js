@@ -76,7 +76,8 @@ export default function VerifyIdentity({navigation}) {
     return () => sub.remove();
   }, []);
 
-  // An imported wallet can have a check already. A failed read keeps S0: Verify now still works.
+  // An imported wallet can have a check already: Verify waits for this read (Do it later does not).
+  // A failed read keeps S0: Verify now still works.
   useEffect(() => {
     check.reload();
     return check.cancelReads;
@@ -110,7 +111,12 @@ export default function VerifyIdentity({navigation}) {
         actions={
           view.check ? (
             <>
-              <ValuButton label={view.button} onPress={check.verify} loading={check.busy} testID="verify-now" />
+              <ValuButton
+                label={view.button}
+                onPress={check.verify}
+                loading={check.busy || !check.settled}
+                testID="verify-now"
+              />
               <TextLink label="Do it later" onPress={finish} testID="verify-later" />
             </>
           ) : (

@@ -138,6 +138,8 @@ export default function HomeScreen({navigation}) {
     useCallback(() => {
       let alive = true;
       if (accountHash) readIdentityDismissed(accountHash).then(d => alive && setIdentityHidden(d));
+      // A check run on another screen shows at once, also when the read below is skipped.
+      identity.applyKept();
       if (!identityDone) identity.reload({minGap: 30000});
       return () => {
         alive = false;

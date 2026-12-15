@@ -39,3 +39,26 @@ describe('Home card slot', () => {
     expect(identityCardFor({state: IDENTITY.APPROVED, loadError: true}).link).toEqual({label: 'Try again', action: 'read'});
   });
 });
+
+describe('identity memory per account (hashes come from profile names)', () => {
+  const {clearIdentityRecord, dismissIdentityCard, readIdentityDismissed, rememberOutcome, withOutcome} = require('../../state/identityState');
+
+  it('a removed account or a reused name starts clean: no kept SDK outcome, no hidden card', async () => {
+    rememberOutcome('h1', IDENTITY.NOT_STARTED, IDENTITY.APPROVED);
+    await dismissIdentityCard('h1', IDENTITY.REJECTED);
+    await dismissIdentityCard('h1', IDENTITY.NOT_STARTED);
+    expect(withOutcome('h1', IDENTITY.NOT_STARTED)).toBe(IDENTITY.APPROVED);
+    expect((await readIdentityDismissed('h1')).sort()).toEqual([IDENTITY.NOT_STARTED, IDENTITY.REJECTED].sort());
+
+    await clearIdentityRecord('h1');
+    expect(withOutcome('h1', IDENTITY.NOT_STARTED)).toBe(IDENTITY.NOT_STARTED);
+    expect(await readIdentityDismissed('h1')).toEqual([]);
+  });
+
+  it('the kept outcome ends once the server moves on', () => {
+    rememberOutcome('h2', IDENTITY.NOT_STARTED, IDENTITY.IN_REVIEW);
+    expect(withOutcome('h2', IDENTITY.NOT_STARTED)).toBe(IDENTITY.IN_REVIEW);
+    expect(withOutcome('h2', IDENTITY.RETRY)).toBe(IDENTITY.RETRY);
+    expect(withOutcome('h2', IDENTITY.NOT_STARTED)).toBe(IDENTITY.NOT_STARTED);
+  });
+});

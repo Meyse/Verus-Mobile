@@ -58,10 +58,12 @@ export const reasonText = code => REASON_TEXT[code] ?? REASON_TEXT.other;
 
 const IN_REVIEW_STATUSES = ['pending', 'prechecked', 'queued', 'awaitingService'];
 
-// GREEN: the proof needs a linked VerusID. linked null (the server could not read it) or no
-// identity field (older server): the old meaning of VALU_POL_READY, proof ready; the offer fetch
-// (Phase 3) then says if it is not.
-const approvedState = identity => (identity?.linked === false ? IDENTITY.APPROVED : IDENTITY.PROOF_READY);
+// GREEN: the proof needs a linked VerusID. With the new server fields only linked true is proof
+// ready (null: the server could not read it; S6 then, with no offer fetch). The old reply
+// (VALU_POL_READY, no identity field) keeps its old meaning, proof ready, unless it says
+// linked false.
+const approvedState = identity => (identity?.linked === true ? IDENTITY.PROOF_READY : IDENTITY.APPROVED);
+const legacyReadyState = identity => (identity?.linked === false ? IDENTITY.APPROVED : IDENTITY.PROOF_READY);
 
 // The state of a server reply `data`. Pure.
 export const identityStateOf = data => {
@@ -80,7 +82,7 @@ export const identityStateOf = data => {
   }
   switch (data?.status) {
     case VALU_POL_READY:
-      return approvedState(data.identity);
+      return legacyReadyState(data.identity);
     case VALU_POL_PENDING:
       return IDENTITY.IN_REVIEW;
     case VALU_POL_RETRY:

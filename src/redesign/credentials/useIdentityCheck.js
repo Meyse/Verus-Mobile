@@ -9,6 +9,10 @@ import ValuProvider from '../../utils/services/ValuProvider';
 import {SUMSUB_OUTCOME, isSumsubOffline, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
 import {useAfterDismiss} from '../components/useAfterDismiss';
 import {IDENTITY, loadIdentityStatus, stateAfterOutcome} from './proofOfPersonhoodStatus';
+import {rememberOutcome, resetIdentityHidden, withOutcome} from '../state/identityState';
+
+// Tests: a new app start.
+export const resetIdentityCheckMemory = resetIdentityHidden;
 
 // Fixed texts only: never an SDK or server message, a token or a URL.
 export const CHECK_ERRORS = Object.freeze({
@@ -17,22 +21,6 @@ export const CHECK_ERRORS = Object.freeze({
   // no purchase and no other way in the new UI.
   start: {title: 'The identity check could not start', body: 'Check your connection and try again.'},
 });
-
-// The SDK outcome of the last check on this phone, per account, until the server state moves on
-// from the state it had when the SDK closed: {[accountHash]: {server, state}}. In memory only.
-const outcomes = new Map();
-
-export const resetIdentityCheckMemory = () => outcomes.clear();
-
-const withOutcome = (accountHash, server) => {
-  const kept = outcomes.get(accountHash);
-  if (!kept) return server;
-  if (kept.server !== server) {
-    outcomes.delete(accountHash);
-    return server;
-  }
-  return kept.state;
-};
 
 // Spoken once when the state changes while the screen is open (no colour-only status: the title
 // says the state too).
@@ -77,67 +65,95 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     [canLaunch, navigation, sessionOf],
   );
 
+  // The last server status read ({state, reasonCode}), before the SDK outcome is put over it.
+  const raw = useRef(null);
   // Each read has a number; only the latest read changes the state (an older read that ends later
   // would bring back an old state).
   const readId = useRef(0);
+  // When the last read ended with an answer of this session. A read cancelled or failed does not
+  // count, so the next focus reads again.
   const lastRead = useRef(0);
-  // minGap: skip the read when the last one is newer than this (ms). Resolves to the state, or null.
+  const show = useCallback(
+    (account, fresh) => {
+      raw.current = fresh;
+      setStatus({reasonCode: fresh.reasonCode ?? null, state: withOutcome(account, fresh.state)});
+      setLoadError(false);
+      lastRead.current = Date.now();
+    },
+    [],
+  );
+  // minGap: skip the read when the last answer is newer than this (ms). Resolves to the shown state,
+  // or null.
   const reload = useCallback(
     async ({minGap = 0} = {}) => {
       if (minGap && Date.now() - lastRead.current < minGap) return null;
-      lastRead.current = Date.now();
       const id = ++readId.current;
       const session = sessionOf();
       const account = accountOf();
       try {
         const next = await loadIdentityStatus();
         if (!alive.current || id !== readId.current || sessionOf() !== session) return null;
-        const shown = {...next, state: withOutcome(account, next.state)};
-        setStatus(shown);
-        setLoadError(false);
-        return shown;
+        show(account, next);
+        return withOutcome(account, next.state);
       } catch (e) {
-        if (alive.current && id === readId.current) setLoadError(true);
+        if (alive.current && id === readId.current && sessionOf() === session) setLoadError(true);
         return null;
       }
     },
-    [accountOf, sessionOf],
+    [accountOf, sessionOf, show],
   );
   // A read in flight ends without changing the state (screen leaves focus).
   const cancelReads = useCallback(() => {
     readId.current += 1;
   }, []);
+  // The SDK outcome kept for this account (another screen ran the check) over the last read, with
+  // no new read.
+  const applyKept = useCallback(() => {
+    if (!raw.current) return;
+    const account = accountOf();
+    const fresh = raw.current;
+    setStatus(s => ({reasonCode: s?.reasonCode ?? fresh.reasonCode ?? null, state: withOutcome(account, fresh.state)}));
+  }, [accountOf]);
 
   const showError = useCallback(error => {
     setSheet(error);
     setSheetOpen(true);
   }, []);
 
-  // Opens the SDK screens. Resolves to the new state, or null when the check did not open.
   // A second tap before the button shows busy does not open a second check.
   const busyRef = useRef(false);
   const setBusyBoth = useCallback(value => {
     busyRef.current = value;
     setBusy(value);
   }, []);
+  // Opens the SDK screens. Resolves to the new state, or null when the check did not open.
   const verify = useCallback(async () => {
     if (busyRef.current) return null;
     setBusyBoth(true);
     const session = sessionOf();
     const account = accountOf();
-    const before = status?.state ?? IDENTITY.NOT_STARTED;
+    const before = raw.current?.state ?? IDENTITY.NOT_STARTED;
+    // Also the SDK's later token refreshes: never a token of another account or session.
+    const getToken = async payload => {
+      if (sessionOf() !== session) throw new Error('session changed');
+      const reply = await ValuProvider.getSumsubSdkToken(payload);
+      if (sessionOf() !== session) throw new Error('session changed');
+      return reply;
+    };
     let result;
     try {
       // The user left (back, "Do it later") while the token loads: the SDK screens do not open.
-      result = await launchSumsubSdk(ValuProvider.getSumsubSdkToken, {}, {shouldLaunch: () => stillHere(session)});
+      result = await launchSumsubSdk(getToken, {}, {shouldLaunch: () => stillHere(session)});
     } catch (error) {
       if (!alive.current) return null;
       setBusyBoth(false);
-      showError(isSumsubOffline(error) ? CHECK_ERRORS.offline : CHECK_ERRORS.start);
+      // The user went on meanwhile: no sheet over the next screen.
+      if (stillHere(session)) showError(isSumsubOffline(error) ? CHECK_ERRORS.offline : CHECK_ERRORS.start);
       return null;
     }
     if (!alive.current) return null;
-    if (sessionOf() !== session) {
+    // Left before the SDK opened (or another session): nothing happened, nothing is recorded.
+    if (!stillHere(session)) {
       setBusyBoth(false);
       return null;
     }
@@ -147,11 +163,16 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
       showError({title: CHECK_ERRORS.start.title, body: result.message || CHECK_ERRORS.start.body});
       return null;
     }
-    // Read the server again now the SDK screens are closed; the SDK outcome counts until the
-    // server state moves on.
-    let server = before;
+    // Keep the SDK outcome at once (a screen left during the read below must not lose it). It
+    // counts until the server state moves on.
+    const first = stateAfterOutcome(before, result);
+    rememberOutcome(account, before, first);
+    readId.current += 1;
+    setStatus(s => ({reasonCode: s?.reasonCode ?? null, state: first}));
+    // Then read the server again now the SDK screens are closed.
+    let fresh = null;
     try {
-      server = (await loadIdentityStatus()).state;
+      fresh = await loadIdentityStatus();
     } catch (e) {
       // Offline after the check: the SDK outcome shows.
     }
@@ -160,14 +181,16 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
       setBusyBoth(false);
       return null;
     }
-    const state = stateAfterOutcome(server, result);
-    if (state !== server && account) outcomes.set(account, {server, state});
-    readId.current += 1;
-    lastRead.current = Date.now();
-    setStatus(s => ({reasonCode: s?.reasonCode ?? null, state}));
+    let state = first;
+    if (fresh) {
+      state = stateAfterOutcome(fresh.state, result);
+      rememberOutcome(account, fresh.state, state);
+      readId.current += 1;
+      show(account, fresh);
+    }
     setBusyBoth(false);
     return state;
-  }, [accountOf, sessionOf, setBusyBoth, showError, status, stillHere]);
+  }, [accountOf, sessionOf, setBusyBoth, show, showError, stillHere]);
 
   // The screen reader hears a new state once.
   const spoken = useRef(null);
@@ -202,5 +225,7 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     testID: 'identity-error-sheet',
   };
 
-  return {status, state, loadError, busy, reload, cancelReads, verify, sheetProps};
+  // settled: the first read ended (an answer or an error).
+  const settled = status != null || loadError;
+  return {status, state, loadError, settled, busy, reload, cancelReads, applyKept, verify, sheetProps};
 }

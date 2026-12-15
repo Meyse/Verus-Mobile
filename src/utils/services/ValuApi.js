@@ -139,9 +139,10 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
     }
   }
 
-  async writeStoredCredentials(network, { apiKey, apiSecret, accountId }) {
+  // accountHash: the profile the login ran for (never the one that is active by the time it ends)
+  async writeStoredCredentials(network, { apiKey, apiSecret, accountId }, accountHash = this.activeAccount.accountHash) {
     await Keychain.setGenericPassword(apiKey, JSON.stringify({ apiSecret, accountId }), {
-      service: credentialService(this.activeAccount.accountHash, network),
+      service: credentialService(accountHash, network),
       accessible: Keychain.ACCESSIBLE.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
     });
   }
@@ -204,10 +205,17 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
           delete this.attestationChallenges[key];
         }
 
+        const accountHash = this.activeAccount.accountHash;
         const credentials = await this.runWalletLogin(network);
 
+        // Another profile opened while the login ran: its result belongs to neither key for sure
+        // (the challenge may have been signed by the new profile). Keep nothing.
+        if (this.activeAccount.accountHash !== accountHash) {
+          throw new Error("The profile changed while signing in to Valu");
+        }
+
         this.credentials[key] = credentials;
-        await this.writeStoredCredentials(network, credentials);
+        await this.writeStoredCredentials(network, credentials, accountHash);
         this.markAuthenticated(network);
         await this.removeLegacyLoginDetails();
 

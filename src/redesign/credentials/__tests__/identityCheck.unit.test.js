@@ -95,6 +95,8 @@ describe('identity check state (C.4)', () => {
     const green = review('completed', 'GREEN');
     expect(identityStateOf({status: 'VALU_POL_READY', review: green, identity: {linked: false, provisioning: 'committed'}})).toBe(IDENTITY.APPROVED);
     expect(identityStateOf({status: 'VALU_POL_READY', review: green, identity: {linked: true, provisioning: 'registered'}})).toBe(IDENTITY.PROOF_READY);
+    // linked null: the server could not read it: approved, not proof ready.
+    expect(identityStateOf({status: 'VALU_POL_PENDING', review: green, identity: {linked: null, provisioning: null}})).toBe(IDENTITY.APPROVED);
     // VerusID states of the old flow: the check can start.
     ['VALU_POL_IDENTITY_PROVISIONED_PENDING', 'VALU_POL_IDENTITY_PROVISIONED', 'VALU_POL_IDENTITY_CONFIRMED'].forEach(status =>
       expect(identityStateOf({status, review: null})).toBe(IDENTITY.NOT_STARTED),
@@ -228,5 +230,53 @@ describe('Identity check screen', () => {
     mockState.authentication.activeAccount.accountHash = 'a1';
     await act(async () => tree.unmount());
     expect(shouldLaunch()).toBe(false);
+  });
+
+  it('keeps the SDK outcome even when the screen closes during the read after the SDK', async () => {
+    reply({review: null});
+    await open();
+    let answer;
+    mockLaunch.mockResolvedValue({outcome: 'pending', status: 'Pending'});
+    mockStatus.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+    act(() => {
+      mockStep.actions.props.onPress();
+    });
+    await act(async () => {});
+    await act(async () => tree.unmount());
+    await act(async () => answer({reply: {success: true, data: {review: null}}}));
+    await open();
+    expect(mockStep.title).toBe('Identity check in review');
+  });
+
+  it('uses the reason of the read after the SDK, not an older one', async () => {
+    reply({review: review('completed', 'RED', 'RETRY', 'selfie')});
+    await open();
+    expect(mockStep.body).toBe('Your face did not match your document.');
+    mockLaunch.mockResolvedValue({outcome: 'rejected', status: 'TemporarilyDeclined'});
+    reply({review: review('completed', 'RED', 'RETRY', 'document_quality')});
+    await press();
+    expect(mockStep.body).toBe('The photo of your document was not clear.');
+  });
+
+  it('a token for the SDK (also a later refresh) only for the account and session that started it', async () => {
+    const ValuProvider = require('../../../utils/services/ValuProvider');
+    ValuProvider.getSumsubSdkToken.mockResolvedValue({success: true, data: {token: 't'}});
+    reply({review: null});
+    await open();
+    let getToken;
+    mockLaunch.mockImplementation(async get => {
+      getToken = get;
+      return {outcome: 'incomplete'};
+    });
+    await press();
+    await expect(getToken({})).resolves.toEqual({success: true, data: {token: 't'}});
+    mockState.authentication.sessionEpoch = 2;
+    await expect(getToken({})).rejects.toThrow();
+    mockState.authentication.sessionEpoch = 1;
+    ValuProvider.getSumsubSdkToken.mockImplementation(async () => {
+      mockState.authentication.activeAccount.accountHash = 'a2';
+      return {success: true, data: {token: 'other'}};
+    });
+    await expect(getToken({})).rejects.toThrow();
   });
 });

@@ -177,6 +177,52 @@ describe('Verify your identity step', () => {
     expect(sheet('ready-sheet').visible).toBe(true);
   });
 
+  it('Do it later while the token loads: a failed token opens no sheet, a late token records nothing', async () => {
+    await openStep();
+    let fail;
+    mockLaunch.mockImplementationOnce(() => new Promise((resolve, reject) => (fail = reject)));
+    act(() => {
+      primary().props.onPress();
+    });
+    await act(async () => later().props.onPress());
+    await act(async () => fail(new Error('Payment not received')));
+    expect(sheet('identity-error-sheet').visible).toBe(false);
+    expect(sheet('ready-sheet').visible).toBe(true);
+    // The token came after "Do it later": launchSumsubSdk skips the SDK and says incomplete.
+    let done;
+    mockLaunch.mockImplementationOnce(() => new Promise(resolve => (done = resolve)));
+    act(() => {
+      primary().props.onPress();
+    });
+    await act(async () => done({outcome: 'incomplete'}));
+    expect(mockStep.body).toBe('Check your ID document and your face. It is free and takes a few minutes.');
+  });
+
+  it('Verify waits for the first status read; Do it later does not', async () => {
+    let answer;
+    mockStatus.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+    await openStep();
+    expect(primary().props.loading).toBe(true);
+    await act(async () => later().props.onPress());
+    expect(sheet('ready-sheet').visible).toBe(true);
+    await act(async () => answer({reply: {success: true, data: {review: null}}}));
+    expect(primary().props.loading).toBe(false);
+  });
+
+  it('Android back does nothing on the step (it is the only route; the wallet is made)', async () => {
+    const {BackHandler} = require('react-native');
+    const handlers = [];
+    const spy = jest.spyOn(BackHandler, 'addEventListener').mockImplementation((name, fn) => {
+      handlers.push(fn);
+      return {remove: () => {}};
+    });
+    await openStep();
+    expect(handlers.length).toBeGreaterThan(0);
+    expect(handlers.every(fn => fn() === true)).toBe(true);
+    expect(mockHold).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
   it('S2: submitted, the step says so and goes on at once (no wait for the review)', async () => {
     await openStep();
     mockLaunch.mockResolvedValue({outcome: 'pending', status: 'Pending'});
