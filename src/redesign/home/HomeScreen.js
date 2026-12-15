@@ -42,6 +42,7 @@ import {IDENTITY} from '../credentials/proofOfPersonhoodStatus';
 import {homeSlotFor, identityRowFor} from '../credentials/identityRow';
 import PassFan from '../credentials/PassFan';
 import IdentityRow from './IdentityRow';
+import {useIdentityPreview} from '../credentials/identityPreview';
 import {dismissIdentityCard, readIdentityDismissed} from '../state/identityState';
 
 const IS_ANDROID = Platform.OS === 'android';
@@ -206,13 +207,21 @@ export default function HomeScreen({navigation}) {
   };
 
   const backupCard = prompt === 'card' && !fundsSheet;
-  const identityRow = identity.status ? identityRowFor({...identity.status, loadError: identity.loadError}) : null;
-  const slot = homeSlotFor({backupCard, identity: identityRow, hidden: identityHidden});
+  // Debug builds: a state chosen in Settings (device QA) instead of the real one.
+  const preview = useIdentityPreview();
+  const identityShown = preview ?? (identity.status ? {...identity.status, loadError: identity.loadError} : null);
+  const identityRow = identityShown ? identityRowFor(identityShown) : null;
+  const identityError = !!identityShown?.loadError;
+  const slot = homeSlotFor({backupCard, identity: identityRow, hidden: preview ? [] : identityHidden});
   // The identity sheet follows the state while it is open, and keeps its last text while it closes
   // (the row may go meanwhile, S8).
   const identityOpen = identitySheet && slot === 'identity';
+  // The row went (S8, hidden) while its sheet was open: the sheet stays closed when a row comes back.
+  useEffect(() => {
+    if (identitySheet && slot !== 'identity') setIdentitySheet(false);
+  }, [identitySheet, slot]);
   const shownRow = useRef(null);
-  if (identityOpen) shownRow.current = {row: identityRow, loadError: identity.loadError};
+  if (identityOpen) shownRow.current = {row: identityRow, loadError: identityError};
   const identityNext = useAfterDismiss();
   const [reading, setReading] = useState(false);
   const onIdentityAction = action => {
@@ -304,7 +313,7 @@ export default function HomeScreen({navigation}) {
           />
         ) : null}
         {slot === 'identity' ? (
-          <IdentityRow row={identityRow} loadError={identity.loadError} onPress={() => setIdentitySheet(true)} />
+          <IdentityRow row={identityRow} loadError={identityError} onPress={() => setIdentitySheet(true)} />
         ) : null}
         {showWelcome ? (
           <View style={styles.card} testID="home-welcome">

@@ -66,6 +66,7 @@ same subject.
 | 2026-12-14 | iOS, every version: the selected tab has a filled icon (Max, 2026-12-14), so colour is not the only sign. First built for iOS 15 to 18 only; Max asked for it on iOS 26 (Liquid Glass) also, the same day. Android is unchanged. See [Tab bar](#tab-bar). |
 | 2026-12-14 | Money chart: a tap pins a bar; two round buttons step one bar (Max's idea round, accessibility rule 12). |
 | 2026-12-15 | "Your ID" header and profile rows with placeholders (Max): the Profile tab top follows the Figma "Your ID" frame (Screens V4): a 124 photo in a 140 ring with the 4 px blue-to-green gradient stroke, the 28 blue Valu badge at the lower right, then the profile icon (40, emoji on a colour circle), the name (20 semibold) and a chevron, which open "Select profile", then the Valu ID (14). It replaces the letter tile and the gradient pill. "Select profile" and "Manage profiles" rows show the photo (40), the Valu ID as the second line and the icon (32) on the right; "Select profile" keeps the check on the open profile. Until the onboarding gives real ones, the photo is a grey dithered figure of a woman (clearly a placeholder; `scripts/placeholder-face.py`), the Valu ID is made from the profile name ("Profile QA" → `profile_qa.valu@`; a real Valu ID wins), and the icon and colour are picked from five by the profile key. |
+| 2026-12-15 | Identity check, design A3 (approved by Max): on Home one row in the card slot (the Activity row form, the pass-card fan as its 40 px tile); one tap opens the system sheet with the fan, the title, the text and at most two buttons (one white, the other quiet; no blue). The pass-card graphic is "8 Gradient line art": three outline cards in a fan with the blue-to-green stroke of the "Your ID" ring, a dashed HumanPass before the pass exists, a decorative badge per state. The onboarding intro shows the fan large with the "Fan out" entry motion (`credentials/passFanMotion.js`, one place for its values). The app signs in to Valu for the check only after the user pressed Verify now for that profile. See [Identity check row and pass cards](#identity-check-row-and-pass-cards). |
 
 ### Artboards
 
@@ -812,6 +813,27 @@ Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
 - Section header above the list: 24 px icon, gap 8, label 16 / 19 / 600 white
   ("Activity" at top 510, row at top 542, so 8 px below the header).
 - Seen on: 11 Home. Only one row exists. Row-to-row spacing is not defined.
+
+### Identity check row and pass cards
+
+- Home row: the [List row](#list-row-activity-row) form in its own card (fill
+  `--color-fill-subtle`, radius 24) in the Home card slot, one thing at a
+  time (the backup card first). 40 px tile (`#3D3D3D`, radius 12) with the
+  pass-card fan, title 16 / 19 / 600, one status line 13 / 16, chevron. One
+  screen reader element: title and status line, hint "Opens details".
+  (`src/redesign/home/IdentityRow.js`, texts in
+  `src/redesign/credentials/identityRow.js`.)
+- Sheet: the [Sheet](#sheet-and-alert) with the fan (150 wide) in place of
+  the 48 icon, title, text, then Verify now / Continue (white) with "Not
+  now" (quiet), or one white "Try again", or no button (the app reads the
+  status by itself).
+- Pass-card fan (`src/redesign/credentials/PassFan.js`): three outline
+  cards (viewBox 150 × 112, each 118.4 × 74, radius 5.4; back cards at
+  −9° and 8°), stroke `#51A4FD` → `#21CBFF` → `#45FC7E` (1.8 px, the
+  HumanPass 2.4 px). Before the pass exists the HumanPass is dashed. Badge:
+  S1 arrow, S2/S3/S6 clock, S4/S5/S9 "!", S7 check; decorative only.
+  Sizes: row tile 36, sheet 150, onboarding intro 300 (less on a narrow
+  phone).
 
 ### Asset row
 
