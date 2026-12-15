@@ -36,7 +36,7 @@ export const IMPORT_PATH = [
 ];
 
 // Next route after `current`. The Face ID step is skipped when the device has no biometry.
-// add: Add account inside the app (A2): no password and no Face ID step, the name step leads to
+// add: Add profile inside the app (A2): no password and no Face ID step, the name step leads to
 // Creating.
 export const nextRoute = (path, current, {biometry = true, add = false} = {}) => {
   if (add && current === ROUTES.name) return ROUTES.creating;
@@ -51,7 +51,7 @@ export const nextRoute = (path, current, {biometry = true, add = false} = {}) =>
 };
 
 // Team step list (Paper round 8) on the step screens: steps done above, the current one, steps next.
-// Create: Name your account, Create password, Use Face ID. Import: Import wallet, Name your account,
+// Create: Name your profile, Create password, Use Face ID. Import: Import wallet, Name your profile,
 // Create password, Use Face ID. The
 // first screen of each import lane (phrase, key, NFC chip password) is the Import wallet step. The
 // Face ID step is left out when the phone has no biometry (as in nextRoute). `bioName` is the name
@@ -59,7 +59,7 @@ export const nextRoute = (path, current, {biometry = true, add = false} = {}) =>
 export const stepListFor = (path, route = ROUTES.faceId, {biometry = true, bioName = 'Face ID', add = false} = {}) => {
   const steps = [
     ...(path === 'import' ? [{route: ROUTES.importPhrase, name: 'Import wallet'}] : []),
-    {route: ROUTES.name, name: 'Name your account'},
+    {route: ROUTES.name, name: 'Name your profile'},
     ...(add ? [] : [{route: ROUTES.password, name: 'Create password'}]),
     ...(biometry && !add ? [{route: ROUTES.faceId, name: `Use ${bioName}`}] : []),
   ];

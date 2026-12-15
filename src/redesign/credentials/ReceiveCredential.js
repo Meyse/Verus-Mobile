@@ -27,10 +27,10 @@ const PROBLEM_TEXT = {
   [OFFER_PROBLEM.badSignature]: 'The issuer signature is not valid. Do not accept this credential.',
   [OFFER_PROBLEM.unverified]: 'The wallet could not check the issuer signature. Check your connection and try again.',
   [OFFER_PROBLEM.wrongRecipient]: 'This credential was made for a different ID than the request names.',
-  [OFFER_PROBLEM.notMine]: 'This credential is for an ID that is not in this account.',
+  [OFFER_PROBLEM.notMine]: 'This credential is for an ID that is not in this profile.',
   [OFFER_PROBLEM.expired]: 'This credential has expired.',
   [OFFER_PROBLEM.badExpiry]: 'The expiry date of this credential cannot be read. Do not accept it.',
-  [OFFER_PROBLEM.wrongNetwork]: 'This credential is for another network than this request and account.',
+  [OFFER_PROBLEM.wrongNetwork]: 'This credential is for another network than this request and profile.',
   [OFFER_PROBLEM.badPacketSignature]: 'The signature on this request is not valid. Do not accept this credential.',
   insecure: 'This request downloads the credential without encryption (http). The wallet allows that only on testnet.',
   download: 'The wallet could not download the credential. Check your connection and try again.',
@@ -249,7 +249,7 @@ export default function ReceiveCredential({navigation, route}) {
       ) : null}
       {refused ? (
         <View style={styles.refusal} accessibilityLiveRegion="polite" testID="receive-refusal">
-          <Text style={[type.titleSmall, styles.refusalTitle]}>{PROBLEM_TITLE[state.problem] ?? 'Not accepted'}</Text>
+          <Text style={[type.titleSmall, styles.refusalTitle]} accessibilityRole="header">{PROBLEM_TITLE[state.problem] ?? 'Not accepted'}</Text>
           <Text style={[type.body, styles.refusalText]}>{PROBLEM_TEXT[state.problem]}</Text>
           {state.reason ? <Text style={[type.caption, styles.refusalText]}>{state.reason}</Text> : null}
         </View>

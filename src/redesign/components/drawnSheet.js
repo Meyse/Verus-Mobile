@@ -139,8 +139,9 @@ export function DrawnSheet({open, free, onBack, onScrim, onDragClose, onGone, fi
       {open ? (
         <GestureHandlerRootView style={StyleSheet.absoluteFill}>
           <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(180)} style={[StyleSheet.absoluteFill, styles.scrim]}>
-            {/* Hidden from accessibility: the handle or a sheet button is the one "Close". */}
-            <Pressable style={StyleSheet.absoluteFill} onPress={onScrim} accessible={false} importantForAccessibility="no-hide-descendants" testID="sheet-scrim" />
+            {/* Hidden from accessibility: the handle or a sheet button is the one "Close". Not
+                focusable either (a Pressable is focusable by default on Android). */}
+            <Pressable style={StyleSheet.absoluteFill} onPress={onScrim} accessible={false} focusable={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden testID="sheet-scrim" />
           </Animated.View>
           <Animated.View
             entering={SlideInDown.duration(320)}

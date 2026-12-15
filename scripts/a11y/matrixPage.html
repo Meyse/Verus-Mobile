@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accessibility matrix</title>
+<meta name="claude:search" content="An accessibility scorecard for a mobile wallet app. Each screen is a row and each of twelve WCAG-based rules is a column, for iOS and for Android. Cells show the level reached (AAA, AA, A), a failure or a missing check; a tap on a cell lists the measured values and hand-check records behind it. Like a compliance matrix or audit grid.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--grey:light-dark(#6b6b6b,#a3a3a3);--line:light-dark(#d9d9d9,#2e2e2e);
+--top:light-dark(#111,#f2f2f2);--onTop:light-dark(#fff,#0e0e0e);--floor:light-dark(#e3e3e3,#333);--red:light-dark(#d1002a,#ff4d5e);--onRed:light-dark(#fff,#0e0e0e);
+--soft:light-dark(#f4f4f4,#1a1a1a);--sel:light-dark(#fff0f2,#2a1015)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;font-stretch:112%;font-weight:800;margin:0 0 16px;max-width:22ch}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;font-stretch:112%;font-weight:800;margin:0 0 12px}
+p{margin:0 0 12px;max-width:68ch}
+.meta{color:var(--grey);font-size:14px}
+header{border-top:8px solid var(--ink)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:24px;margin-top:28px}
+.fig b{display:block;font-size:clamp(40px,6vw,64px);line-height:1;font-stretch:112%;font-weight:800}
+.fig b.bad{color:var(--red)}
+.fig span{display:block;color:var(--grey);font-size:15px;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--ink);border-radius:999px;padding:3px;gap:3px;margin:8px 0 20px}
+.seg input{position:absolute;opacity:0;pointer-events:none}
+.seg label{min-height:44px;min-width:96px;display:flex;align-items:center;justify-content:center;padding:0 18px;border-radius:999px;cursor:pointer;font-weight:600}
+.seg input:checked+label{background:var(--ink);color:var(--bg)}
+.seg input:focus-visible+label{outline:3px solid var(--red);outline-offset:2px}
+.scroll{overflow-x:auto}
+table.m{border-collapse:separate;border-spacing:3px;font-size:14px}
+.m th{font-weight:600;text-align:left;vertical-align:bottom}
+.m thead th{font-size:13px;line-height:1.2;padding:0 2px 6px;min-width:58px;max-width:80px}
+.m thead th small{display:block;color:var(--grey);font-weight:400}
+.m th[scope=row]{position:sticky;left:0;background:var(--bg);padding:0 10px 0 0;min-width:190px;max-width:240px;font-weight:500;line-height:1.25}
+.m tr.area th{padding-top:16px;font-weight:800;font-size:15px}
+.m td{padding:0}
+.c{width:100%;min-width:58px;height:40px;border:0;border-radius:6px;font:inherit;font-weight:700;font-size:13px;cursor:pointer;position:relative;color:var(--ink);background:var(--soft)}
+.c.top{background:var(--top);color:var(--onTop)}
+.c.floor{background:var(--floor)}
+.c.fail{background:var(--red);color:var(--onRed)}
+.c.unchecked{background:repeating-linear-gradient(135deg,var(--soft) 0 5px,transparent 5px 10px);color:var(--grey);font-weight:400;box-shadow:inset 0 0 0 1px var(--line)}
+.c.na{background:transparent;color:var(--grey);font-weight:400}
+.c.open::after{content:"";position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 0 1.5px var(--onTop)}
+.c:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.c[aria-pressed=true]{outline:3px solid var(--red);outline-offset:1px}
+.m tfoot th,.m tfoot td{font-size:13px;color:var(--grey);text-align:center;padding-top:8px}
+.m tfoot th{text-align:left}
+.m tfoot b{display:block;color:var(--ink);font-size:16px}
+.legend{display:flex;flex-wrap:wrap;gap:10px 22px;margin:18px 0 0;padding:0;list-style:none;font-size:14px}
+.legend li{display:flex;align-items:center;gap:8px}
+.legend .c{width:46px;min-width:46px;height:28px;cursor:default}
+#detail{margin-top:24px;border:1px solid var(--ink);border-radius:12px;padding:20px;background:var(--sel)}
+#detail h3{margin:0 0 4px;font-size:20px;line-height:1.2}
+#detail ul{margin:12px 0 0;padding:0 0 0 18px}
+#detail li{margin:0 0 8px}
+#detail code,.how code{font-size:13px;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:4px;padding:1px 6px;margin-right:6px;background:var(--floor)}
+.tag.fail{background:var(--red);color:var(--onRed)}.tag.top{background:var(--top);color:var(--onTop)}
+.bars{display:grid;gap:10px;margin-top:8px}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr) 9em;gap:12px;align-items:center;font-size:15px}
+.bar .t{height:22px;background:var(--soft);border-radius:4px;position:relative;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
+.bar .t i{position:absolute;inset:0 auto 0 0;background:var(--ink)}
+.bar .t s{position:absolute;inset:0 auto 0 0;background:repeating-linear-gradient(135deg,var(--grey) 0 2px,transparent 2px 6px);opacity:.5;text-decoration:none}
+.bar em{font-style:normal;color:var(--grey);font-size:14px}
+.how{columns:2 320px;column-gap:40px}
+.how p{break-inside:avoid}
+.alt{background:var(--soft)}
+@media(max-width:600px){.bar{grid-template-columns:minmax(0,1fr) 7em}.bar .t{grid-column:1/-1;grid-row:2}.m th[scope=row]{min-width:140px}}
+@media(prefers-reduced-motion:no-preference){.c{transition:outline-color .15s}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+  <h1 id="title">Accessibility matrix</h1>
+  <p id="lede"></p>
+  <p class="meta" id="made"></p>
+  <div class="figs" id="figs"></div>
+</div></header>
+
+<section class="band" aria-labelledby="mh"><div class="wrap">
+  <h2 id="mh">Screens by rule</h2>
+  <p>Each cell shows the level that the screen reaches on the rule. Select a cell to see the values and checks behind it.</p>
+  <div class="seg" role="radiogroup" aria-label="Platform">
+    <input type="radio" name="pf" id="pf-ios" value="ios" checked><label for="pf-ios">iOS</label>
+    <input type="radio" name="pf" id="pf-android" value="android"><label for="pf-android">Android</label>
+  </div>
+  <div class="scroll"><table class="m" id="matrix"></table></div>
+  <ul class="legend" id="legend"></ul>
+  <div id="detail" hidden tabindex="-1" aria-live="polite"></div>
+</div></section>
+
+<section class="band alt" aria-labelledby="rh"><div class="wrap">
+  <h2 id="rh">Per rule</h2>
+  <p>Black: checked cells at the rule's top level. Hatched: checked cells below it. Empty: not checked.</p>
+  <div class="bars" id="bars"></div>
+</div></section>
+
+<section class="band" aria-labelledby="hh"><div class="wrap">
+  <h2 id="hh">How the score works</h2>
+  <div class="how">
+    <p><b>Floor.</b> A cell fails when it is below the gate: AA for most rules, A where WCAG has no AA level. The floor holds when no cell fails. <code>corepack pnpm a11y</code> fails the build on the tool rules.</p>
+    <p><b>Top level.</b> Each rule has the highest level that WCAG gives it: AAA for text contrast (7:1), touch area, line height and Reduce Motion; AA or A for the rules with no AAA criterion. Rule 5 is a project rule (body text 16 or more). The "at top level" figure counts checked cells only.</p>
+    <p><b>Tool cells.</b> Text and icon contrast come from the pair table <code>src/redesign/theme/contrastPairs.js</code>. A screen with no pair in that table shows "not checked". Touch area, text size, system text size, line height and names come from the static check and the lint of each screen's files. A screen with no finding reaches the top level.</p>
+    <p><b>Hand cells.</b> Rules 3, 9, 10, 11 and 12 need a person. Their records are in <code>docs/accessibility/hand-checks.json</code>, with the method (code, simulator, emulator, device) and the source. Rules 6 and 8 need both: a red dot means the tool part passes and the hand check is open.</p>
+    <p><b>Shared parts.</b> The first row holds the tokens and shared components. A finding there applies to every screen that uses that part, so read it with each row.</p>
+    <p><b>Fully checked.</b> A cell is fully checked when every part of its rule has a result. To raise the figure, add hand-check records after a QA round, or pairs to the contrast table, then run <code>corepack pnpm a11y:matrix</code>.</p>
+  </div>
+  <p class="meta" id="unmapped"></p>
+</div></section>
+
+<script type="application/json" id="data">__DATA__</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const R = D.rules;
+const label = (c, r) => ({fail: 'Fail', top: r.top, floor: r.floor, unchecked: '—', na: 'n/a'}[c.state]);
+const word = {fail: 'below the floor', top: 'top level', floor: 'floor, below the top level', unchecked: 'not checked', na: 'does not apply'};
+let pf = 'ios';
+let sel = null;
+
+function figs() {
+  const i = D.platforms.ios.total, a = D.platforms.android.total;
+  const fails = i.fails + a.fails;
+  document.getElementById('title').textContent = fails
+    ? `${fails} ${fails === 1 ? 'cell is' : 'cells are'} below the floor`
+    : 'Every checked cell meets the floor';
+  document.getElementById('lede').textContent =
+    `${i.coverage} % of the iOS matrix and ${a.coverage} % of the Android matrix have a full check. The rest is the work still to do: mostly hand checks on a device.`;
+  document.getElementById('made').textContent = `Made ${D.made} from commit ${D.commit || 'unknown'} by corepack pnpm a11y:matrix.`;
+  const f = (n, t, bad) => `<div class="fig"><b class="${bad ? 'bad' : ''}">${n}</b><span>${t}</span></div>`;
+  document.getElementById('figs').innerHTML =
+    f(fails, 'cells below the floor (iOS and Android)', fails > 0) +
+    f(`${D.platforms.ios.rules[0].target} %`, `of screens with text contrast at AAA, 7:1 (${D.platforms.ios.rules[0].top} of ${D.platforms.ios.rules[0].checked} measured, iOS)`) +
+    f(`${Math.round((i.target + a.target) / 2)} %`, 'of checked cells at their rule\'s top level, all rules (most static rules pass by default)') +
+    f(`${Math.round((i.coverage + a.coverage) / 2)} %`, `of cells fully checked (${i.complete + a.complete} of ${i.applicable + a.applicable})`);
+}
+
+function matrix() {
+  const P = D.platforms[pf];
+  let h = '<thead><tr><th scope="col">Screen</th>' +
+    R.map((r) => `<th scope="col" title="${esc(r.sc)}">${r.no}. ${esc(r.name)}<small>top ${esc(r.top)}</small></th>`).join('') + '</tr></thead><tbody>';
+  let area = '';
+  P.rows.forEach((row, ri) => {
+    const s = D.screens[ri];
+    if (s.area !== area) { area = s.area; h += `<tr class="area"><th scope="rowgroup" colspan="${R.length + 1}">${esc(area)}</th></tr>`; }
+    h += `<tr><th scope="row">${esc(s.name)}</th>` + row.cells.map((c, ci) => {
+      const r = R[ci];
+      const name = `${s.name}, rule ${r.no} ${r.name}: ${label(c, r)}, ${word[c.state]}${c.open ? ', hand check open' : ''}`;
+      const on = sel && sel[0] === ri && sel[1] === ci;
+      return `<td><button type="button" class="c ${c.state}${c.open ? ' open' : ''}" data-r="${ri}" data-c="${ci}" aria-pressed="${on}" aria-label="${esc(name)}">${esc(label(c, r))}</button></td>`;
+    }).join('') + '</tr>';
+  });
+  h += '</tbody><tfoot><tr><th scope="row">At top level<br>Fully checked</th>' +
+    P.rules.map((s) => `<td><b>${s.checked ? s.target + ' %' : '—'}</b>${s.coverage} %</td>`).join('') + '</tr></tfoot>';
+  document.getElementById('matrix').innerHTML = h;
+}
+
+function legend() {
+  const L = [['top', 'AAA', 'Top level of the rule'], ['floor', 'AA', 'Meets the floor, below the top'], ['fail', 'Fail', 'Below the floor'],
+    ['top open', 'AA', 'Tool passes, hand check open'], ['unchecked', '—', 'Not checked'], ['na', 'n/a', 'Does not apply']];
+  document.getElementById('legend').innerHTML = L.map(([k, t, d]) => `<li><span class="c ${k}" aria-hidden="true" style="display:inline-flex;align-items:center;justify-content:center">${t}</span>${d}</li>`).join('');
+}
+
+function bars() {
+  const P = D.platforms[pf];
+  document.getElementById('bars').innerHTML = R.map((r, i) => {
+    const s = P.rules[i];
+    const top = s.applicable ? (s.top / s.applicable) * 100 : 0;
+    const low = s.applicable ? ((s.checked - s.top) / s.applicable) * 100 : 0;
+    return `<div class="bar"><span>${r.no}. ${esc(r.name)}</span><span class="t" role="img" aria-label="${s.top} of ${s.applicable} at top level, ${s.checked - s.top} below it, ${s.applicable - s.checked} not checked"><i style="width:${top}%"></i><s style="left:${top}%;width:${low}%"></s></span><em>${s.top} top · ${s.applicable - s.checked} not checked</em></div>`;
+  }).join('');
+}
+
+function detail() {
+  const box = document.getElementById('detail');
+  if (!sel) { box.hidden = true; return; }
+  const [ri, ci] = sel;
+  const c = D.platforms[pf].rows[ri].cells[ci], r = R[ci], s = D.screens[ri];
+  const tag = (st) => `<span class="tag ${st}">${esc({fail: 'Fail', top: r.top, floor: r.floor}[st] || 'note')}</span>`;
+  const items = c.items.map((x) => `<li>${x.state ? tag(x.state) : '<span class="tag">exception</span>'}${esc(x.text)} <code>${esc(x.ref)}</code></li>`);
+  const checks = c.checks.map((h) => `<li><span class="tag ${h.result === 'fail' ? 'fail' : h.result === 'pass' ? 'top' : ''}">${esc(h.result)}</span>Hand check (${esc(h.method)}${h.date ? ', ' + esc(h.date) : ''}, ${esc(h.platform)}): ${esc(h.note)} <code>${esc(h.source)}</code></li>`);
+  let why = '';
+  if (c.state === 'unchecked') why = r.no <= 2 ? 'The contrast table has no pair for this screen.' : 'No hand-check record for this screen and platform.';
+  else if (c.open) why = 'The tool part passes. A person must still check it on a device.';
+  else if (r.tool && !c.items.length && !c.checks.length) why = 'The tool found nothing below the top level in this screen\'s files.';
+  box.innerHTML = `<h3>${esc(s.name)}: rule ${r.no}, ${esc(r.name)}</h3><p class="meta">${pf === 'ios' ? 'iOS' : 'Android'} · WCAG ${esc(r.sc)} · ${esc(label(c, r))}, ${esc(word[c.state])}</p>${why ? `<p>${esc(why)}</p>` : ''}${items.length || checks.length ? `<ul>${[...items, ...checks].join('')}</ul>` : ''}`;
+  box.hidden = false;
+}
+
+document.getElementById('matrix').addEventListener('click', (e) => {
+  const b = e.target.closest('button.c');
+  if (!b) return;
+  const next = [+b.dataset.r, +b.dataset.c];
+  sel = sel && sel[0] === next[0] && sel[1] === next[1] ? null : next;
+  for (const x of document.querySelectorAll('#matrix button.c')) x.setAttribute('aria-pressed', String(!!sel && +x.dataset.r === sel[0] && +x.dataset.c === sel[1]));
+  detail();
+});
+for (const x of document.querySelectorAll('input[name=pf]')) x.addEventListener('change', () => { pf = x.value; matrix(); bars(); detail(); });
+
+figs(); legend(); matrix(); bars();
+document.getElementById('unmapped').textContent = D.unmapped.length ? `Not in scripts/a11y/screens.js yet (counted under Shared parts): ${D.unmapped.join(', ')}.` : '';
+}
+</script>
+</body>
+</html>

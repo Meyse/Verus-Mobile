@@ -2,7 +2,7 @@
 // onboarding Create password (Create 03) and the cloud backup password (Backup iCloud 05).
 import React, {useState} from 'react';
 import {Platform, Pressable, StyleSheet, View} from 'react-native';
-import {Text, TextInput} from './Text';
+import {FIELD_LABEL, Text, TextInput} from './Text';
 import {useRevealOnFocus} from './Layout';
 import Icon from './Icon';
 import {colors, type} from '../theme/tokens';
@@ -50,7 +50,7 @@ export function PasswordField({label, value, onChangeText, error, inputRef, onSu
   const border = error ? colors.error : focused ? colors.accent : colors.text;
   return (
     <View style={styles.group}>
-      <Text style={[type.bodyStrong, styles.label]}>{label}</Text>
+      <Text {...FIELD_LABEL} style={[type.bodyStrong, styles.label]}>{label}</Text>
       <View style={[styles.field, {borderColor: border}]}>
         <TextInput
           ref={inputRef}

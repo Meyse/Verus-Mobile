@@ -1,4 +1,4 @@
-// Rule 12 (.claude/skills/accessibility/SKILL.md): Manage accounts changes the order without a drag,
+// Rule 12 (.claude/skills/accessibility/SKILL.md): Manage profiles changes the order without a drag,
 // with a visible "Move up" / "Move down" button on each row in the reorder state ("Reorder" in the
 // top bar, out with "Done"). The drag and the handle's screen reader actions stay in both states.
 import React from 'react';
@@ -89,4 +89,29 @@ it('stores the new order after "Move down" and after "Move up"', async () => {
   expect(setAccountOrder).toHaveBeenLastCalledWith(['h-Bob', 'h-Alice', 'h-Carol']);
   await act(async () => button(root, 'Move Carol up').props.onPress());
   expect(setAccountOrder).toHaveBeenLastCalledWith(['h-Bob', 'h-Carol', 'h-Alice']);
+});
+
+it('announces the new place of the row after a move', async () => {
+  const {AccessibilityInfo} = require('react-native');
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  const root = render();
+  reorder(root);
+  await act(async () => button(root, 'Move Alice down').props.onPress());
+  expect(announce).toHaveBeenLastCalledWith('Alice moved to position 2 of 3');
+  announce.mockRestore();
+});
+
+it('announces that the order was not saved when the save fails', async () => {
+  const {AccessibilityInfo} = require('react-native');
+  const {setAccountOrder} = require('../../../utils/asyncStore/authDataStorage');
+  const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => {});
+  setAccountOrder.mockImplementationOnce(async () => {
+    throw new Error('disk');
+  });
+  const root = render();
+  reorder(root);
+  await act(async () => button(root, 'Move Alice down').props.onPress());
+  expect(announce).toHaveBeenLastCalledWith('The order was not saved. Try again.');
+  expect(announce).not.toHaveBeenCalledWith('Alice moved to position 2 of 3');
+  announce.mockRestore();
 });

@@ -26,7 +26,8 @@ export const WordSlot = forwardRef(function WordSlot(
     <Pressable
       onPress={() => ref?.current?.focus()}
       style={[styles.slot, styles.field, focused && styles.focused, error && styles.error]}
-      accessible={false}>
+      accessible={false}
+      focusable={false}>
       <Number n={index + 1} />
       <TextInput
         ref={ref}
