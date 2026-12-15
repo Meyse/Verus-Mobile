@@ -188,8 +188,13 @@ class ValuService {
   async signConfig(config) {
     if (this.auth == null) throw new Error("Valu API client has no credential provider");
 
+    // valuGuard (optional, a request option): throws when the request must not go out any more
+    // (another profile became active). Checked before and after the credentials are read, so a
+    // request never goes out signed for another profile.
+    config.valuGuard?.();
     const network = this.currentNetwork();
     const { apiKey, apiSecret } = await this.auth.getCredentials(network);
+    config.valuGuard?.();
 
     // Serialise once, sign that string, and send the same string
     const bodyString = serializeBody(config.method, config.data);
@@ -269,6 +274,8 @@ class ValuService {
       const { data } = await call();
       return data;
     } catch (error) {
+      // A request stopped by its valuGuard (profile changed) keeps its code: it was never sent.
+      if (error?.code === 'SESSION_CHANGED' && error.response == null) throw error;
       throw toValuError(error);
     }
   };
@@ -298,9 +305,10 @@ class ValuService {
   };
 
   // Challenge for /attestation-status, tied to the api key, reusable for 10 minutes
-  getAuthChallenge = async (purpose) => {
+  // options: request options (valuGuard, see signConfig).
+  getAuthChallenge = async (purpose, options = undefined) => {
     return await ValuService.formatCall(() => {
-      return this.service.post(`${this.url}/auth/challenge`, { purpose });
+      return this.service.post(`${this.url}/auth/challenge`, { purpose }, options);
     });
   };
 
@@ -323,10 +331,11 @@ class ValuService {
     });
   };
 
-  getAttestationPaymentStatus = async (signedRequest) => {
+  // options: request options (valuGuard, see signConfig).
+  getAttestationPaymentStatus = async (signedRequest, options = undefined) => {
     
     return await ValuService.formatCall(() => {
-      return this.service.post(`${this.url}/attestation-status`,signedRequest);
+      return this.service.post(`${this.url}/attestation-status`,signedRequest, options);
     });
   };
 

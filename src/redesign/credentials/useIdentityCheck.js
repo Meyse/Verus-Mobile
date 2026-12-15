@@ -62,6 +62,12 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     const auth = store.getState().authentication;
     return `${auth.signedIn ? 1 : 0}:${auth.activeAccount?.accountHash}:${auth.sessionEpoch || 0}`;
   }, [store]);
+  // The same, for the Valu status read: the read stays with this profile and session through the
+  // challenge, the signature, the request and the retry (ValuApi.checkAttestationStatus).
+  const scopeOf = useCallback(() => {
+    const auth = store.getState().authentication;
+    return {sessionScoped: true, accountHash: auth.activeAccount?.accountHash ?? null, sessionEpoch: auth.sessionEpoch || 0};
+  }, [store]);
   const stillHere = useCallback(
     session =>
       alive.current && navigation?.isFocused?.() !== false && canLaunch?.() !== false && sessionOf() === session,
@@ -92,10 +98,11 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
       if (minGap && Date.now() - lastRead.current < minGap) return null;
       const id = ++readId.current;
       const session = sessionOf();
+      const scope = scopeOf();
       const account = accountOf();
       try {
         const remote = await mayReadIdentityStatus(account);
-        const next = remote ? await loadIdentityStatus() : await loadLocalIdentityStatus();
+        const next = remote ? await loadIdentityStatus({sessionScope: scope}) : await loadLocalIdentityStatus();
         if (!alive.current || id !== readId.current || sessionOf() !== session) return null;
         show(account, next);
         return withOutcome(account, next.state);
@@ -104,7 +111,7 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
         return null;
       }
     },
-    [accountOf, sessionOf, show],
+    [accountOf, scopeOf, sessionOf, show],
   );
   // A read in flight ends without changing the state (screen leaves focus).
   const cancelReads = useCallback(() => {
@@ -135,6 +142,7 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     if (busyRef.current) return null;
     setBusyBoth(true);
     const session = sessionOf();
+    const scope = scopeOf();
     const account = accountOf();
     const before = raw.current?.state ?? IDENTITY.NOT_STARTED;
     // From now on Home and onboarding may sign in to Valu for this profile.
@@ -178,7 +186,7 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     // Then read the server again now the SDK screens are closed.
     let fresh = null;
     try {
-      fresh = await loadIdentityStatus();
+      fresh = await loadIdentityStatus({sessionScope: scope});
     } catch (e) {
       // Offline after the check: the SDK outcome shows.
     }
@@ -196,7 +204,7 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     }
     setBusyBoth(false);
     return state;
-  }, [accountOf, sessionOf, setBusyBoth, show, showError, stillHere]);
+  }, [accountOf, scopeOf, sessionOf, setBusyBoth, show, showError, stillHere]);
 
   // The screen reader hears a new state once.
   const spoken = useRef(null);

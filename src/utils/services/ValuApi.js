@@ -106,7 +106,8 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   // Signs a LoginConsentProvisioningRequest with the wallet's R-address key.
   // Returns the request as base64, the format the Valu API expects.
-  async signWalletChallenge(network, challengeId, name = '') {
+  // requestContext (optional): {sessionScope} binds the key read to that profile and session.
+  async signWalletChallenge(network, challengeId, name = '', requestContext = null) {
     const provisionRequest = new primitives.LoginConsentProvisioningRequest({
       signing_address: this.getWalletRAddress(network),
       challenge: new primitives.LoginConsentProvisioningChallenge({
@@ -116,7 +117,7 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
       }),
     });
 
-    const signed = await signIdProvisioningRequest({ id: network }, provisionRequest);
+    const signed = await signIdProvisioningRequest({ id: network }, provisionRequest, requestContext);
     return signed.toBuffer().toString('base64');
   }
 
@@ -291,8 +292,27 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   // ── /attestation-status ─────────────────────────────────────────────────────
 
+  // sessionScope (optional): {sessionScoped: true, accountHash, sessionEpoch}, the profile and
+  // session a read began for (see sessionScopeOf). Throws an error with code SESSION_CHANGED when
+  // another profile or session is active now: a read never goes on for the profile that is active
+  // by then.
+  assertSessionScope(sessionScope) {
+    if (sessionScope == null) return;
+    const auth = Store.getState().authentication;
+    if (
+      sessionScope.accountHash === (auth.activeAccount?.accountHash ?? null) &&
+      sessionScope.sessionEpoch === (auth.sessionEpoch || 0)
+    ) {
+      return;
+    }
+    const error = new Error("The profile changed while reading the Valu attestation status");
+    error.code = 'SESSION_CHANGED';
+    throw error;
+  }
+
   // A server challenge for /attestation-status, reused until shortly before it expires
-  getAttestationChallengeId = async ({ refresh = false } = {}) => {
+  getAttestationChallengeId = async ({ refresh = false, sessionScope = null } = {}) => {
+    this.assertSessionScope(sessionScope);
     const key = this.credentialKey(this.network);
     const cached = this.attestationChallenges[key];
 
@@ -300,7 +320,12 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
       return cached.challengeId;
     }
 
-    const res = await this.service.getAuthChallenge('attestation-status');
+    const res = await this.service.getAuthChallenge('attestation-status', {
+      valuGuard: () => this.assertSessionScope(sessionScope),
+    });
+    // The challenge belongs to the api key of the profile it was asked for: never kept or used
+    // for another.
+    this.assertSessionScope(sessionScope);
     if (!res?.success || !res.challengeId) {
       throw new Error(res?.error || "Could not get a Valu attestation challenge");
     }
@@ -314,11 +339,23 @@ export class ValuApi extends AccountBasedFintechApiTemplate {
 
   // Signs a fresh attestation-status proof and fetches the status. Returns the reply and
   // the signed request (also accepted by /attestation-retry-new-payment).
-  checkAttestationStatus = async () => {
+  // sessionScope (optional): the read stays with that profile and session through the challenge,
+  // the signature, the request and the retry; it throws (code SESSION_CHANGED) once another is
+  // active, and sends nothing more.
+  checkAttestationStatus = async ({ sessionScope = null } = {}) => {
+    const guard = () => this.assertSessionScope(sessionScope);
     const send = async (refresh) => {
-      const challengeId = await this.getAttestationChallengeId({ refresh });
-      const request = await this.signWalletChallenge(this.network, challengeId, "Valu attestation session");
-      const reply = await this.service.getAttestationPaymentStatus({ request });
+      const challengeId = await this.getAttestationChallengeId({ refresh, sessionScope });
+      guard();
+      const request = await this.signWalletChallenge(
+        this.network,
+        challengeId,
+        "Valu attestation session",
+        sessionScope ? { sessionScope } : null
+      );
+      guard();
+      const reply = await this.service.getAttestationPaymentStatus({ request }, { valuGuard: guard });
+      guard();
       return { reply, request };
     };
 

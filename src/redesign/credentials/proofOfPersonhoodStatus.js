@@ -131,11 +131,13 @@ export async function loadLocalIdentityStatus() {
 }
 
 // Resolves to {state, reasonCode}. Throws when the server cannot be read; the error text is
-// never shown.
-export async function loadIdentityStatus() {
+// never shown. sessionScope (optional, {sessionScoped, accountHash, sessionEpoch}): the profile and
+// session the read is for; the read stops (throws) once another one is active, and sends nothing
+// for it.
+export async function loadIdentityStatus({sessionScope = null} = {}) {
   if (await hasProof()) return {state: IDENTITY.DONE, reasonCode: null};
 
-  const {reply} = await ValuProvider.checkAttestationStatus();
+  const {reply} = await ValuProvider.checkAttestationStatus({sessionScope});
   if (!reply || reply.success === false) throw new Error('status');
 
   const state = identityStateOf(reply.data);
