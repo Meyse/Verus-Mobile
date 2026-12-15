@@ -3,8 +3,11 @@
 // redux data and refresh calls as the old Home. Activity shows how this wallet was made.
 // Backup (Paper p-5-0): the first funds open a sheet one time; after "Later" a card stays on top
 // of Home until the backup is done. Neither blocks the wallet.
+// Identity check (plan C.4, option A): the same card slot, one card at a time, the backup card
+// first. The status is read when Home gets focus and when the app comes back to the front (no
+// timer).
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Image, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
+import {AppState, Image, Platform, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {useFocusEffect} from '@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
@@ -17,7 +20,7 @@ import {USD} from '../../utils/constants/currencies';
 import {extractLedgerData} from '../../utils/ledger/extractLedgerData';
 import GlassSurface from '../components/GlassSurface';
 import Icon from '../components/Icon';
-import ValuButton from '../components/ValuButton';
+import ValuButton, {TextLink} from '../components/ValuButton';
 import Sheet, {BackdropSourceContext} from '../components/Sheet';
 import {formatCrypto, formatFiat, rateFor, summarizeBalances} from '../logic/balances';
 import {assetPresentation} from '../logic/assetPresentation';
@@ -33,6 +36,10 @@ import {HEX_BACKGROUND} from './homeArt';
 import {HomeRequests, useCredentialActivity} from '../credentials/HomeRequests';
 import {useOpenRequests} from '../credentials/credentialRequests';
 import {RIPPLE_ICON} from '../components/press';
+import {useIdentityCheck} from '../credentials/useIdentityCheck';
+import {IDENTITY} from '../credentials/proofOfPersonhoodStatus';
+import {homeCardFor, identityCardFor} from '../credentials/identityCard';
+import {dismissIdentityCard, readIdentityDismissed} from '../state/identityState';
 
 const IS_ANDROID = Platform.OS === 'android';
 // false: Home shows no balance and no currency list (Max, 2026-11-26: not in the demo video). The
@@ -61,11 +68,12 @@ const ACTIVITY_COPY = {
 };
 // Paper round 9 (Backup 09): one row for both ways (words or chip). Real state, not demo content.
 const BACKUP_ROW = {title: 'Wallet backup', body: 'You backed up your wallet'};
-function HomeCard({icon, title, body, button, onPress, testID}) {
+// button (optional): the main action. link (optional): a text action under it.
+function HomeCard({icon, title, body, button, onPress, link, onLink, testID}) {
   return (
     <View style={styles.card} testID={testID}>
       <View style={{gap: 16}}>
-        <Icon name={icon} />
+        <Icon name={icon} size={48} />
         <View style={{gap: 16}}>
           <Text style={[type.titleCard, styles.text]} accessibilityRole="header">
             {title}
@@ -73,7 +81,12 @@ function HomeCard({icon, title, body, button, onPress, testID}) {
           <Text style={[type.body, styles.text]}>{body}</Text>
         </View>
       </View>
-      <ValuButton label={button} onPress={onPress} testID={`${testID}-button`} />
+      {button || link ? (
+        <View style={{gap: 6}}>
+          {button ? <ValuButton label={button} onPress={onPress} testID={`${testID}-button`} /> : null}
+          {link ? <TextLink label={link} onPress={onLink} testID={`${testID}-link`} /> : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -86,6 +99,8 @@ export default function HomeScreen({navigation}) {
   const [backup, setBackup] = useState(null);
   const [fundsSheet, setFundsSheet] = useState(false);
   const root = useRef(null);
+  const identity = useIdentityCheck({navigation});
+  const [identityHidden, setIdentityHidden] = useState([]);
 
   const accountHash = useSelector(state => state.authentication.activeAccount?.accountHash);
   const coins = useObjectSelector(state => state.coins.activeCoinsForUser);
@@ -115,6 +130,30 @@ export default function HomeScreen({navigation}) {
       };
     }, [accountHash]),
   );
+
+  // The identity check status: on focus (at most every 30 s) and when the app comes back to the
+  // front while Home is shown. No read once the proof is in the wallet.
+  const identityDone = identity.state === IDENTITY.DONE;
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      if (accountHash) readIdentityDismissed(accountHash).then(d => alive && setIdentityHidden(d));
+      if (!identityDone) identity.reload({minGap: 30000});
+      return () => {
+        alive = false;
+        identity.cancelReads();
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [accountHash, identityDone]),
+  );
+  useEffect(() => {
+    if (identityDone) return undefined;
+    const sub = AppState.addEventListener('change', next => {
+      if (next === 'active' && navigation.isFocused?.() !== false) identity.reload({minGap: 5000});
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [identityDone, navigation]);
 
   // Same refresh as the old Home on focus: fiat price, balances and chain info for each coin.
   useFocusEffect(
@@ -161,9 +200,20 @@ export default function HomeScreen({navigation}) {
   };
 
   const backupCard = prompt === 'card' && !fundsSheet;
+  const identityCard = identity.status ? identityCardFor({...identity.status, loadError: identity.loadError}) : null;
+  const slot = homeCardFor({backupCard, identity: identityCard, dismissed: identityHidden});
+  const onIdentityAction = action => {
+    if (action === 'open') navigation.navigate('RedesignIdentityCheck');
+    else if (action === 'read') identity.reload();
+    else if (action === 'dismiss') {
+      setIdentityHidden(h => [...h, identityCard.state]);
+      dismissIdentityCard(accountHash, identityCard.state);
+    }
+  };
   // Paper p-5-0: the backup card takes the place of the welcome card, and Home after the backup
-  // (09) has no card. The demo Home (team reference) has no welcome card.
-  const showWelcome = !DEMO_HOME && welcome && !welcome.dismissed && !backupCard && !backup?.backedUpAt;
+  // (09) has no card. The identity card takes it too (one card at a time). The demo Home (team
+  // reference) has no welcome card.
+  const showWelcome = !DEMO_HOME && welcome && !welcome.dismissed && !slot && !backup?.backedUpAt;
   const showBalances = SHOW_BALANCES && !showWelcome && welcome !== undefined;
   const {rows: credentialActivity, count: credentialCount, loaded: credentialsLoaded} = useCredentialActivity();
   const openRequests = useOpenRequests().filter(r => r.title);
@@ -203,7 +253,7 @@ export default function HomeScreen({navigation}) {
           {/* No gear (H1, Max 2026-12-08): the Settings rows are in the Account tab. */}
         </View>
 
-        {backupCard ? (
+        {slot === 'backup' ? (
           <HomeCard
             icon="shieldAlertYellow"
             title="Your funds have no backup"
@@ -211,6 +261,18 @@ export default function HomeScreen({navigation}) {
             button="Back up now"
             onPress={openBackup}
             testID="home-backup-card"
+          />
+        ) : null}
+        {slot === 'identity' ? (
+          <HomeCard
+            icon={identityCard.icon}
+            title={identityCard.title}
+            body={identityCard.body}
+            button={identityCard.button?.label}
+            onPress={() => onIdentityAction(identityCard.button?.action)}
+            link={identityCard.link?.label}
+            onLink={() => onIdentityAction(identityCard.link?.action)}
+            testID="home-identity-card"
           />
         ) : null}
         {showWelcome ? (
@@ -265,7 +327,7 @@ export default function HomeScreen({navigation}) {
           </View>
         ) : null}
 
-        <HomeRequests navigation={navigation} showEmpty={!showWelcome && !backupCard} />
+        <HomeRequests navigation={navigation} showEmpty={!showWelcome && !slot} />
 
         <View style={styles.section}>
           <Text style={[type.titleSmall, styles.sectionTitle]} accessibilityRole="header">

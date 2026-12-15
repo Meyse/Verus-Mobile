@@ -45,7 +45,7 @@ import ReceiveCredential from '../credentials/ReceiveCredential';
 import ShareRequest from '../credentials/ShareRequest';
 import ScanRequest from '../credentials/ScanRequest';
 import {clearRequests} from '../credentials/credentialRequests';
-import ProofOfPersonhood from '../credentials/ProofOfPersonhood';
+import IdentityCheck from '../credentials/IdentityCheck';
 
 const IS_IOS = Platform.OS === 'ios';
 const Tab = IS_IOS ? createNativeBottomTabNavigator() : createBottomTabNavigator();
@@ -235,7 +235,7 @@ function MainStack() {
         <Stack.Screen name="RedesignAddAccount" component={AddAccount} options={{gestureEnabled: false}} />
         {NATIVE_SHEET ? null : <Stack.Screen name="RedesignScanRequest" component={ScanRequest} />}
         <Stack.Screen name="RedesignActivity" component={ActivityScreen} />
-        <Stack.Screen name="RedesignProofOfPersonhood" component={ProofOfPersonhood} />
+        <Stack.Screen name="RedesignIdentityCheck" component={IdentityCheck} />
       </Stack.Navigator>
     </SharedBack>
   );

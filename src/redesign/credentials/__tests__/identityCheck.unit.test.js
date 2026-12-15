@@ -1,0 +1,232 @@
+// Identity check (Sumsub, plan C.4): the state from the server reply (new `review` and `identity`
+// fields, the VALU_POL_* fallback), the SDK outcome until the server moves on, and the Identity
+// check screen on useIdentityCheck (fixed texts, the error sheet, the session guard). The check is
+// free: no purchase and no old-UI hand-off anywhere.
+import React from 'react';
+import {act, create} from 'react-test-renderer';
+
+let mockStep;
+let mockSheet;
+const mockLaunch = jest.fn();
+const mockStatus = jest.fn();
+let mockProof = {};
+const mockState = {
+  authentication: {signedIn: true, sessionEpoch: 1, activeAccount: {accountHash: 'a1', testnetOverrides: {VRSC: 'VRSCTEST'}}},
+};
+
+jest.mock('react-redux', () => ({useSelector: fn => fn(mockState), useStore: () => ({getState: () => mockState})}));
+jest.mock('@react-navigation/native', () => {
+  const {useEffect} = require('react');
+  return {useFocusEffect: fn => useEffect(fn, [fn])};
+});
+jest.mock('../../components/StepScreen', () => props => {
+  mockStep = props;
+  return null;
+});
+jest.mock('../../components/Sheet', () => props => {
+  mockSheet = props;
+  return null;
+});
+jest.mock('../../components/StepIcons', () => () => null);
+jest.mock('../../components/Icon', () => () => null);
+jest.mock('../../components/ValuButton', () => () => null);
+jest.mock('../../components/useAfterDismiss', () => ({useAfterDismiss: () => ({after: (k, fn) => fn(), dismissed: () => {}})}));
+jest.mock('../../../utils/services/ValuProvider', () => ({
+  getSumsubSdkToken: jest.fn(),
+  checkAttestationStatus: (...a) => mockStatus(...a),
+}));
+jest.mock('../../../utils/auth/authBox', () => ({requestAttestationData: async () => mockProof}));
+jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
+  SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
+  isSumsubOffline: e => e?.offline === true,
+  launchSumsubSdk: (...a) => mockLaunch(...a),
+}));
+
+import IdentityCheck from '../IdentityCheck';
+import {IDENTITY, identityStateOf, loadIdentityStatus, stateAfterOutcome} from '../proofOfPersonhoodStatus';
+import {resetIdentityCheckMemory} from '../useIdentityCheck';
+
+const reply = data => mockStatus.mockResolvedValue({reply: {success: true, data}});
+const review = (reviewStatus, reviewAnswer = null, reviewRejectType = null, reasonCode = null) => ({
+  reviewStatus,
+  reviewAnswer,
+  reviewRejectType,
+  reasonCode,
+});
+
+let mockFocused = true;
+let tree;
+async function open() {
+  const navigation = {goBack: jest.fn(), isFocused: () => mockFocused};
+  await act(async () => {
+    tree = create(<IdentityCheck navigation={navigation} />);
+  });
+  return navigation;
+}
+
+const press = async () => {
+  await act(async () => {
+    await mockStep.actions.props.onPress();
+  });
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  resetIdentityCheckMemory();
+  mockStep = null;
+  mockSheet = null;
+  mockProof = {};
+  mockState.authentication.activeAccount.accountHash = 'a1';
+  mockFocused = true;
+});
+
+describe('identity check state (C.4)', () => {
+  it('reads the Sumsub review when the server sends it: pending, on hold, retry and final are told apart', () => {
+    expect(identityStateOf({status: 'VALU_POL_PAYMENT_RECEIVED', review: null})).toBe(IDENTITY.NOT_STARTED);
+    expect(identityStateOf({review: review('init')})).toBe(IDENTITY.STARTED);
+    ['pending', 'queued', 'prechecked'].forEach(s => expect(identityStateOf({review: review(s)})).toBe(IDENTITY.IN_REVIEW));
+    expect(identityStateOf({review: review('onHold')})).toBe(IDENTITY.ON_HOLD);
+    // RETRY and REJECTED: the stored status is still an old one; the review decides.
+    expect(identityStateOf({status: 'VALU_POL_PENDING', review: review('completed', 'RED', 'RETRY', 'selfie')})).toBe(IDENTITY.RETRY);
+    expect(identityStateOf({status: 'VALU_POL_PENDING', review: review('completed', 'RED', 'FINAL', 'duplicate')})).toBe(IDENTITY.REJECTED);
+  });
+
+  it('approved without a linked VerusID is not proof ready; a VerusID never blocks the check', () => {
+    const green = review('completed', 'GREEN');
+    expect(identityStateOf({status: 'VALU_POL_READY', review: green, identity: {linked: false, provisioning: 'committed'}})).toBe(IDENTITY.APPROVED);
+    expect(identityStateOf({status: 'VALU_POL_READY', review: green, identity: {linked: true, provisioning: 'registered'}})).toBe(IDENTITY.PROOF_READY);
+    // VerusID states of the old flow: the check can start.
+    ['VALU_POL_IDENTITY_PROVISIONED_PENDING', 'VALU_POL_IDENTITY_PROVISIONED', 'VALU_POL_IDENTITY_CONFIRMED'].forEach(status =>
+      expect(identityStateOf({status, review: null})).toBe(IDENTITY.NOT_STARTED),
+    );
+  });
+
+  it('falls back to VALU_POL_* from a server without the new fields (and when review is null)', () => {
+    expect(identityStateOf({status: 'VALU_POL_PAYMENT_STARTED', paymentRequired: true})).toBe(IDENTITY.NOT_STARTED);
+    expect(identityStateOf({status: 'VALU_POL_PENDING'})).toBe(IDENTITY.IN_REVIEW);
+    expect(identityStateOf({status: 'VALU_POL_PENDING', review: null})).toBe(IDENTITY.IN_REVIEW);
+    expect(identityStateOf({status: 'VALU_POL_READY'})).toBe(IDENTITY.PROOF_READY);
+    expect(identityStateOf({status: 'VALU_POL_READY', identity: {linked: false}})).toBe(IDENTITY.APPROVED);
+    expect(identityStateOf({})).toBe(IDENTITY.NOT_STARTED);
+    expect(identityStateOf(undefined)).toBe(IDENTITY.NOT_STARTED);
+  });
+
+  it('keeps the SDK outcome while the server is behind, but never over a decision', () => {
+    expect(stateAfterOutcome(IDENTITY.NOT_STARTED, {outcome: 'pending'})).toBe(IDENTITY.IN_REVIEW);
+    expect(stateAfterOutcome(IDENTITY.RETRY, {outcome: 'pending'})).toBe(IDENTITY.IN_REVIEW);
+    expect(stateAfterOutcome(IDENTITY.NOT_STARTED, {outcome: 'incomplete'})).toBe(IDENTITY.STARTED);
+    expect(stateAfterOutcome(IDENTITY.RETRY, {outcome: 'incomplete'})).toBe(IDENTITY.RETRY);
+    expect(stateAfterOutcome(IDENTITY.STARTED, {outcome: 'rejected', status: 'TemporarilyDeclined'})).toBe(IDENTITY.RETRY);
+    expect(stateAfterOutcome(IDENTITY.STARTED, {outcome: 'rejected', status: 'FinallyRejected'})).toBe(IDENTITY.REJECTED);
+    expect(stateAfterOutcome(IDENTITY.REJECTED, {outcome: 'approved'})).toBe(IDENTITY.REJECTED);
+    expect(stateAfterOutcome(IDENTITY.STARTED, {outcome: 'approved'})).toBe(IDENTITY.APPROVED);
+  });
+
+  it('loads: the proof in the wallet wins; a reason code only for a red answer; a failed read throws', async () => {
+    mockProof = {x: {name: 'Valu Proof of Personhood'}};
+    await expect(loadIdentityStatus()).resolves.toEqual({state: IDENTITY.DONE, reasonCode: null});
+    expect(mockStatus).not.toHaveBeenCalled();
+    mockProof = {};
+    reply({status: 'VALU_POL_PENDING', review: review('completed', 'RED', 'RETRY', 'document_quality')});
+    await expect(loadIdentityStatus()).resolves.toEqual({state: IDENTITY.RETRY, reasonCode: 'document_quality'});
+    mockStatus.mockResolvedValue({reply: {success: false, error: 'server text'}});
+    await expect(loadIdentityStatus()).rejects.toThrow('status');
+  });
+});
+
+describe('Identity check screen', () => {
+  it('shows the server error with Try again, never the server text', async () => {
+    mockStatus.mockResolvedValueOnce({reply: {success: false, error: 'server text'}});
+    await open();
+    expect(mockStep.body).toMatch(/could not reach Valu/);
+    expect(`${mockStep.title} ${mockStep.body}`).not.toMatch(/server text/);
+    reply({status: 'VALU_POL_PAYMENT_STARTED', paymentRequired: true});
+    await press();
+    expect(mockStep.title).toBe('Verify your identity');
+    expect(mockStep.actions.props.label).toBe('Verify now');
+  });
+
+  it('offers no purchase: a payment status still opens the check', async () => {
+    reply({status: 'VALU_POL_PAYMENT_STARTED', paymentRequired: true});
+    await open();
+    mockLaunch.mockResolvedValue({outcome: 'incomplete', status: 'Incomplete'});
+    await press();
+    expect(mockLaunch).toHaveBeenCalledWith(expect.any(Function), {}, {shouldLaunch: expect.any(Function)});
+    expect(JSON.stringify([mockStep.title, mockStep.body])).not.toMatch(/\$|Purchase|old wallet/i);
+    // Closed before sending: not finished.
+    expect(mockStep.title).toBe('Finish your identity check');
+  });
+
+  it('shows in review after the SDK says pending, also on a new read while the server is behind', async () => {
+    reply({review: null, status: 'VALU_POL_PAYMENT_RECEIVED'});
+    await open();
+    mockLaunch.mockResolvedValue({outcome: 'pending', status: 'Pending'});
+    await press();
+    expect(mockStep.title).toBe('Identity check in review');
+    expect(mockStep.actions.props.label).toBe('Done');
+    // A second screen (Home, or this one again) reads the same lagging server state.
+    await act(async () => tree.unmount());
+    await open();
+    expect(mockStep.title).toBe('Identity check in review');
+    // The server moves on: its state shows.
+    reply({review: review('completed', 'RED', 'RETRY', 'selfie')});
+    await act(async () => tree.unmount());
+    await open();
+    expect(mockStep.title).toBe('Check your ID again');
+    expect(mockStep.body).toBe('Your face did not match your document.');
+    expect(mockStep.actions.props.label).toBe('Try again');
+  });
+
+  it('a final rejection has no way to try again', async () => {
+    reply({review: review('completed', 'RED', 'FINAL', 'not_eligible')});
+    await open();
+    expect(mockStep.title).toBe('We could not verify your identity');
+    expect(mockStep.actions.props.label).toBe('Done');
+    await press();
+    expect(mockLaunch).not.toHaveBeenCalled();
+  });
+
+  it('opens the error sheet with fixed texts when the token fails ("Payment not received" too), and Try again starts again', async () => {
+    reply({review: null});
+    await open();
+    mockLaunch.mockRejectedValueOnce(new Error('Payment not received token abc.def https://example.test'));
+    await press();
+    expect(mockSheet.visible).toBe(true);
+    expect(mockSheet.title).toBe('The identity check could not start');
+    expect(JSON.stringify([mockSheet.title, mockSheet.body])).not.toMatch(/abc\.def|https|Payment/);
+    expect(mockSheet.buttons.map(b => b.label)).toEqual(['Try again', 'Close']);
+    mockLaunch.mockResolvedValueOnce({outcome: 'incomplete'});
+    await act(async () => mockSheet.buttons[0].onPress());
+    expect(mockLaunch).toHaveBeenCalledTimes(2);
+  });
+
+  it('says to check the connection when the phone is offline', async () => {
+    reply({review: null});
+    await open();
+    mockLaunch.mockRejectedValueOnce(Object.assign(new Error('No internet connection'), {offline: true}));
+    await press();
+    expect(mockSheet.visible).toBe(true);
+    expect(mockSheet.title).toBe('No internet connection');
+    expect(mockSheet.body).toBe('Check your connection and try again.');
+  });
+
+  it('does not open the SDK screens when the user left while the token loaded', async () => {
+    reply({review: null});
+    await open();
+    let shouldLaunch;
+    mockLaunch.mockImplementation(async (get, payload, options) => {
+      shouldLaunch = options.shouldLaunch;
+      return {outcome: 'incomplete'};
+    });
+    await press();
+    expect(shouldLaunch()).toBe(true);
+    mockFocused = false;
+    expect(shouldLaunch()).toBe(false);
+    mockFocused = true;
+    mockState.authentication.activeAccount.accountHash = 'a2';
+    expect(shouldLaunch()).toBe(false);
+    mockState.authentication.activeAccount.accountHash = 'a1';
+    await act(async () => tree.unmount());
+    expect(shouldLaunch()).toBe(false);
+  });
+});

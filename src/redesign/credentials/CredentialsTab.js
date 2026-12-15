@@ -10,29 +10,6 @@ import {colors, type} from '../theme/tokens';
 import CredentialCard from './CredentialCard';
 import {useStoredCredentials} from './useStoredCredentials';
 import {TAB_BAR_CLEARANCE} from '../home/tabBarMetrics';
-import Icon from '../components/Icon';
-import {RIPPLE, pressedStyle, rippleClip} from '../components/press';
-
-// Entry to Valu Proof of Personhood (ProofOfPersonhood.js): the proof card lands in this tab, so
-// the start and the result are in one place.
-function ProofRow({onPress}) {
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      accessibilityLabel="Proof of Personhood"
-      accessibilityHint="Opens the steps to get your proof"
-      android_ripple={RIPPLE}
-      style={({pressed}) => [rippleClip, styles.proofRow, pressedStyle(pressed, styles.pressed)]}
-      testID="credentials-proof">
-      <View style={styles.proofText}>
-        <Text style={[type.label, styles.text]}>Proof of Personhood</Text>
-        <Text style={[type.body, styles.muted]}>Show that you are a real person.</Text>
-      </View>
-      <Icon name="chevronRightSmall" />
-    </Pressable>
-  );
-}
 
 function Stack({items, onOpen, testID}) {
   return (
@@ -62,7 +39,6 @@ export default function CredentialsTab({navigation}) {
   const passes = items.filter(i => i.card.kind === 'pass');
   const open = item => navigation.navigate('RedesignCredentialDetail', {id: item.id});
   const scan = () => navigation.navigate('RedesignScanRequest');
-  const openProof = () => navigation.navigate('RedesignProofOfPersonhood');
 
   return (
     <View style={styles.root}>
@@ -81,10 +57,8 @@ export default function CredentialsTab({navigation}) {
             </Text>
             <Text style={[type.body, styles.muted]}>Scan the QR code of an issuer to add a credential or a pass.</Text>
             <ValuButton label="Scan QR code" variant="accent" onPress={scan} testID="credentials-scan" />
-            <ProofRow onPress={openProof} />
           </View>
         ) : null}
-        {loaded && !error && items.length > 0 ? <ProofRow onPress={openProof} /> : null}
         {credentials.length > 0 ? (
           <View style={styles.section}>
             <Text style={[type.titleSmall, styles.text]} accessibilityRole="header">
@@ -118,17 +92,6 @@ const styles = StyleSheet.create({
   text: {color: colors.text},
   muted: {color: colors.textSecondary},
   empty: {gap: 16, paddingTop: 40},
-  proofRow: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 24,
-    backgroundColor: colors.surfaceCard,
-  },
-  proofText: {flex: 1, gap: 4},
 });
 
 

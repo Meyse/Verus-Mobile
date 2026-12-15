@@ -5,15 +5,10 @@ import NetInfo from '@react-native-community/netinfo';
 import SNSMobileSDK from '@sumsub/react-native-mobilesdk-module';
 
 import {sumsubTheme} from './sumsubTheme';
+import {SUMSUB_OUTCOME} from './sumsubOutcome';
 
 // What the caller gets when the SDK screens close
-export const SUMSUB_OUTCOME = Object.freeze({
-  APPROVED: 'approved',
-  PENDING: 'pending',
-  REJECTED: 'rejected',
-  INCOMPLETE: 'incomplete', // closed before the check was submitted
-  ERROR: 'error',
-});
+export {SUMSUB_OUTCOME};
 
 const DEFAULT_ERROR_MESSAGE = 'The identity check could not be completed. Please try again later.';
 

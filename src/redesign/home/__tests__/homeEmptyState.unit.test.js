@@ -37,7 +37,23 @@ jest.mock('@callstack/liquid-glass', () => {
   return {LiquidGlassView: View, isLiquidGlassSupported: false};
 });
 
+// The identity check status (Valu server): no answer unless a test sets one.
+const mockAttestation = jest.fn(async () => {
+  throw new Error('offline');
+});
+jest.mock('../../../utils/services/ValuProvider', () => ({
+  __esModule: true,
+  default: {checkAttestationStatus: (...a) => mockAttestation(...a), getSumsubSdkToken: jest.fn()},
+}));
+jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
+  SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
+  isSumsubOffline: () => false,
+  launchSumsubSdk: jest.fn(),
+}));
+
 const HomeScreen = require('../HomeScreen').default;
+const {resetIdentityHidden} = require('../../state/identityState');
+const {resetIdentityCheckMemory} = require('../../credentials/useIdentityCheck');
 
 const textOf = renderer =>
   renderer.root
@@ -46,13 +62,15 @@ const textOf = renderer =>
     .join('\n');
 const has = (renderer, testID) => renderer.root.findAll(node => node.props.testID === testID).length > 0;
 
+let navigation;
 const renderHome = async () => {
+  navigation = {navigate: jest.fn(), isFocused: () => true};
   let renderer;
   await act(async () => {
     renderer = TestRenderer.create(
       // The app store of the tests has no subscribe: the state is set before Home renders.
       <Provider store={{getState: () => store.getState(), dispatch: action => store.dispatch(action), subscribe: () => () => {}}}>
-        <HomeScreen navigation={{navigate: jest.fn()}} />
+        <HomeScreen navigation={navigation} />
       </Provider>,
     );
   });
@@ -72,6 +90,8 @@ const expectNoSamples = renderer => {
 
 describe('Home without the demo rows', () => {
   beforeEach(async () => {
+    mockAttestation.mockReset();
+    mockAttestation.mockRejectedValue(new Error('offline'));
     await seedAccounts([{name: 'Main wallet', password: P1}]);
     await signInAs('Main wallet', P1);
   });
@@ -109,6 +129,72 @@ describe('Home without the demo rows', () => {
     expect(has(renderer, 'home-requests-empty')).toBe(true);
     expect(textOf(renderer)).toContain('No activity yet.');
     expectNoSamples(renderer);
+    act(() => renderer.unmount());
+  });
+});
+
+describe('Home identity card (one card in the slot)', () => {
+  const press = async (renderer, testID) => {
+    const node = renderer.root.find(n => n.props.testID === testID && typeof n.props.onPress === 'function');
+    await act(async () => node.props.onPress());
+  };
+
+  beforeEach(async () => {
+    resetIdentityHidden();
+    resetIdentityCheckMemory();
+    mockAttestation.mockReset();
+    await seedAccounts([{name: 'Main wallet', password: P1}]);
+    await signInAs('Main wallet', P1);
+    await recordWalletMade(hashOf('Main wallet'), 'created');
+  });
+
+  it('a skipped check: the card asks instead of the welcome card; "Not now" hides it until the next start', async () => {
+    mockAttestation.mockResolvedValue({reply: {success: true, data: {status: 'VALU_POL_PAYMENT_STARTED', review: null}}});
+    let renderer = await renderHome();
+    expect(has(renderer, 'home-identity-card')).toBe(true);
+    expect(has(renderer, 'home-welcome')).toBe(false);
+    expect(textOf(renderer)).toContain('Verify your identity');
+
+    await press(renderer, 'home-identity-card-button');
+    expect(navigation.navigate).toHaveBeenCalledWith('RedesignIdentityCheck');
+
+    await press(renderer, 'home-identity-card-link');
+    expect(has(renderer, 'home-identity-card')).toBe(false);
+    expect(has(renderer, 'home-welcome')).toBe(true);
+    act(() => renderer.unmount());
+
+    // Same app run: still hidden. Next start: back.
+    renderer = await renderHome();
+    expect(has(renderer, 'home-identity-card')).toBe(false);
+    act(() => renderer.unmount());
+    resetIdentityHidden();
+    renderer = await renderHome();
+    expect(has(renderer, 'home-identity-card')).toBe(true);
+    act(() => renderer.unmount());
+  });
+
+  it('in review: the card says so, with no button but "Check now", which reads again', async () => {
+    mockAttestation.mockResolvedValue({
+      reply: {success: true, data: {status: 'VALU_POL_PENDING', review: {reviewStatus: 'pending', reviewAnswer: null, reviewRejectType: null, reasonCode: null}}},
+    });
+    const renderer = await renderHome();
+    expect(textOf(renderer)).toContain('Identity check in review');
+    expect(has(renderer, 'home-identity-card-button')).toBe(false);
+    const reads = mockAttestation.mock.calls.length;
+    await press(renderer, 'home-identity-card-link');
+    expect(mockAttestation.mock.calls.length).toBe(reads + 1);
+    act(() => renderer.unmount());
+  });
+
+  it('no card when the status cannot be read, or once the proof is ready (S7 comes in phase 3)', async () => {
+    mockAttestation.mockRejectedValue(new Error('offline'));
+    let renderer = await renderHome();
+    expect(has(renderer, 'home-identity-card')).toBe(false);
+    expect(has(renderer, 'home-welcome')).toBe(true);
+    act(() => renderer.unmount());
+    mockAttestation.mockResolvedValue({reply: {success: true, data: {status: 'VALU_POL_READY', identity: {linked: true}}}});
+    renderer = await renderHome();
+    expect(has(renderer, 'home-identity-card')).toBe(false);
     act(() => renderer.unmount());
   });
 });

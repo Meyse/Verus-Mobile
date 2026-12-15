@@ -1,83 +1,119 @@
-// Valu Proof of Personhood: where the user is in the four steps (Purchase, Register VerusID,
-// Verify identity, Get your proof). The status comes from the same two reads as the old Valu page
-// (ValuAttestation.js, fetchData): the proof in the wallet's attestation store, else the Valu
-// server status (ValuProvider.checkAttestationStatus, a signed challenge). No other server call.
+// Valu identity check (Sumsub) in the new UI: the state of this account's check (plan C.4, S0 to
+// S8). Two reads, as the old Valu page (ValuAttestation.js, fetchData): the proof in the wallet's
+// attestation store, else the Valu server status (ValuProvider.checkAttestationStatus, a signed
+// challenge). The check is free: no purchase state. A VerusID is not needed to start the check;
+// it is needed only for the proof (approved without a linked VerusID = APPROVED, not PROOF_READY).
+//
+// POST /attestation-status reply data: {status, paymentRequired, review, identity}.
+// - review (new server field): null without a Sumsub applicant, else {reviewStatus, reviewAnswer,
+//   reviewRejectType, reasonCode}. When it is there, it decides the state.
+// - identity (new): {linked: true | false | null, provisioning}.
+// - status: VALU_POL_*. The fallback for a server without `review`, and when `review` is null
+//   (also after an expired payment session, a known server gap).
 import {URL} from 'react-native-url-polyfill';
 import {DEEPLINK_PROTOCOL_URL_STRING, VERUS_MOBILE_GENERIC_REQUEST_HANDLER_ID} from 'verus-typescript-primitives';
 import ValuProvider from '../../utils/services/ValuProvider';
 import {CALLBACK_HOST} from '../../utils/constants/constants';
 import {requestAttestationData} from '../../utils/auth/authBox';
 import {ATTESTATIONS_PROVISIONED} from '../../utils/constants/attestations';
-import {
-  POP_RECEIVED,
-  VALU_POL_IDENTITY_CONFIRMED,
-  VALU_POL_IDENTITY_PROVISIONED,
-  VALU_POL_IDENTITY_PROVISIONED_PENDING,
-  VALU_POL_PAYMENT_FAILED,
-  VALU_POL_PAYMENT_PENDING,
-  VALU_POL_PAYMENT_RECEIVED,
-  VALU_POL_PAYMENT_STARTED,
-  VALU_POL_PENDING,
-  VALU_POL_READY,
-} from '../../utils/constants/services';
+import {VALU_POL_PENDING, VALU_POL_READY} from '../../utils/constants/services';
+import {SUMSUB_OUTCOME} from '../../utils/sumsub/sumsubOutcome';
 
 export const PROOF_NAME = 'Valu Proof of Personhood';
+// The credential onboarding issues (Max, 2026-12-15). Phase 3 fetches it (/get-attestation with
+// credential=humanpass); Phase 1 only names it.
+export const ONBOARDING_CREDENTIAL = 'HumanPass';
 
-export const STEP = Object.freeze({
-  PURCHASE: 'purchase',
-  REGISTER: 'register',
-  VERIFY: 'verify',
-  PROOF: 'proof',
-  DONE: 'done',
+// Stored statuses the server keeps for a Sumsub RED answer (plugins/sumsub/sumsub.js). The route
+// does not forward them yet, but a stored users.status can hold them.
+const VALU_POL_RETRY = 'VALU_POL_RETRY';
+const VALU_POL_REJECTED = 'VALU_POL_REJECTED';
+
+export const IDENTITY = Object.freeze({
+  NOT_STARTED: 'notStarted', // S0: no applicant (or the user skipped the step)
+  STARTED: 'started', // S1: applicant, not submitted
+  IN_REVIEW: 'inReview', // S2
+  ON_HOLD: 'onHold', // S3: manual review
+  RETRY: 'retry', // S4: RED + RETRY
+  REJECTED: 'rejected', // S5: RED + FINAL
+  APPROVED: 'approved', // S6: GREEN, proof not ready (no linked VerusID yet)
+  PROOF_READY: 'proofReady', // S7: GREEN and VerusID linked
+  DONE: 'done', // S8: the proof is in the wallet
 });
 
-const ORDER = [STEP.PURCHASE, STEP.REGISTER, STEP.VERIFY, STEP.PROOF];
+// States where the user can open the SDK (Verify now, Continue, Try again).
+export const CAN_VERIFY = Object.freeze([IDENTITY.NOT_STARTED, IDENTITY.STARTED, IDENTITY.RETRY]);
 
-export const STEP_NAMES = Object.freeze({
-  [STEP.PURCHASE]: 'Purchase',
-  [STEP.REGISTER]: 'Register VerusID',
-  [STEP.VERIFY]: 'Verify identity',
-  [STEP.PROOF]: 'Get your proof',
+// Reason groups of a RED answer (server reasonCode). One fixed sentence each; never a server text.
+const REASON_TEXT = Object.freeze({
+  document_quality: 'The photo of your document was not clear.',
+  document_invalid: 'Your document was not accepted. Use a valid ID document.',
+  selfie: 'Your face did not match your document.',
+  data_mismatch: 'The details on your document did not match.',
+  duplicate: 'This person is already verified with another account.',
+  not_eligible: 'You cannot use this check.',
+  other: 'Some details could not be checked.',
 });
+export const reasonText = code => REASON_TEXT[code] ?? REASON_TEXT.other;
 
-// The step of a server status, as the old page's timeline (getTimelineSteps). The two identity
-// statuses the old timeline leaves open belong to Register VerusID. An unknown status starts at
-// the first step: the old page handles it.
-export const stepOfStatus = status => {
-  switch (status) {
-    case POP_RECEIVED:
-      return STEP.DONE;
+const IN_REVIEW_STATUSES = ['pending', 'prechecked', 'queued', 'awaitingService'];
+
+// GREEN: the proof needs a linked VerusID. linked null (the server could not read it) or no
+// identity field (older server): the old meaning of VALU_POL_READY, proof ready; the offer fetch
+// (Phase 3) then says if it is not.
+const approvedState = identity => (identity?.linked === false ? IDENTITY.APPROVED : IDENTITY.PROOF_READY);
+
+// The state of a server reply `data`. Pure.
+export const identityStateOf = data => {
+  const review = data?.review;
+  if (review && typeof review === 'object') {
+    const {reviewStatus, reviewAnswer, reviewRejectType} = review;
+    if (reviewStatus === 'completed') {
+      if (reviewAnswer === 'GREEN') return approvedState(data.identity);
+      if (reviewAnswer === 'RED') return reviewRejectType === 'RETRY' ? IDENTITY.RETRY : IDENTITY.REJECTED;
+      return IDENTITY.IN_REVIEW;
+    }
+    if (reviewStatus === 'onHold') return IDENTITY.ON_HOLD;
+    if (IN_REVIEW_STATUSES.includes(reviewStatus)) return IDENTITY.IN_REVIEW;
+    // init (also after a reset): an applicant with no submitted check.
+    return IDENTITY.STARTED;
+  }
+  switch (data?.status) {
     case VALU_POL_READY:
-      return STEP.PROOF;
+      return approvedState(data.identity);
     case VALU_POL_PENDING:
-    case VALU_POL_IDENTITY_CONFIRMED:
-      return STEP.VERIFY;
-    case VALU_POL_PAYMENT_RECEIVED:
-    case VALU_POL_IDENTITY_PROVISIONED_PENDING:
-    case VALU_POL_IDENTITY_PROVISIONED:
-      return STEP.REGISTER;
+      return IDENTITY.IN_REVIEW;
+    case VALU_POL_RETRY:
+      return IDENTITY.RETRY;
+    case VALU_POL_REJECTED:
+      return IDENTITY.REJECTED;
     default:
-      return STEP.PURCHASE;
+      // Payment states, identity states, none: the check has not been sent. The VerusID states do
+      // not block it.
+      return IDENTITY.NOT_STARTED;
   }
 };
 
-// Done, current and next step names for StepScreen. Without a payment, Purchase is not shown (as
-// on the old page).
-export const stepList = (step, paymentRequired = true) => {
-  const order = paymentRequired ? ORDER : ORDER.filter(s => s !== STEP.PURCHASE);
-  const at = step === STEP.DONE ? order.length : Math.max(0, order.indexOf(step));
-  return {
-    done: order.slice(0, at).map(s => STEP_NAMES[s]),
-    next: order.slice(at + 1).map(s => STEP_NAMES[s]),
-  };
+// The SDK screens just closed and the server may not have the result yet. The SDK outcome counts
+// until the server state moves on. A server state that is already a decision stays.
+export const stateAfterOutcome = (server, result) => {
+  if ([IDENTITY.APPROVED, IDENTITY.PROOF_READY, IDENTITY.DONE, IDENTITY.REJECTED].includes(server)) return server;
+  switch (result?.outcome) {
+    case SUMSUB_OUTCOME.APPROVED:
+      return IDENTITY.APPROVED;
+    case SUMSUB_OUTCOME.PENDING:
+      return server === IDENTITY.ON_HOLD ? IDENTITY.ON_HOLD : IDENTITY.IN_REVIEW;
+    case SUMSUB_OUTCOME.REJECTED:
+      return result.status === 'TemporarilyDeclined' ? IDENTITY.RETRY : IDENTITY.REJECTED;
+    case SUMSUB_OUTCOME.INCOMPLETE:
+      // Closed before sending: started, unless the server already has a sent check.
+      return server === IDENTITY.NOT_STARTED ? IDENTITY.STARTED : server;
+    default:
+      return server;
+  }
 };
 
-const isPaymentRequired = data => {
-  const flag = data?.paymentRequired ?? data?.payment_required;
-  return !(flag === false || flag === 0 || flag === 'false');
-};
-
-const hasProof = async () => {
+export const hasProof = async () => {
   try {
     const attestations = await requestAttestationData(ATTESTATIONS_PROVISIONED);
     return Object.values(attestations || {}).some(item => item && typeof item === 'object' && item.name === PROOF_NAME);
@@ -86,20 +122,17 @@ const hasProof = async () => {
   }
 };
 
-// Resolves to {status, step, paymentRequired}. Throws when the server cannot be read; the error
-// text is never shown.
-export async function loadProofStatus() {
-  if (await hasProof()) return {status: POP_RECEIVED, step: STEP.DONE, paymentRequired: true};
+// Resolves to {state, reasonCode}. Throws when the server cannot be read; the error text is
+// never shown.
+export async function loadIdentityStatus() {
+  if (await hasProof()) return {state: IDENTITY.DONE, reasonCode: null};
 
   const {reply} = await ValuProvider.checkAttestationStatus();
   if (!reply || reply.success === false) throw new Error('status');
 
-  const paymentRequired = isPaymentRequired(reply.data);
-  let status = reply.data?.status;
-  if (!paymentRequired && [VALU_POL_PAYMENT_STARTED, VALU_POL_PAYMENT_PENDING, VALU_POL_PAYMENT_FAILED].includes(status)) {
-    status = VALU_POL_PAYMENT_RECEIVED;
-  }
-  return {status, step: stepOfStatus(status), paymentRequired};
+  const state = identityStateOf(reply.data);
+  const code = reply.data?.review?.reasonCode;
+  return {state, reasonCode: state === IDENTITY.RETRY || state === IDENTITY.REJECTED ? (typeof code === 'string' ? code : null) : null};
 }
 
 // True when the server reply is a wallet deeplink the deeplink saga takes (a verus:// request or
