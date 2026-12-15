@@ -2,14 +2,17 @@
 // check screen: the state of the check (proofOfPersonhoodStatus.js), the SDK launch with the
 // session guard and the offline check, and the error sheet. The check is free: no purchase, no
 // old-UI hand-off.
+// Sign-in only when needed (Max, 2026-12-15): a read signs in to Valu only for a profile that pressed
+// Verify now (or has a kept SDK outcome); else the state is local (S0, or done with the proof in the
+// wallet). verify() records the press.
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AccessibilityInfo} from 'react-native';
 import {useStore} from 'react-redux';
 import ValuProvider from '../../utils/services/ValuProvider';
 import {SUMSUB_OUTCOME, isSumsubOffline, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
 import {useAfterDismiss} from '../components/useAfterDismiss';
-import {IDENTITY, loadIdentityStatus, stateAfterOutcome} from './proofOfPersonhoodStatus';
-import {rememberOutcome, resetIdentityHidden, withOutcome} from '../state/identityState';
+import {IDENTITY, loadIdentityStatus, loadLocalIdentityStatus, stateAfterOutcome} from './proofOfPersonhoodStatus';
+import {markIdentityStarted, mayReadIdentityStatus, rememberOutcome, resetIdentityHidden, withOutcome} from '../state/identityState';
 
 // Tests: a new app start.
 export const resetIdentityCheckMemory = resetIdentityHidden;
@@ -83,7 +86,7 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     [],
   );
   // minGap: skip the read when the last answer is newer than this (ms). Resolves to the shown state,
-  // or null.
+  // or null. No Valu request for a profile that never pressed Verify now.
   const reload = useCallback(
     async ({minGap = 0} = {}) => {
       if (minGap && Date.now() - lastRead.current < minGap) return null;
@@ -91,7 +94,8 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
       const session = sessionOf();
       const account = accountOf();
       try {
-        const next = await loadIdentityStatus();
+        const remote = await mayReadIdentityStatus(account);
+        const next = remote ? await loadIdentityStatus() : await loadLocalIdentityStatus();
         if (!alive.current || id !== readId.current || sessionOf() !== session) return null;
         show(account, next);
         return withOutcome(account, next.state);
@@ -133,6 +137,8 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     const session = sessionOf();
     const account = accountOf();
     const before = raw.current?.state ?? IDENTITY.NOT_STARTED;
+    // From now on Home and onboarding may sign in to Valu for this profile.
+    markIdentityStarted(account);
     // Also the SDK's later token refreshes: never a token of another account or session.
     const getToken = async payload => {
       if (sessionOf() !== session) throw new Error('session changed');
@@ -211,17 +217,15 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     after.after('identity-error', () => verify());
   }, [after, verify]);
 
-  // Props for the error Sheet (S10).
+  // Props for the error Sheet (S10): one white Try again; the handle, a drag down, a tap outside and
+  // Android Back close it (DESIGN.md: a sheet with a handle has no close button).
   const sheetProps = {
     visible: sheetOpen,
     onClose: closeSheet,
     onDismiss: () => after.dismissed('identity-error'),
     title: sheet?.title ?? CHECK_ERRORS.start.title,
     body: sheet?.body,
-    buttons: [
-      {label: 'Try again', variant: 'accent', onPress: retry, testID: 'identity-error-retry'},
-      {label: 'Close', onPress: closeSheet, testID: 'identity-error-close'},
-    ],
+    buttons: [{label: 'Try again', variant: 'secondary', onPress: retry, testID: 'identity-error-retry'}],
     testID: 'identity-error-sheet',
   };
 

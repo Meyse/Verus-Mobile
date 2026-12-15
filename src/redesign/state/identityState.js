@@ -3,8 +3,13 @@
 //   only); "Dismiss" of a final rejection is stored, so that card does not come back.
 // - The SDK outcome of the last check, until the server state moves on from the state it had when
 //   the SDK closed (memory only): the server can be behind for a while.
+// - Sign-in only when needed (Max, 2026-12-15): `started` (stored) is set when the user presses
+//   Verify now, Continue or Try again for this profile. Only then (or while an SDK outcome is kept)
+//   does the app sign in to Valu and read the check status. A profile that never pressed it ("Do it
+//   later") makes no Valu request for the check: its state is local (S0, or done with the proof in
+//   the wallet).
 // Account hashes come from profile names: clearIdentityRecord (account removal, name reuse) drops
-// both, so a new profile with an old name starts clean.
+// all of it, so a new profile with an old name starts clean.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const keyFor = accountHash => `valu.redesign.identity.${accountHash}`;
@@ -14,12 +19,28 @@ const STORED = ['rejected'];
 
 const hidden = new Map(); // accountHash -> Set of states hidden until the next start
 const outcomes = new Map(); // accountHash -> {server, state}
+const started = new Set(); // accountHash: pressed Verify now (memory mirror of the stored flag)
+
+const readRecord = async accountHash => {
+  const raw = await AsyncStorage.getItem(keyFor(accountHash));
+  const record = raw ? JSON.parse(raw) : null;
+  return record && typeof record === 'object' ? record : {};
+};
+// Merges `change` into the stored record.
+const writeRecord = async (accountHash, change) => {
+  let record = {};
+  try {
+    record = await readRecord(accountHash);
+  } catch (e) {
+    // A damaged record is replaced.
+  }
+  await AsyncStorage.setItem(keyFor(accountHash), JSON.stringify({...record, ...change}));
+};
 
 export async function readIdentityDismissed(accountHash) {
   const states = [...(hidden.get(accountHash) ?? [])];
   try {
-    const raw = await AsyncStorage.getItem(keyFor(accountHash));
-    const stored = raw ? JSON.parse(raw)?.dismissed : null;
+    const stored = (await readRecord(accountHash)).dismissed;
     if (Array.isArray(stored)) states.push(...stored.filter(s => STORED.includes(s)));
   } catch (e) {
     // A failed read shows the card again: never hides it by mistake.
@@ -34,10 +55,43 @@ export async function dismissIdentityCard(accountHash, state) {
     return;
   }
   try {
-    await AsyncStorage.setItem(keyFor(accountHash), JSON.stringify({dismissed: [state]}));
+    await writeRecord(accountHash, {dismissed: [state]});
   } catch (e) {
     hidden.set(accountHash, new Set([...(hidden.get(accountHash) ?? []), state]));
   }
+}
+
+// The user pressed Verify now (or Continue, Try again) for this profile: from now on the app may
+// sign in to Valu and read the check status for it. Kept in memory at once (a failed write still
+// counts for this app run), and stored.
+export async function markIdentityStarted(accountHash) {
+  if (!accountHash) return;
+  started.add(accountHash);
+  try {
+    await writeRecord(accountHash, {started: true});
+  } catch (e) {
+    // Memory only until the next start.
+  }
+}
+
+export async function readIdentityStarted(accountHash) {
+  if (!accountHash) return false;
+  if (started.has(accountHash)) return true;
+  try {
+    return (await readRecord(accountHash)).started === true;
+  } catch (e) {
+    // A failed read makes no Valu request: the state stays local.
+    return false;
+  }
+}
+
+// Pure: may the app sign in to Valu and read the check status? Only for a profile that pressed
+// Verify now (started), or that has a check outcome kept from the SDK.
+export const signInAllowed = ({started: pressed = false, keptOutcome = false} = {}) => pressed === true || keptOutcome === true;
+
+export async function mayReadIdentityStatus(accountHash) {
+  if (!accountHash) return false;
+  return signInAllowed({started: await readIdentityStarted(accountHash), keptOutcome: outcomes.has(accountHash)});
 }
 
 // The SDK outcome `state` while the server says `server`. Same state: nothing to keep.
@@ -63,11 +117,13 @@ export const withOutcome = (accountHash, server) => {
 export async function clearIdentityRecord(accountHash) {
   hidden.delete(accountHash);
   outcomes.delete(accountHash);
+  started.delete(accountHash);
   if ((await AsyncStorage.getItem(keyFor(accountHash))) != null) await AsyncStorage.removeItem(keyFor(accountHash));
 }
 
-// Tests: a new app start.
+// Tests: a new app start (the stored flag stays).
 export const resetIdentityHidden = () => {
   hidden.clear();
   outcomes.clear();
+  started.clear();
 };

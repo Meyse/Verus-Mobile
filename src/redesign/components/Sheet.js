@@ -415,12 +415,13 @@ function HostedSheet({host, id, sheet}) {
 // and the two buttons in one row (the confirm button on the right), so the title, the field and
 // both buttons stay on the screen, also with an error line under the field. The user read the body
 // before the keyboard opened; it comes back when the keyboard closes.
-function Question({icon, title, body, children, buttons}) {
+// art (instead of icon): a larger picture with its own size (the identity check pass cards).
+function Question({icon, art, title, body, children, buttons}) {
   const tight = useContext(SheetTightContext);
   return (
     <>
       <SheetScroll contentContainerStyle={styles.top}>
-        {icon && !tight ? <View style={styles.icon}>{icon}</View> : null}
+        {art && !tight ? art : icon && !tight ? <View style={styles.icon}>{icon}</View> : null}
         <View style={styles.texts}>
           <Text style={[type.titleCard, styles.title]} accessibilityRole="header">
             {title}
@@ -450,10 +451,10 @@ function Question({icon, title, body, children, buttons}) {
 }
 
 // swipe: false while the sheet is in the middle of an action; holdsAction: see SheetFrame.
-export default function Sheet({visible, onClose, onDismiss, icon, title, body, children, buttons = [], testID, grabber, swipe = true, holdsAction = false}) {
+export default function Sheet({visible, onClose, onDismiss, icon, art, title, body, children, buttons = [], testID, grabber, swipe = true, holdsAction = false}) {
   return (
     <SheetFrame visible={visible} onClose={onClose} onDismiss={onDismiss} testID={testID} grabber={grabber} swipe={swipe} holdsAction={holdsAction} ownScroll cardStyle={styles.question} tightCardStyle={styles.questionTight}>
-      <Question icon={icon} title={title} body={body} buttons={buttons}>
+      <Question icon={icon} art={art} title={title} body={body} buttons={buttons}>
         {children}
       </Question>
     </SheetFrame>

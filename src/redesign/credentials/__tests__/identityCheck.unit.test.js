@@ -45,6 +45,7 @@ jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
 import IdentityCheck from '../IdentityCheck';
 import {IDENTITY, identityStateOf, loadIdentityStatus, stateAfterOutcome} from '../proofOfPersonhoodStatus';
 import {resetIdentityCheckMemory} from '../useIdentityCheck';
+import {clearIdentityRecord, markIdentityStarted} from '../../state/identityState';
 
 const reply = data => mockStatus.mockResolvedValue({reply: {success: true, data}});
 const review = (reviewStatus, reviewAnswer = null, reviewRejectType = null, reasonCode = null) => ({
@@ -70,7 +71,7 @@ const press = async () => {
   });
 };
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
   resetIdentityCheckMemory();
   mockStep = null;
@@ -78,6 +79,10 @@ beforeEach(() => {
   mockProof = {};
   mockState.authentication.activeAccount.accountHash = 'a1';
   mockFocused = true;
+  // The screen tests are about a profile that started a check: the app reads Valu only for such a
+  // profile (sign-in only when needed, state/identityState.js). The last test covers the other.
+  await require('@react-native-async-storage/async-storage').clear();
+  await markIdentityStarted('a1');
 });
 
 describe('identity check state (C.4)', () => {
@@ -196,7 +201,8 @@ describe('Identity check screen', () => {
     expect(mockSheet.visible).toBe(true);
     expect(mockSheet.title).toBe('The identity check could not start');
     expect(JSON.stringify([mockSheet.title, mockSheet.body])).not.toMatch(/abc\.def|https|Payment/);
-    expect(mockSheet.buttons.map(b => b.label)).toEqual(['Try again', 'Close']);
+    // One white Try again (DESIGN.md button rules); the handle, a drag and Back close the sheet.
+    expect(mockSheet.buttons.map(b => [b.label, b.variant])).toEqual([['Try again', 'secondary']]);
     mockLaunch.mockResolvedValueOnce({outcome: 'incomplete'});
     await act(async () => mockSheet.buttons[0].onPress());
     expect(mockLaunch).toHaveBeenCalledTimes(2);
@@ -278,5 +284,21 @@ describe('Identity check screen', () => {
       return {success: true, data: {token: 'other'}};
     });
     await expect(getToken({})).rejects.toThrow();
+  });
+});
+
+describe('sign-in only when needed', () => {
+  it('a profile that never pressed Verify now: no Valu request, the check is not started (S0)', async () => {
+    await clearIdentityRecord('a1');
+    resetIdentityCheckMemory();
+    reply({review: {reviewStatus: 'pending'}});
+    await open();
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(mockStep.title).toBe('Verify your identity');
+    // Verify now opens the check and reads Valu after it.
+    mockLaunch.mockResolvedValueOnce({outcome: 'pending', status: 'Pending'});
+    await press();
+    expect(mockLaunch).toHaveBeenCalledTimes(1);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
   });
 });

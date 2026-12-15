@@ -1,6 +1,7 @@
 // Onboarding identity check step (plan F Phase 1, C.5 option 1): Creating moves to it only after the
 // wallet is saved and signed in; "Do it later" and every outcome go on to the wallet; onboarding
-// never waits for the review.
+// never waits for the review. S0 is the intro (design "A Fan") and is local: no Valu request until
+// the user presses Verify now (Max, 2026-12-15).
 import React from 'react';
 import {act, create} from 'react-test-renderer';
 
@@ -58,7 +59,11 @@ jest.mock('../../../utils/services/ValuProvider', () => ({
   getSumsubSdkToken: jest.fn(),
   checkAttestationStatus: (...a) => mockStatus(...a),
 }));
-jest.mock('../../../utils/auth/authBox', () => ({requestAttestationData: async () => ({})}));
+let mockProof = {};
+jest.mock('../../../utils/auth/authBox', () => ({requestAttestationData: async () => mockProof}));
+// The graphic and its motion draw nothing here.
+jest.mock('../../credentials/PassFan', () => ({__esModule: true, default: () => null, PASS_FAN_WIDTH: {tile: 36, sheet: 150, intro: 300}}));
+jest.mock('../../credentials/passFanMotion', () => ({usePassFanMotion: () => ({})}));
 jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
   SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
   isSumsubOffline: e => e?.offline === true,
@@ -92,9 +97,12 @@ async function openStep() {
   return navigation;
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.clearAllMocks();
   resetIdentityCheckMemory();
+  // A new phone: no stored identity memory (the sign-in flag is stored per profile).
+  await require('@react-native-async-storage/async-storage').clear();
+  mockProof = {};
   mockSheets = [];
   mockStep = null;
   mockOb = {mode: 'onboarding', path: 'create', biometry: {biometry: true}, creationStarted: {current: false}, reset: jest.fn(), sheetReturn: {current: null}};
@@ -145,10 +153,13 @@ describe('Creating -> identity check', () => {
 });
 
 describe('Verify your identity step', () => {
-  it('S0: Verify now and Do it later; Do it later ends onboarding through the ready sheet', async () => {
+  it('S0: the intro, Verify now and Do it later; Do it later ends onboarding through the ready sheet', async () => {
     await openStep();
-    expect(mockStep.title).toBe('Verify your identity');
-    expect(mockStep.done).toEqual(['Name your profile', 'Create password', 'Use Face ID']);
+    // The intro has no step rows (design "A Fan").
+    expect(mockStep.title).toBe('Get your HumanPass');
+    expect(mockStep.body).toBe('Prove you are a real person without showing your ID. It is free.');
+    expect(mockStep.done).toEqual([]);
+    expect(mockStep.next).toEqual([]);
     expect(primary().props.label).toBe('Verify now');
     expect(later().props.label).toBe('Do it later');
     await act(async () => later().props.onPress());
@@ -195,18 +206,21 @@ describe('Verify your identity step', () => {
       primary().props.onPress();
     });
     await act(async () => done({outcome: 'incomplete'}));
-    expect(mockStep.body).toBe('Check your ID document and your face. It is free and takes a few minutes.');
+    expect(mockStep.body).toBe('Prove you are a real person without showing your ID. It is free.');
   });
 
-  it('Verify waits for the first status read; Do it later does not', async () => {
-    let answer;
-    mockStatus.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
+  // Replaces "Verify waits for the first status read": the first read is local now (Max: sign in
+  // to Valu only when needed), so the step opens ready, with no Valu request.
+  it('S0 is local: no Valu request on open; Verify now records the profile, and the read after the SDK goes to Valu', async () => {
+    const {readIdentityStarted} = require('../../state/identityState');
     await openStep();
-    expect(primary().props.loading).toBe(true);
-    await act(async () => later().props.onPress());
-    expect(sheet('ready-sheet').visible).toBe(true);
-    await act(async () => answer({reply: {success: true, data: {review: null}}}));
+    expect(mockStatus).not.toHaveBeenCalled();
     expect(primary().props.loading).toBe(false);
+    expect(await readIdentityStarted('new')).toBe(false);
+    mockLaunch.mockResolvedValue({outcome: 'incomplete', status: 'Incomplete'});
+    await act(async () => primary().props.onPress());
+    expect(await readIdentityStarted('new')).toBe(true);
+    expect(mockStatus).toHaveBeenCalledTimes(1);
   });
 
   it('Android back does nothing on the step (it is the only route; the wallet is made)', async () => {
@@ -257,20 +271,31 @@ describe('Verify your identity step', () => {
     const error = sheet('identity-error-sheet');
     expect(error.visible).toBe(true);
     expect(error.title).toBe('The identity check could not start');
-    await act(async () => error.buttons[1].onPress());
+    // One white Try again; the handle (onClose) closes it.
+    expect(error.buttons.map(b => b.label)).toEqual(['Try again']);
+    await act(async () => error.onClose());
     expect(sheet('identity-error-sheet').visible).toBe(false);
     await act(async () => later().props.onPress());
     expect(sheet('ready-sheet').visible).toBe(true);
   });
 
-  it('an imported wallet already verified: the step says so and goes on', async () => {
+  // Changed with the sign-in gate: an imported wallet is not read from Valu on open any more (a
+  // check on the server shows once the user presses Verify now; the SDK resumes it). The proof in
+  // the wallet is local and still counts.
+  it('an imported wallet: S0 with no Valu request; with the proof in the wallet the step says verified and goes on', async () => {
     mockOb.path = 'import';
     mockStatus.mockResolvedValue({
       reply: {success: true, data: {status: 'VALU_POL_READY', review: {reviewStatus: 'completed', reviewAnswer: 'GREEN'}, identity: {linked: true}}},
     });
     await openStep();
-    expect(mockStep.done[0]).toBe('Import wallet');
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(primary().props.label).toBe('Verify now');
+    act(() => tree.unmount());
+
+    mockProof = {a: {name: 'Valu Proof of Personhood'}};
+    await openStep();
     expect(mockStep.body).toBe('Your identity is verified.');
     expect(primary().props.label).toBe('Continue');
+    expect(mockStatus).not.toHaveBeenCalled();
   });
 });

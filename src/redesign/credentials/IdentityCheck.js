@@ -1,5 +1,5 @@
-// Identity check screen (plan E): opened from the Home card to start, finish or retry the check
-// (S0, S1, S4) after onboarding. A thin screen on useIdentityCheck: the native Sumsub screens, the
+// Identity check screen (plan E): to start, finish or retry the check (S0, S1, S4) after
+// onboarding. Home no longer opens it (Home has its own row and sheet, design A3); the route stays. A thin screen on useIdentityCheck: the native Sumsub screens, the
 // session guard, the offline check and the error sheet are there. iOS: a pushed screen with the
 // shared glass back button. Android: a full-screen page with the back arrow and the page title.
 // The check is free: no purchase, no VerusID step, no old-UI hand-off.
@@ -12,7 +12,7 @@ import Sheet from '../components/Sheet';
 import ValuButton from '../components/ValuButton';
 import {useIdentityCheck} from './useIdentityCheck';
 import {CAN_VERIFY, IDENTITY} from './proofOfPersonhoodStatus';
-import {identityCardFor} from './identityCard';
+import {identityRowFor} from './identityRow';
 
 export const PAGE_TITLE = 'Identity check';
 
@@ -50,8 +50,9 @@ export default function IdentityCheck({navigation}) {
     );
   } else {
     const {state} = check.status;
-    // The same title and text as the Home card.
-    const card = identityCardFor({state, reasonCode: check.status.reasonCode}) ?? {title: 'Identity verified', body: COPY.verified};
+    // The same title and text as the Home identity sheet.
+    const row = identityRowFor({state, reasonCode: check.status.reasonCode});
+    const card = row ? {title: row.title, body: row.sheet.body, button: row.sheet.primary} : {title: 'Identity verified', body: COPY.verified};
     title = card.title;
     body = card.body;
     if (CAN_VERIFY.includes(state)) {

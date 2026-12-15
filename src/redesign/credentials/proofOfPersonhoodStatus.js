@@ -124,6 +124,12 @@ export const hasProof = async () => {
   }
 };
 
+// The state with no Valu request (sign-in only when needed, state/identityState.js): done with the
+// proof in the wallet, else not started (S0).
+export async function loadLocalIdentityStatus() {
+  return {state: (await hasProof()) ? IDENTITY.DONE : IDENTITY.NOT_STARTED, reasonCode: null};
+}
+
 // Resolves to {state, reasonCode}. Throws when the server cannot be read; the error text is
 // never shown.
 export async function loadIdentityStatus() {

@@ -4,23 +4,28 @@
 // for the review (plan C.5 option 1); Home shows the state afterwards. The step ends with Create 07
 // Wallet ready (sheet), then Home. States here: S0 ready, S1 not finished, S2/S3 submitted, S4 try
 // again, S5 rejected, approved, and the S10 error sheet (useIdentityCheck).
+// S0 is the intro (design "A Fan", approved 2026-12-15): the pass-card fan, "Get your HumanPass",
+// one sentence, Verify now and Do it later; no step rows. The fan opens once when the screen opens
+// (passFanMotion.js). The state is local until the user presses Verify now: no Valu sign-in before
+// (sign-in only when needed, state/identityState.js).
 import React, {useEffect, useRef, useState} from 'react';
-import {BackHandler} from 'react-native';
+import {BackHandler, StyleSheet, View, useWindowDimensions} from 'react-native';
 import StepScreen from '../../components/StepScreen';
-import StepIcon from '../../components/StepIcons';
 import Icon from '../../components/Icon';
 import Sheet from '../../components/Sheet';
 import ValuButton, {TextLink} from '../../components/ValuButton';
-import {ROUTES, VERIFY_STEP_NAME, stepListFor} from '../../logic/steps';
-import {biometryName} from '../../logic/biometry';
 import {setHoldOnboarding} from '../../state/redesignState';
 import {useOnboarding} from '../OnboardingContext';
 import {useIdentityCheck} from '../../credentials/useIdentityCheck';
 import {IDENTITY, reasonText} from '../../credentials/proofOfPersonhoodStatus';
+import {identityRowFor} from '../../credentials/identityRow';
+import PassFan, {PASS_FAN_WIDTH} from '../../credentials/PassFan';
+import {usePassFanMotion} from '../../credentials/passFanMotion';
 
 // Plain fixed texts (C.4). Never a server or SDK text.
 export const VERIFY_COPY = {
-  ready: 'Check your ID document and your face. It is free and takes a few minutes.',
+  title: 'Get your HumanPass',
+  ready: 'Prove you are a real person without showing your ID. It is free.',
   started: 'You did not finish the check. You can go on and finish it later.',
   inReview: 'We are checking your ID. This takes a few minutes. You can go on.',
   retry: 'Check your ID again.',
@@ -28,8 +33,13 @@ export const VERIFY_COPY = {
   verified: 'Your identity is verified.',
 };
 
-// What the step shows for a state: body, primary button label and whether it opens the check.
+// What the step shows for a state: title, body, primary button label and whether it opens the
+// check. After S0 the title is the state title of the Home row (identityRow.js).
 const viewOf = (state, reasonCode) => {
+  const title = identityRowFor({state, reasonCode})?.title ?? 'Identity verified';
+  return {title: state && state !== IDENTITY.NOT_STARTED ? title : VERIFY_COPY.title, ...bodyOf(state, reasonCode)};
+};
+const bodyOf = (state, reasonCode) => {
   switch (state) {
     case IDENTITY.STARTED:
       return {body: VERIFY_COPY.started, button: 'Continue check', check: true};
@@ -56,8 +66,10 @@ export default function VerifyIdentity({navigation}) {
   const check = useIdentityCheck({navigation, canLaunch: () => !went.current});
   const [ready, setReady] = useState(false);
   const leaving = useRef(false);
-  const biometry = ob.biometry?.biometry === true;
-  const steps = stepListFor(ob.path, ROUTES.verifyIdentity, {biometry, bioName: biometryName(ob.biometry)});
+  // The intro size (300), smaller on a narrow phone (the step column).
+  const {width: screenW} = useWindowDimensions();
+  const fanWidth = Math.min(PASS_FAN_WIDTH.intro, Math.min(342, screenW - 60));
+  const motion = usePassFanMotion({width: fanWidth});
 
   // No way back: the wallet is made (as on Creating). The step ends with the ready sheet.
   useEffect(
@@ -76,8 +88,8 @@ export default function VerifyIdentity({navigation}) {
     return () => sub.remove();
   }, []);
 
-  // An imported wallet can have a check already: Verify waits for this read (Do it later does not).
-  // A failed read keeps S0: Verify now still works.
+  // The first read: local for a profile that never pressed Verify now (no Valu request), so the
+  // intro shows at once. Verify waits for it (Do it later does not). A failed read keeps S0.
   useEffect(() => {
     check.reload();
     return check.cancelReads;
@@ -98,15 +110,17 @@ export default function VerifyIdentity({navigation}) {
   };
 
   const view = viewOf(check.state, check.status?.reasonCode);
-  const icon = view.check ? <StepIcon name="profile" /> : <StepIcon name="verify" />;
+  const icon = (
+    <PassFan state={check.state ?? IDENTITY.NOT_STARTED} loadError={false} size="intro" width={fanWidth} testID="verify-art" {...motion} />
+  );
 
   return (
     <>
       <StepScreen
-        done={steps.done}
-        next={steps.next}
-        icon={icon}
-        title={VERIFY_STEP_NAME}
+        done={[]}
+        next={[]}
+        icon={<View style={styles.art}>{icon}</View>}
+        title={view.title}
         body={view.body}
         actions={
           view.check ? (
@@ -137,3 +151,8 @@ export default function VerifyIdentity({navigation}) {
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  // The fan sits centred above the left-aligned title (design "A Fan").
+  art: {alignSelf: 'center', marginBottom: 8},
+});
