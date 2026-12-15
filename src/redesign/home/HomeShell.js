@@ -190,7 +190,13 @@ const MAIN_STACK_OPTIONS = {headerShown: false, cardStyle: {backgroundColor: col
 const ANDROID_MAIN_STACK_OPTIONS = {...MAIN_STACK_OPTIONS, ...androidPageOptions(false)};
 const ANDROID_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, ...androidPageOptions(true)};
 // iOS Reduce Motion: a pushed page fades in and out instead of the slide (accessibility rule 11).
-const IOS_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, cardStyleInterpolator: CardStyleInterpolators.forFadeFromCenter};
+// The fade sets the shift to 0: when the setting is switched on while a page is open, the page
+// under it keeps the shift the slide gave it (about 40 pt to the left) unless the new style sets it.
+const forFadeIOS = props => {
+  const {cardStyle} = CardStyleInterpolators.forFadeFromCenter(props);
+  return {cardStyle: {...cardStyle, transform: [{translateX: 0}]}};
+};
+const IOS_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, cardStyleInterpolator: forFadeIOS};
 
 // Every screen of the new Home. Android: also Scan QR, a full-screen page with the platform motion.
 // iOS: one fixed glass back button above the stack (SharedBack); each pushed screen gives it its
