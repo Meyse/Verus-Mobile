@@ -483,3 +483,14 @@ gets the focus), `accounts/__tests__/manageAccountsMove.unit.test.js` (the annou
 ### Visible sheet titles, 2026-12-14
 
 Max asked for a visible title on the three sheets that had a header for screen readers only. Backup: "Back up your wallet". Import: "Recover your wallet". First start: "Create or recover a wallet". The title is the first element and a header (`WaySheetTitle`). The `title` prop of `SheetFrame` (header for screen readers only) has no user now.
+
+## Round 3c: four Android failures (tested on 83ddb2dd; approved by Max 2026-12-15)
+
+| No. | Failure | File | Change |
+| --- | --- | --- | --- |
+| 1 | 200 % font, maximum display size, 360 dp: Receive > Request amount with the keyboard open hides the sheet (rule 6) | `money/ReceiveSheet.js`, `components/Sheet.js` `limitFor` | The amount step scrolls its title with the field and buttons from 130 %; the content floor above the keyboard is 72 (was 120). Cause not seen on a device: the room above the keyboard is below 120 there. A device must confirm |
+| 2 | 412 dp, 200 %, maximum display size: "Credential.." (rule 6) | `home/AndroidTabBar.js` | The labels are measured at the size they are shown at, and the size steps down by 0.25 until the widest fits; before, one linear scaling of one measurement left it a pixel short |
+| 3 | 360 dp, 200 %, maximum display size: Scan QR hint under the gesture bar (rule 6) | `onboarding/screens/ScanQr.js` | The hint moves up to end 16 above the bottom inset; at the default size it stays at its place |
+| 4 | Creating: the spinner turns with Remove animations on (rule 11) | `onboarding/screens/Creating.js` | `useReduceMotion`: no repeat, no rotation, also when the setting changes |
+
+Tests: `home/__tests__/androidTabBar.unit.test.js`, `onboarding/__tests__/creatingSpinner.unit.test.js`.

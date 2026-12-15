@@ -26,15 +26,24 @@ import {setHoldOnboarding} from '../../state/redesignState';
 import {createWallet} from '../createWallet';
 import {ROUTES} from '../../logic/steps';
 import {useOnboarding} from '../OnboardingContext';
+import {useReduceMotion} from '../../components/stackMotion';
 import {afterSecureScreens} from '../../components/useSecureScreen';
 import {lockWallet} from '../../accounts/accountActions';
 
-function Spinner() {
+export function Spinner() {
   const r = useSharedValue(0);
+  // Reduce Motion / Remove animations (accessibility rule 11): a still indicator. The text above says the
+  // wallet is being created. Follows the setting while the screen is open.
+  const reduceMotion = useReduceMotion();
   useEffect(() => {
+    if (reduceMotion) {
+      cancelAnimation(r);
+      r.value = 0;
+      return undefined;
+    }
     r.value = withRepeat(withTiming(360, {duration: 900, easing: Easing.linear}), -1);
     return () => cancelAnimation(r);
-  }, [r]);
+  }, [r, reduceMotion]);
   const style = useAnimatedStyle(() => ({transform: [{rotate: `${r.value}deg`}]}));
   return (
     <Animated.View style={style} accessibilityRole="progressbar" accessibilityLabel="Creating your wallet">
