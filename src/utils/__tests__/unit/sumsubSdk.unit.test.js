@@ -138,18 +138,21 @@ describe('token refresh handler', () => {
     expect(getToken).toHaveBeenNthCalledWith(2, payload);
   });
 
-  it('the handler passed to the SDK rejects when the server answers success false', async () => {
+  // The module console.errors the rejection: a fixed text only, never the server's.
+  it.each([
+    ['answers success false', () => Promise.resolve({success: false, error: 'No session for applicant abc.def', data: null})],
+    ['request fails', () => Promise.reject(new Error('Applicant abc.def not found at https://example.test'))],
+  ])('the handler passed to the SDK rejects with a fixed text when the server %s', async (name, second) => {
     mockInit.mockReturnValue(builder());
     mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
-    const getToken = jest
-      .fn()
-      .mockResolvedValueOnce(tokenReply('first-token'))
-      .mockResolvedValueOnce({success: false, error: 'No session', data: null});
+    const getToken = jest.fn().mockResolvedValueOnce(tokenReply('first-token')).mockImplementationOnce(second);
 
     await launchSumsubSdk(getToken, {});
 
     const refresh = mockInit.mock.calls[0][1];
-    await expect(refresh()).rejects.toThrow('No session');
+    const error = await refresh().catch(e => e);
+    expect(error.message).toBe('The identity check could not be completed. Please try again later.');
+    expect(error.message).not.toMatch(/abc\.def|https|session|Applicant/i);
   });
 });
 
