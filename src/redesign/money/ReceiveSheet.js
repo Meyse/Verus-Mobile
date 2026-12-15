@@ -527,6 +527,10 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
   // Large system text: the buttons scroll with the content, so a tall keyboard on a short phone
   // cannot leave the field no room between the title and the buttons (accessibility rule 6).
   const buttonsInScroll = fontScale >= STACK_SCALE;
+  // The amount step at large text also scrolls its title: with the keyboard open on a small phone at
+  // maximum display size the room above the keyboard is less than the title row, and a title outside
+  // the scroll left no room for the field (accessibility rule 6).
+  const titleInScroll = buttonsInScroll && step === 'amount';
   return (
     <SheetFrame
       visible={visible}
@@ -536,13 +540,14 @@ export default function ReceiveSheet({visible, onClose, coinId: fixedCoinId = nu
       fit
       cardStyle={list ? styles.listCard : styles.card}
       testID="receive-sheet">
-      {title}
+      {titleInScroll ? null : title}
       <ScrollView
         style={styles.shrink}
         contentContainerStyle={list ? styles.list : styles.content}
         keyboardShouldPersistTaps="handled"
         bounces={false}
         nestedScrollEnabled>
+        {titleInScroll ? title : null}
         {body}
         {buttons && buttonsInScroll ? <View style={[styles.buttons, step === 'amount' && styles.buttonsNear]}>{buttons}</View> : null}
       </ScrollView>

@@ -95,6 +95,7 @@ const KEYBOARD_LEAVE_MS = 450;
 // eslint-disable-next-line no-unused-vars
 // title: the name of a sheet that shows no title (Backup "Choose a way"): a header for screen
 // readers only, the first element of the sheet. Not with `fit` (iOS: see grabberSpace below).
+const SHEET_MIN_CONTENT = 72;
 export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe = true, holdsAction = false, fit = false, ownScroll = false, cardStyle, tightCardStyle, title, children, testID}) {
   const drawn = !IOS && holdsAction;
   const host = useSheetHost();
@@ -294,7 +295,10 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
   // text size outside the tight form is lower than this, so the limit changes nothing for it.
   const limitFor = (tightForm, keyboardHeight) => {
     const room = tightForm ? screenH - insets.top - 8 : screenH - insets.top - 16;
-    return Math.max(120, room - (tightForm || fontScale > 1 ? keyboardHeight : 0));
+    // The floor (was 120) is less than the handle row and one line of content: a small phone at
+    // maximum display size and 200 % text has less than 120 left above the keyboard, and a content
+    // higher than that room went behind the keyboard. The content scrolls inside what is left.
+    return Math.max(SHEET_MIN_CONTENT, room - (tightForm || fontScale > 1 ? keyboardHeight : 0));
   };
   const renderContent = (tightForm, limit = limitFor(tightForm, keyboard)) => (
     // collapsable={false}: a list inside the sheet must not become a direct child of the system
