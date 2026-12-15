@@ -319,3 +319,45 @@ describe('sign-in only when needed', () => {
     expect(mockSheet.visible).toBe(false);
   });
 });
+
+describe('a refresh while the error sheet is open', () => {
+  const {useIdentityCheck} = require('../useIdentityCheck');
+  let check;
+  function Harness() {
+    check = useIdentityCheck({navigation: {isFocused: () => true}});
+    return null;
+  }
+
+  // First S0 read fails, connectivity returns, a foreground refresh records in review (S2).
+  async function failThenReview() {
+    await clearIdentityRecord('a1');
+    resetIdentityCheckMemory();
+    await act(async () => {
+      tree = create(<Harness />);
+    });
+    await act(async () => check.reload());
+    expect(check.state).toBe(IDENTITY.NOT_STARTED);
+    mockStatus.mockRejectedValueOnce(Object.assign(new Error('Network Error'), {offline: true}));
+    await act(async () => check.verify());
+    expect(check.sheetProps.visible).toBe(true);
+    const staleTryAgain = check.sheetProps.buttons[0].onPress;
+    reply({review: review('pending')});
+    await act(async () => check.reload());
+    expect(check.state).toBe(IDENTITY.IN_REVIEW);
+    return staleTryAgain;
+  }
+
+  it('closes the stale error sheet', async () => {
+    await failThenReview();
+    expect(check.sheetProps.visible).toBe(false);
+    expect(mockLaunch).not.toHaveBeenCalled();
+  });
+
+  it('Try again does not open the SDK for a check already in review', async () => {
+    const staleTryAgain = await failThenReview();
+    await act(async () => staleTryAgain());
+    expect(mockLaunch).not.toHaveBeenCalled();
+    expect(check.state).toBe(IDENTITY.IN_REVIEW);
+    expect(check.busy).toBe(false);
+  });
+});

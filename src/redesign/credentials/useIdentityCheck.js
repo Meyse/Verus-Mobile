@@ -11,7 +11,7 @@ import {useStore} from 'react-redux';
 import ValuProvider from '../../utils/services/ValuProvider';
 import {SUMSUB_OUTCOME, isSumsubOffline, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
 import {AFTER_DISMISS, useAfterDismiss} from '../components/useAfterDismiss';
-import {IDENTITY, loadIdentityStatus, loadLocalIdentityStatus, stateAfterOutcome} from './proofOfPersonhoodStatus';
+import {CAN_VERIFY, IDENTITY, loadIdentityStatus, loadLocalIdentityStatus, stateAfterOutcome} from './proofOfPersonhoodStatus';
 import {markIdentityStarted, mayReadIdentityStatus, rememberOutcome, resetIdentityHidden, withOutcome} from '../state/identityState';
 
 // Tests: a new app start.
@@ -175,6 +175,13 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
       }
       before = fresh.state;
     }
+    // The latest state may have moved on meanwhile (a refresh while the error sheet was open, then
+    // Try again): the SDK opens only from a state that may start a check.
+    const latest = raw.current ? withOutcome(account, raw.current.state) : IDENTITY.NOT_STARTED;
+    if (!CAN_VERIFY.includes(latest)) {
+      setBusyBoth(false);
+      return latest;
+    }
     // Also the SDK's later token refreshes: never a token of another account or session.
     const getToken = async payload => {
       if (sessionOf() !== session) throw new Error('session changed');
@@ -248,6 +255,10 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
   // The sheet closes first; the check opens again once it is gone (iOS drops a screen presented
   // while a sheet is still leaving, and the SDK presents its own screen).
   const closeSheet = useCallback(() => setSheetOpen(false), []);
+  // A refresh moved the check on (in review, done): the error sheet and its Try again are stale.
+  useEffect(() => {
+    if (sheetOpen && state && !CAN_VERIFY.includes(state)) setSheetOpen(false);
+  }, [sheetOpen, state]);
   const retry = useCallback(() => {
     setSheetOpen(false);
     setRetrying(true);
