@@ -114,9 +114,15 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
   }, []);
 
   // Opens the SDK screens. Resolves to the new state, or null when the check did not open.
+  // A second tap before the button shows busy does not open a second check.
+  const busyRef = useRef(false);
+  const setBusyBoth = useCallback(value => {
+    busyRef.current = value;
+    setBusy(value);
+  }, []);
   const verify = useCallback(async () => {
-    if (busy) return null;
-    setBusy(true);
+    if (busyRef.current) return null;
+    setBusyBoth(true);
     const session = sessionOf();
     const account = accountOf();
     const before = status?.state ?? IDENTITY.NOT_STARTED;
@@ -126,13 +132,17 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
       result = await launchSumsubSdk(ValuProvider.getSumsubSdkToken, {}, {shouldLaunch: () => stillHere(session)});
     } catch (error) {
       if (!alive.current) return null;
-      setBusy(false);
+      setBusyBoth(false);
       showError(isSumsubOffline(error) ? CHECK_ERRORS.offline : CHECK_ERRORS.start);
       return null;
     }
-    if (!alive.current || sessionOf() !== session) return null;
+    if (!alive.current) return null;
+    if (sessionOf() !== session) {
+      setBusyBoth(false);
+      return null;
+    }
     if (result.outcome === SUMSUB_OUTCOME.ERROR) {
-      setBusy(false);
+      setBusyBoth(false);
       // result.message is a fixed text of sumsubSdk.js (never the SDK's errorMsg).
       showError({title: CHECK_ERRORS.start.title, body: result.message || CHECK_ERRORS.start.body});
       return null;
@@ -145,15 +155,19 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     } catch (e) {
       // Offline after the check: the SDK outcome shows.
     }
-    if (!alive.current || sessionOf() !== session) return null;
+    if (!alive.current) return null;
+    if (sessionOf() !== session) {
+      setBusyBoth(false);
+      return null;
+    }
     const state = stateAfterOutcome(server, result);
     if (state !== server && account) outcomes.set(account, {server, state});
     readId.current += 1;
     lastRead.current = Date.now();
     setStatus(s => ({reasonCode: s?.reasonCode ?? null, state}));
-    setBusy(false);
+    setBusyBoth(false);
     return state;
-  }, [accountOf, busy, sessionOf, showError, status, stillHere]);
+  }, [accountOf, sessionOf, setBusyBoth, showError, status, stillHere]);
 
   // The screen reader hears a new state once.
   const spoken = useRef(null);

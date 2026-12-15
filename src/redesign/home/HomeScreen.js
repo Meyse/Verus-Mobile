@@ -82,7 +82,7 @@ function HomeCard({icon, title, body, button, onPress, link, onLink, testID}) {
         </View>
       </View>
       {button || link ? (
-        <View style={{gap: 6}}>
+        <View style={styles.cardActions}>
           {button ? <ValuButton label={button} onPress={onPress} testID={`${testID}-button`} /> : null}
           {link ? <TextLink label={link} onPress={onLink} testID={`${testID}-link`} /> : null}
         </View>
@@ -387,6 +387,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  cardActions: {gap: 6},
   balance: {marginTop: 44, paddingHorizontal: 16, gap: 8},
   assets: {marginTop: 20, gap: 16},
   assetRow: {flexDirection: 'row', alignItems: 'center', gap: 12},
