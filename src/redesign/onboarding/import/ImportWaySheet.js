@@ -83,6 +83,7 @@ export function SmallTileRow({children}) {
 export default function ImportWaySheet({visible, onClose, onChoose, cloud = null}) {
   return (
     <SheetFrame visible={visible} onClose={onClose} grabber cardStyle={styles.card} testID="import-way-sheet">
+      <WaySheetTitle>Recover your wallet</WaySheetTitle>
       {cloud ? (
         <>
           <BigTile
@@ -117,8 +118,20 @@ export default function ImportWaySheet({visible, onClose, onChoose, cloud = null
   );
 }
 
+// The visible title of a sheet of choices (Max, 2026-12-14): the first element, a header.
+export function WaySheetTitle({children}) {
+  return (
+    <Text style={[type.titleSmall, sheetStyles.title]} accessibilityRole="header">
+      {children}
+    </Text>
+  );
+}
+
 export const sheetStyles = StyleSheet.create({
   card: {padding: 12, gap: 8},
+  // In line with the text of the tiles. The space above and below is that of "Select account"
+  // (32 from the handle, 24 to the first tile; measured on iOS 2026-12-14).
+  title: {color: colors.text, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 12},
   row: {flexDirection: 'row', gap: 8},
 });
 

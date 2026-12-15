@@ -1,8 +1,8 @@
 // Home parts of the credential flows (Figma "Home"): the open requests of this session as cards
 // (issuer, what it is, time, Dismiss and See more), the "Requests & Credentials" empty state, and
 // the activity rows of accepted credentials and passes.
-import React from 'react';
-import {StyleSheet, View} from 'react-native';
+import React, {useState} from 'react';
+import {Image, StyleSheet, View} from 'react-native';
 import {Text} from '../components/Text';
 import {SvgXml} from 'react-native-svg';
 import ValuButton from '../components/ValuButton';
@@ -19,12 +19,30 @@ const BUTTON_SLOP = {top: 4, bottom: 4};
 
 const KIND_TAG = {offer: 'Credential', pass: 'Pass', credential: 'Credential', share: 'Request'};
 
-// 40 x 40 tile in the card colour with the logo text (activity avatar, request card); dark or light
-// text, whichever reads better on that colour.
-export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo}) {
+// 40 x 40 tile in the card colour with the issuer mark (Figma Home "Activity") or else the logo
+// text; dark or light, whichever reads better on that colour.
+export function CredentialTile({colour = NEUTRAL_CARD_COLOUR, logo, logoImage, title}) {
+  const ink = cardTextColour(colour);
+  // An image the system cannot decode (for example a truncated PNG) shows the logo text, as the card does.
+  // The state names the failed source, so a reused tile with a new source tries the new image.
+  const uri = logoImage ? `data:${logoImage.mimetype};base64,${logoImage.base64}` : null;
+  const [brokenUri, setBrokenUri] = useState(null);
+  const broken = brokenUri === uri;
   return (
     <View style={[styles.tile, {backgroundColor: colour}]}>
-      <Text style={[type.labelSmall, {color: cardTextColour(colour)}]}>{logo || ''}</Text>
+      {logoImage && !broken ? (
+        // Decorative: the row title names the card.
+        <Image
+          source={{uri}}
+          style={[styles.tileImage, logoImage.transparent && {tintColor: ink}]}
+          onError={() => setBrokenUri(uri)}
+          accessibilityIgnoresInvertColors
+          accessibilityElementsHidden
+          importantForAccessibility="no"
+        />
+      ) : (
+        <Text style={[type.labelSmall, {color: ink}]}>{logo || (title || '').charAt(0).toUpperCase()}</Text>
+      )}
     </View>
   );
 }
@@ -115,7 +133,10 @@ export function useCredentialActivity() {
       at: i.receivedAt,
       title: i.card.name,
       body: i.card.kind === 'pass' ? 'Pass Accepted' : 'You accepted a credential',
-      tile: {colour: i.card.colour, logo: i.card.logo},
+      // Data that fails its integrity check is not issuer-branded: the neutral tile, no issuer colour or logo image.
+      tile: i.verified
+        ? {colour: i.card.colour, logo: i.card.logo, logoImage: i.card.logoImage, title: i.card.name}
+        : {logo: (i.card.name || '').charAt(0).toUpperCase()},
     }))
     .concat(sharedRows);
   // count: every stored item, also one without a time (it has no activity row but is real content), and each Shared row.
@@ -128,6 +149,7 @@ const styles = StyleSheet.create({
   muted: {color: colors.textSecondary},
   center: {textAlign: 'center'},
   tile: {width: 40, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center'},
+  tileImage: {width: 28, height: 28, resizeMode: 'contain'},
   list: {paddingHorizontal: 16, gap: 12, marginTop: 24},
   card: {padding: 16, gap: 20, borderRadius: radius.lg, backgroundColor: colors.surfaceCard, borderWidth: 1, borderColor: colors.border},
   cardRow: {flexDirection: 'row', gap: 12},

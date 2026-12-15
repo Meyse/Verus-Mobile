@@ -134,6 +134,15 @@ subprojects {
             details.because 'https://security.snyk.io/vuln/SNYK-JAVA-COMGOOGLECODEGSON-1730327'
         }
 
+        // react-native-vision-camera 4.7.3 asks for CameraX 1.5.0-alpha03, which throws a
+        // NullPointerException on Android 17 (API 37) when it lists the new dynamic range profiles,
+        // so the camera module fails to load. 1.5.2 and later skip the unknown profiles. Not 1.6+:
+        // it is not compatible with vision-camera 4.7.3. Remove when vision-camera asks for 1.5.2+.
+        if (details.requested.group == 'androidx.camera') {
+            details.useVersion '1.5.3'
+            details.because 'CameraX 1.5.0-alpha03 crashes on Android 17 dynamic range profiles'
+        }
+
         // Force media3 to 1.5.0 to avoid dexing issues with 1.8.0
         if (details.requested.group == 'androidx.media3') {
             details.useVersion '1.5.0'

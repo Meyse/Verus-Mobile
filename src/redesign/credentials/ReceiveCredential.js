@@ -26,10 +26,10 @@ const PROBLEM_TEXT = {
   [OFFER_PROBLEM.badSignature]: 'The issuer signature is not valid. Do not accept this credential.',
   [OFFER_PROBLEM.unverified]: 'The wallet could not check the issuer signature. Check your connection and try again.',
   [OFFER_PROBLEM.wrongRecipient]: 'This credential was made for a different ID than the request names.',
-  [OFFER_PROBLEM.notMine]: 'This credential is for an ID that is not in this account.',
+  [OFFER_PROBLEM.notMine]: 'This credential is for an ID that is not in this profile.',
   [OFFER_PROBLEM.expired]: 'This credential has expired.',
   [OFFER_PROBLEM.badExpiry]: 'The expiry date of this credential cannot be read. Do not accept it.',
-  [OFFER_PROBLEM.wrongNetwork]: 'This credential is for another network than this request and account.',
+  [OFFER_PROBLEM.wrongNetwork]: 'This credential is for another network than this request and profile.',
   [OFFER_PROBLEM.badPacketSignature]: 'The signature on this request is not valid. Do not accept this credential.',
   insecure: 'This request downloads the credential without encryption (http). The wallet allows that only on testnet.',
   download: 'The wallet could not download the credential. Check your connection and try again.',
@@ -244,21 +244,26 @@ export default function ReceiveCredential({navigation, route}) {
       ) : null}
       {refused ? (
         <View style={styles.refusal} accessibilityLiveRegion="polite" testID="receive-refusal">
-          <Text style={[type.titleSmall, styles.refusalTitle]}>{PROBLEM_TITLE[state.problem] ?? 'Not accepted'}</Text>
+          <Text style={[type.titleSmall, styles.refusalTitle]} accessibilityRole="header">{PROBLEM_TITLE[state.problem] ?? 'Not accepted'}</Text>
           <Text style={[type.body, styles.refusalText]}>{PROBLEM_TEXT[state.problem]}</Text>
           {state.reason ? <Text style={[type.caption, styles.refusalText]}>{state.reason}</Text> : null}
         </View>
       ) : null}
       {state.saveError ? <Text style={[type.body, {color: colors.error}]}>{state.saveError}</Text> : null}
       {card ? (
+        // The whole card is the one control; its info or close sign (Figma) shows that. Its name is
+        // the card's own text, so the full card reads every field.
         <Pressable
           onPress={() => setFull(f => !f)}
           accessibilityRole="button"
-          accessibilityHint={full ? 'Shows the card front' : 'Shows every field'}>
+          accessibilityState={{expanded: full}}
+          accessibilityHint={full ? 'Shows the card front' : 'Shows every field'}
+          testID="receive-card-toggle">
           {/* A refused card keeps full contrast (no fade) and carries a mark: EXPIRED, or NOT VALID (not when it could not be checked). */}
           <CredentialCard
             card={card}
             variant={full ? 'full' : 'front'}
+            corner={full ? 'close' : 'info'}
             expired={state.problem === OFFER_PROBLEM.expired || state.problem === OFFER_PROBLEM.badExpiry}
             notValid={refused && !RETRYABLE.has(state.problem)}
             testID="receive-card"

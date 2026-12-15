@@ -76,8 +76,9 @@ The Home scanner shows its hint and errors in an opaque top band (`surfaceCard`)
   `borderField`); it was out of this task's scope.
 
 - Rule 12, not met: Manage accounts reorders accounts by drag only; screen readers have "Move up" /
-  "Move down", but a sighted user who cannot drag has no button. The Money chart shows a value only
-  by touching the chart. Both need a visible control: a design decision.
+  "Move down", but a sighted user who cannot drag has no button. The Money chart showed a value only
+  by touching the chart (done on 2026-12-14: a tap pins a bar, two buttons step). The Manage accounts
+  buttons are done too (see "A way without a gesture").
 - Reduce Motion in Onboarding and Backup is read when a step opens: a change of the setting while a
   flow is open applies from the next step.
 
@@ -166,10 +167,9 @@ size and display size at maximum), most at risk first:
 | Account > Manage accounts: each account row | `accounts/ManageAccounts.js` | order changes only by a drag on the handle (screen readers: actions on the handle) | a "Move up" and a "Move down" button on each row, left of the drag handle: chevron icon with no fill, 44 x 44 pt on iOS, 48 x 48 dp on Android, round ripple on Android, dimmed press on iOS; screen reader names "Move Alice up" / "Move Alice down"; off (dimmed, state "dimmed") at the top and bottom row. The drag stays | 12, 4, 8 | A visible way that needs no drag |
 | Account > Manage accounts: each account row | `accounts/ManageAccounts.js`, `accounts/AccountUi.js` | rows on a fixed 60 high slot; the whole row was one screen reader element, so the handle inside it could not be reached on iOS | the step between rows is the highest measured row (at least 60 + 12, as before); the row's texts are one element and the buttons and handle are their own | 6, 8 | Rows grow with the system text size; each control is reachable |
 | Money > a coin; Money > details: the chart | `money/parts.js` BarChart, `CoinDetailScreen.js`, `MoneyDetailsScreen.js` | the value shows only while a finger drags on the chart; screen readers heard "Value over time" | screen readers: one adjustable element; its value sums up the range ("From Today 1:00 AM, $10.00, to Now, $12.40. Low ..., High ..."); swipe up / down moves point by point and reads each point. No visible change | 12 | A way that needs no drag (screen readers) |
+| Money > a coin; Money > details: the chart and the label row above it | `money/parts.js` BarChart, BalanceBlock, `useChartPoint`; `CoinDetailScreen.js`, `MoneyDetailsScreen.js` | the value shows only while a finger drags on the chart | a tap on the chart (no real movement) pins the bar: it keeps the selected colour, the label row shows its time and the amount its value. Two round buttons (30 circle, 48 touch area with `hitSlop`, fill `fillIconButton`, chevron icon, ripple on Android, dimmed press on iOS) go one bar back or forward: "Previous point" and "Next point"; "Previous" is dimmed and disabled on the first bar; "Next" on the newest bar clears the pin. A new range, a drag or leaving the screen also clears it. A pin does not lock the scroll. The time label has a minimum width; the row wraps at a large text size. Screen readers: the adjustable value reads the pinned bar | 12, 4, 8 | A way that needs no hold and no drag (sighted users) |
 
-Not built (needs a visible component, a design decision): a visible way to read one chart value
-without a drag for a sighted user (for example a tap that keeps the point selected, or arrow
-buttons under the chart).
+Done on 2026-12-14: a visible way to read one chart value without a drag (see the row above).
 
 ### iOS tab bar, selected tab (rule 3)
 
@@ -196,7 +196,7 @@ Account tab could use the SF Symbol `a.circle` / `a.circle.fill` pair. Done on 2
 - Android tab bar labels: up to 150 %, then they shrink to fit their tab.
 - Chart ranges wrap to a second line at a large text size.
 - iOS tab bar on iOS 15 to 18: done on 2026-12-14, the selected tab has a filled icon (see above). The same day Max asked for the filled icon on iOS 26 also: `iosTabIcon` no longer tests the iOS version; the Account symbol has no fill when not selected on every version.
-- Money chart: a visible way to read one value without a drag (sighted users) is not built.
+- Money chart: done on 2026-12-14, a tap pins a bar and two round buttons step one bar (see "A way without a gesture").
 
 ### Found by review (Codex, round 2)
 
@@ -409,3 +409,88 @@ resolution above corrects both. After the merge: `Failures: 0`.
 5. iOS, Reduce Motion on (also switched with a step open): onboarding and backup steps change with
    a fade only, no slide, also on Back and on the swipe back.
 6. Android, onboarding at 200 %: the progress bar next to the back circle does not cover the circle.
+
+## TalkBack round, 2026-12-14
+
+TalkBack on an Android 16 emulator, commit 95d07a6b (accessibility rule 8: each element has a name,
+a role and a state; the focus order follows the screen). Branch `claude/talkback-fixes`. Device QA
+is still open: the fixes come from the code; the list below says what to check.
+
+Cause common to findings 1, 2 and 4: on Android a `Pressable` is focusable by default.
+`accessible={false}` alone does not take it out of the TalkBack order; it then is a stop with no
+name ("Unlabelled"). Cause of finding 3: Android does not read the children of a view in tree order.
+`ViewGroup.addChildrenForAccessibility` sorts them by place (a view fully above another first, then
+the left edge, then the top edge, then the larger view first).
+
+| No. | Finding | Cause | Fix | Files |
+| --- | --- | --- | --- | --- |
+| 1 | Tab bar: an extra "Unlabelled" stop per tab, and "Q" on Account | The ripple `Pressable` inside the pill is focusable (`accessible={false}` only) | Inner `Pressable`: `focusable={false}`, `importantForAccessibility="no-hide-descendants"`. The tab is the one stop. Position "1 of 5": not added. React Native sets the Android collection info (needed for "1 of 5") only on a scroll view; `accessibilityCollectionItem` is an internal prop and alone gives no position | `home/AndroidTabBar.js` |
+| 2 | Home: first stop "Unlabelled" at the top | The hexagon picture (`Image`, `accessible={false}`) at the top, first in the tree | The picture is out of the tree (`importantForAccessibility="no"`, `accessibilityElementsHidden`). The same `focusable={false}` on the other `Pressable` parts with `accessible={false}`: `LogoTile`, the phrase word slot, the "Name your account" title tap | `home/HomeScreen.js`, `components/Layout.js`, `components/PhraseGrid.js`, `onboarding/screens/NameProfile.js` |
+| 3 | Back (and "Reorder") is the last stop on Manage accounts, Add account steps, Money details, recovery phrase | The screens draw `TopBar` after their full-screen content (at 0, 0). Android sorts by place: the content (left 0) comes before the bar (left 20) | One fix in `TopBar`: the bar is in a frame that starts 1 dp left of the screen edge, at the top (`collapsable={false}`, `pointerEvents="box-none"`, draws nothing). It sorts before any sibling that starts at the edge. The bar is at the same place. No screen changed | `components/Layout.js` |
+| 4 | Sheets: focus goes to a full-screen "Unlabelled" scrim; a double tap there closes the sheet | System sheet: the scrim of react-native-screens (`DimmingView`) has a click listener (tap outside), so it is a clickable full-screen node. Drawn sheet: the scrim `Pressable` was focusable | Patch `patches/react-native-screens+4.30.1.patch`: `DimmingView` is `IMPORTANT_FOR_ACCESSIBILITY_NO`; touch users still close by a tap outside. Drawn scrim: `focusable={false}`. On open (Android) the focus moves to the sheet title (the first header `Text` inside the sheet registers through `HeaderRegisterContext` in `components/Text.js`), else to the `title` header, else to the handle ("Close"), 600 ms after open (three tries, for a slow phone). The page behind stays hidden (`SheetHost`, no change) | `components/Sheet.js`, `components/Text.js`, `components/drawnSheet.js`, `patches/` |
+| 5 | Backup "Choose a way" sheet has no heading | The sheet shows no title at all | New `SheetFrame` prop `title`: a header for screen readers only, 1 dp high, the first element (the handle row is 1 dp lower, so nothing moves by more than half a point). Given to Backup "Choose a way", Import "Choose a way", Welcome "Create or recover a wallet". Headers added: Manage accounts "Your accounts", Receive Credential refusal title, Share Request refusal title. The other sheet and screen titles had a header already | `components/Sheet.js`, `backup/BackupWaySheet.js`, `onboarding/import/ImportWaySheet.js`, `onboarding/import/ChooseSheet.js`, `accounts/ManageAccounts.js`, `credentials/ReceiveCredential.js`, `credentials/ShareRequest.js` |
+| 6 | Unlock "Show password" has no state | Decision, no code change: a button whose name says the action and changes ("Show password", "Hide password"), with no checked state. Both platforms read a changed name of the focused element; a name and a state together would say the same thing twice | none | — |
+| 7 | Add account: "Account name" read twice | A visible label next to a field that has the same `accessibilityLabel` | Partly. `FIELD_LABEL` in `components/Text.js` (spread on the visible label): the label is out of the tree, the field carries the name. Password fields, both platforms: `PasswordField`, `PasswordPill`, Backup password, Chip password. Plain text fields (Account name, Private key): `TEXT_FIELD_LABEL`, hidden on iOS only. Not on Android, because TalkBack speaks the value of a filled text field and not its name (`EditTextDescription`: text first, then the description); without the label stop a filled "Account name" has no name. Android keeps two stops there | `components/Text.js`, `components/PasswordFields.js`, `components/PasswordPill.js`, `onboarding/screens/*.js` |
+| 8 | Manage accounts: nothing spoken after "Move <name> up / down" | The focus stays on the button; nothing in it changes | `AccessibilityInfo.announceForAccessibility("<name> moved to position N of M")` after each saved move (buttons, handle actions, drag); a failed save announces "The order was not saved. Try again." | `accounts/ManageAccounts.js`, `accounts/accountList.js` |
+| 9 | Recovery phrase: "Verify it, next" | The step names are commands; the state came after the name | "Next step: Verify it", "Step done: Keep it secret" (`stepLabel`). The done row is now one element (`accessible`) on iOS too | `components/Layout.js` |
+
+Tests: `components/__tests__/screenReaderOrder.unit.test.js` (the top bar frame, the step label),
+`components/__tests__/sheetGrabber.unit.test.js` (the sheet title is a header before the handle and
+gets the focus), `accounts/__tests__/manageAccountsMove.unit.test.js` (the announcement).
+
+### To check on a device
+
+1. TalkBack, tab bar: one stop per tab ("Home, tab, selected"); Account: one stop with the account
+   name, no letter; the long press action still works.
+2. TalkBack, Home: the first stop is "Scan QR code", no "Unlabelled".
+3. TalkBack, Manage accounts, Add account steps, Money details, Coin detail, Settings, recovery
+   phrase: Back is the first stop, then the bar actions ("Reorder"), then the content. Touch: Back,
+   Reorder and the iOS shared back button work as before; nothing at the top left edge moved.
+4. TalkBack, each sheet (system sheet: Select account, Receive, Choose a way; drawn sheet: a
+   password sheet): when it opens, the focus is on the title (or "Close"); no "Unlabelled" stop;
+   explore by touch on a button in the sheet selects that button and a double tap presses it; the
+   page behind is not reachable. Touch: a tap outside still closes the sheet. Needs a new app build
+   (native patch).
+5. TalkBack and VoiceOver, Backup "Choose a way": the first element is "Choose a way, heading"; the
+   handle and the tiles did not move.
+6. TalkBack and VoiceOver, Unlock: "Show password" becomes "Hide password" after a double tap, and
+   the new name is spoken.
+7. VoiceOver, Add account: "Account name" is read once, as the field name. TalkBack and VoiceOver,
+   the password fields: the name is read once. TalkBack, Account name filled: the label stop gives the
+   name, the field gives the value.
+8. TalkBack and VoiceOver, Manage accounts: after "Move Alice down" the reader says "Alice moved to
+   position 2 of 3".
+9. TalkBack and VoiceOver, recovery phrase steps: "Next step: Verify it".
+10. VoiceOver, the same screens as 3: Back is the first element. VoiceOver order was not heard in
+    this round; the frame change does not depend on it.
+
+### Found by review (Codex, TalkBack round)
+
+| Finding | Result |
+| --- | --- |
+| TalkBack does not speak the name of a filled text field; with its label hidden, a filled "Account name" had no name | Fixed: the label of a plain text field stays in the tree on Android (`TEXT_FIELD_LABEL`) |
+| Select account, Add account and other sheets with a visible header got the focus on "Close" | Fixed: the first header `Text` inside a sheet registers itself (`HeaderRegisterContext`) |
+| A failed save announced the new place, and the row went back with no word | Fixed: the place is announced after the save; a failure is announced |
+| The focus move 600 ms after open can take the focus from a user who explores the sheet in that time | Not fixed: React Native gives no event for "the sheet is on the screen" on Android, and no way to read where the focus is. Check on a device |
+| The top bar test renders the bar alone | Not changed: the order comes from Android's sort, which only a device shows (device check 3) |
+| The handle moves down 0.5 dp in a sheet with `title` | Accepted: the header must end where the handle row starts, or Android sorts the handle first |
+
+### Needs Max's eye (TalkBack round)
+
+- Backup "Choose a way", Import "Choose a way" and "Create or recover a wallet" show no title. The
+  screen reader header is a stopgap; a visible title is a design decision.
+
+### Visible sheet titles, 2026-12-14
+
+Max asked for a visible title on the three sheets that had a header for screen readers only. Backup: "Back up your wallet". Import: "Recover your wallet". First start: "Create or recover a wallet". The title is the first element and a header (`WaySheetTitle`). The `title` prop of `SheetFrame` (header for screen readers only) has no user now.
+
+## Round 3c: four Android failures (tested on 83ddb2dd; approved by Max 2026-12-15)
+
+| No. | Failure | File | Change |
+| --- | --- | --- | --- |
+| 1 | 200 % font, maximum display size, 360 dp: Receive > Request amount with the keyboard open hides the sheet (rule 6) | `money/ReceiveSheet.js`, `components/Sheet.js` `limitFor` | The amount step scrolls its title with the field and buttons from 130 %; the content floor above the keyboard is 72 (was 120). Cause not seen on a device: the room above the keyboard is below 120 there. A device must confirm |
+| 2 | 412 dp, 200 %, maximum display size: "Credential.." (rule 6) | `home/AndroidTabBar.js` | The labels are measured at the size they are shown at, and the size steps down by 0.25 until the widest fits; before, one linear scaling of one measurement left it a pixel short |
+| 3 | 360 dp, 200 %, maximum display size: Scan QR hint under the gesture bar (rule 6) | `onboarding/screens/ScanQr.js` | The hint moves up to end 16 above the bottom inset; at the default size it stays at its place |
+| 4 | Creating: the spinner turns with Remove animations on (rule 11) | `onboarding/screens/Creating.js` | `useReduceMotion`: no repeat, no rotation, also when the setting changes |
+
+Tests: `home/__tests__/androidTabBar.unit.test.js`, `onboarding/__tests__/creatingSpinner.unit.test.js`.

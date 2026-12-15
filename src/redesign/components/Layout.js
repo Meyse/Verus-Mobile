@@ -666,8 +666,22 @@ export function HeaderButton({label, onPress, testID}) {
 
 // Back button + thin progress bar (+ an optional pill at the right).
 // Android: the circle of the back button is at BACK_LEFT_ANDROID on every screen. iOS: unchanged.
-export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID}) {
+// Screen reader order (TalkBack, 2026-12-14): the screens draw the top bar after their content, so it
+// stays on top. Android does not read in tree order: it sorts the children of each view by place
+// (top, then left; on a tie the larger view first). The content (full screen, at 0, 0) came first
+// and Back was the last stop. The frame below starts 1 dp left of the screen edge, at the top: it
+// sorts before any sibling that starts at the edge, so Back and the actions are the first stops. The
+// frame draws nothing and takes no touch (box-none); the bar is at the same place as before.
+export function TopBar(props) {
   const top = useTopBarTop();
+  return (
+    <View style={[styles.topBarFrame, {height: top + BACK_SIZE}]} pointerEvents="box-none" collapsable={false} testID="top-bar-frame">
+      <TopBarRow {...props} top={top} />
+    </View>
+  );
+}
+
+function TopBarRow({onBack, progress, right, backIcon, backLabel, backTestID, top}) {
   const barLeft = IS_ANDROID ? BACK_LEFT_ANDROID : SIDE;
   const {width} = useWindowDimensions();
   // Paper: bar from x 80; iOS ends 80 from the right edge (W242 on 402), Android 16 (W316 on 412).
@@ -675,7 +689,7 @@ export function TopBar({onBack, progress, right, backIcon, backLabel, backTestID
   const rightGap = right ? SIDE + 110 + 36 : IS_ANDROID ? 16 : 80;
   const barWidth = Math.max(40, width - 80 - rightGap);
   return (
-    <View style={[styles.topBar, {top}, IS_ANDROID && {left: barLeft}]} pointerEvents="box-none">
+    <View style={[styles.topBar, {top, left: barLeft + FRAME_OUT, right: SIDE}]} pointerEvents="box-none">
       {onBack ? (
         <BackButton onPress={onBack} icon={backIcon} label={backLabel} testID={backTestID} />
       ) : (
@@ -1041,11 +1055,15 @@ export function LogoTile({tileStyle, onPress, icon = 'valuLogo'}) {
   );
   if (!onPress) return inner;
   return (
-    <Pressable onPress={onPress} accessible={false}>
+    <Pressable onPress={onPress} accessible={false} focusable={false}>
       {inner}
     </Pressable>
   );
 }
+
+// What a screen reader says for a step of the step list. The step names are commands ("Verify it"):
+// "Verify it, next" sounded like an order (TalkBack round, 2026-12-14). The state comes first.
+export const stepLabel = (name, done) => (done ? `Step done: ${name}` : `Next step: ${name}`);
 
 // Step list (R07, R09): done steps with a check, next steps dimmed.
 export function DoneSteps({steps}) {
@@ -1053,7 +1071,7 @@ export function DoneSteps({steps}) {
   return (
     <View style={{gap: 16}}>
       {steps.map(name => (
-        <View key={name} style={styles.stepRow} accessibilityLabel={`${name}, done`}>
+        <View key={name} style={styles.stepRow} accessible accessibilityLabel={stepLabel(name, true)}>
           <Icon name="checkCircle" />
           <Text style={[type.label, styles.stepText]}>{name}</Text>
         </View>
@@ -1067,7 +1085,7 @@ export function NextSteps({steps}) {
   return (
     <View style={{gap: 24}}>
       {steps.map(name => (
-        <Text key={name} style={[type.label, styles.stepText]} accessibilityLabel={`${name}, next`}>
+        <Text key={name} style={[type.label, styles.stepText]} accessibilityLabel={stepLabel(name, false)}>
           {name}
         </Text>
       ))}
@@ -1120,12 +1138,14 @@ export function ErrorText({children, style, reveal = false}) {
   );
 }
 
+// The top bar frame starts this far left of the screen edge (TopBar).
+const FRAME_OUT = 1;
+
 const styles = StyleSheet.create({
   flex: {flex: 1},
+  topBarFrame: {position: 'absolute', top: 0, left: -FRAME_OUT, right: 0},
   topBar: {
     position: 'absolute',
-    left: SIDE,
-    right: SIDE,
     height: BACK_SIZE,
     flexDirection: 'row',
     alignItems: 'center',

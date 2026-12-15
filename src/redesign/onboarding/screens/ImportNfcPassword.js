@@ -3,7 +3,7 @@
 // password. "Scan a different chip" goes back to Welcome with the import sheet open.
 import React, {useRef, useState} from 'react';
 import {Platform, Pressable, StyleSheet, View} from 'react-native';
-import {Text, TextInput} from '../../components/Text';
+import {FIELD_LABEL, Text, TextInput} from '../../components/Text';
 import ValuButton, {TextLink} from '../../components/ValuButton';
 import {DenseScreen, ErrorText, Heading, StepList, TopBar, useFocusOnArrival} from '../../components/Layout';
 import Icon from '../../components/Icon';
@@ -81,7 +81,7 @@ export default function ImportNfcPassword({navigation}) {
             body="Enter the password you used when you wrote the chip."
           />
           <View style={styles.group}>
-            <Text style={[type.bodyStrong, styles.label]}>Chip password</Text>
+            <Text {...FIELD_LABEL} style={[type.bodyStrong, styles.label]}>Chip password</Text>
             <View style={[styles.field, {borderColor: wrong ? colors.error : focused ? colors.accent : colors.borderField}]}>
               <TextInput
                 ref={input}

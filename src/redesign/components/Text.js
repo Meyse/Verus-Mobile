@@ -17,8 +17,8 @@
 // it is already large text (WCAG: 24 px and up), and at 150 % a 28 title is 42, three times the 14
 // body text, while a 200 % title split single words ("Credenti / als"). A caller's own lower cap
 // wins.
-import React from 'react';
-import {PixelRatio, StyleSheet, Text as NativeText, TextInput as NativeTextInput, useWindowDimensions} from 'react-native';
+import React, {createContext, useCallback, useContext, useRef} from 'react';
+import {Platform, PixelRatio, StyleSheet, Text as NativeText, TextInput as NativeTextInput, useWindowDimensions} from 'react-native';
 
 // a11y-reason: WCAG 1.4.4 asks for 200 %; past it the text keeps its 200 % size.
 export const MAX_TEXT_SCALE = 2;
@@ -59,13 +59,38 @@ export const stackStyles = StyleSheet.create({
 // The same outside a component (a style computed once); prefer useStacked, which follows a change.
 export const isStacked = () => PixelRatio.getFontScale() >= STACK_SCALE;
 
+// The visible label of a field whose input carries the same accessibilityLabel (accessibility rule 9:
+// the label stays on the screen). Screen readers then read the name once, on the field (TalkBack
+// round, 2026-12-14: "Account name" was read twice). Spread it on the label: <Text {...FIELD_LABEL}>.
+export const FIELD_LABEL = {accessibilityElementsHidden: true, importantForAccessibility: 'no'};
+// The same for a plain text field (not a password), on iOS only. TalkBack speaks the value of a
+// filled text field and not its name (contentDescription); a password field speaks its name. On
+// Android the visible label of a text field stays a stop of its own, so the name is heard.
+export const TEXT_FIELD_LABEL = Platform.OS === 'ios' ? FIELD_LABEL : {};
+
+// A sheet (components/Sheet.js) gives a register function here: the first header text inside it
+// registers, and the screen reader focus goes to it when the sheet opens. register(node, true / false).
+export const HeaderRegisterContext = createContext(null);
+
 export function Text({fixedLines = false, numberOfLines, maxFontSizeMultiplier, ...props}) {
   const {fontScale} = useWindowDimensions();
   const wraps = fontScale > 1 && !fixedLines && !props.adjustsFontSizeToFit;
+  const register = useContext(HeaderRegisterContext);
+  const shown = useRef(null);
+  const headerRef = useCallback(
+    node => {
+      if (node) register?.(node, true);
+      else if (shown.current) register?.(shown.current, false);
+      shown.current = node;
+    },
+    [register],
+  );
+  const asSheetTitle = register && props.accessibilityRole === 'header' && props.ref == null;
   return (
     // a11y-reason: the default caps of this file (200 %, display text 150 %), see the top.
     <NativeText
       {...props}
+      {...(asSheetTitle ? {ref: headerRef} : null)}
       numberOfLines={wraps ? undefined : numberOfLines}
       maxFontSizeMultiplier={capFor(props.style, maxFontSizeMultiplier)}
       allowFontScaling

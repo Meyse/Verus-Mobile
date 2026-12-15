@@ -2,7 +2,7 @@
 // blue outline when focused, red on an error), with a show/hide eye.
 import React, {forwardRef, useState} from 'react';
 import {Platform, Pressable, StyleSheet, View} from 'react-native';
-import {Text, TextInput} from './Text';
+import {FIELD_LABEL, Text, TextInput} from './Text';
 import Icon from './Icon';
 import {useRevealOnFocus} from './Layout';
 import {colors, type} from '../theme/tokens';
@@ -23,7 +23,7 @@ const PasswordPill = forwardRef(function PasswordPill(
   const border = error ? colors.error : focused ? colors.accent : colors.borderField;
   return (
     <View style={styles.group}>
-      <Text style={[type.bodyStrong, styles.label]}>{label}</Text>
+      <Text {...FIELD_LABEL} style={[type.bodyStrong, styles.label]}>{label}</Text>
       <View style={[styles.field, {borderColor: border}]}>
         <TextInput
           ref={ref}

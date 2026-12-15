@@ -24,7 +24,7 @@ function Stack({items, onOpen, testID}) {
             accessibilityLabel={`${item.card.name}${!item.verified ? ', not verified' : item.expired ? ', expired' : ''}`}
             accessibilityHint="Opens the card"
             style={({pressed}) => [i > 0 && styles.overlap, pressed && styles.pressed]}>
-            <CredentialCard card={item.card} variant={last ? 'front' : 'strip'} expired={item.expired} notVerified={!item.verified} testID={`credential-${item.id.slice(0, 8)}`} />
+            <CredentialCard card={item.card} variant={last ? 'front' : 'strip'} corner={last ? 'info' : null} expired={item.expired} notVerified={!item.verified} testID={`credential-${item.id.slice(0, 8)}`} />
           </Pressable>
         );
       })}
@@ -48,7 +48,7 @@ export default function CredentialsTab({navigation}) {
         testID="credentials-tab">
         {!loaded ? <ActivityIndicator color={colors.text} /> : null}
         {loaded && error ? (
-          <Text style={[type.body, styles.muted]}>The wallet could not read your credentials. Lock and open the account, then try again.</Text>
+          <Text style={[type.body, styles.muted]}>The wallet could not read your credentials. Lock and open the profile, then try again.</Text>
         ) : null}
         {loaded && !error && items.length === 0 ? (
           <View style={styles.empty} testID="credentials-empty">

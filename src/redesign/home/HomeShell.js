@@ -1,26 +1,25 @@
 // New Home shell: five tabs (Home, Credentials, Money, Agents, Account) and the screens they open.
 // The account switcher (accounts/AccountsContext.js) wraps the stack: its sheets open from the tab
-// bar, the Account tab and Manage accounts.
+// bar, the Account tab and Manage profiles.
 // iOS: the system tab bar (react-native-screens), which is Liquid Glass on iOS 26.
 // Android: the Material 3 navigation bar (AndroidTabBar.js).
 // The credential sheets (Receive Credential, Share Request) are system sheets from a native stack
 // around the JS stack (components/nativeSheet.js). Scan QR: a system sheet on iOS, a full-screen
 // page of the JS stack on Android (DESIGN.md, Platform: Android).
-import React, {useEffect, useMemo, useState} from 'react';
-import {AccessibilityInfo, Platform, StatusBar} from 'react-native';
-import {TransitionPresets, createStackNavigator} from '@react-navigation/stack';
+import React, {useEffect, useMemo} from 'react';
+import {Platform, StatusBar} from 'react-native';
+import {CardStyleInterpolators, TransitionPresets, createStackNavigator} from '@react-navigation/stack';
 import {ThemeProvider, useTheme} from '@react-navigation/native';
 import {createBottomTabNavigator} from '@react-navigation/bottom-tabs';
 import {createNativeBottomTabNavigator} from '@react-navigation/bottom-tabs/unstable';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
-import {useReducedMotion} from 'react-native-reanimated';
 import {useDeeplinkForward} from '../state/useDeeplinkForward';
 import {colors} from '../theme/tokens';
 import {FULL_SHEET_FILL, NATIVE_SHEET} from '../components/nativeSheet';
 import {useDarkSystemStyle} from '../components/darkSystemStyle';
 import {SheetHost} from '../components/systemSheet';
 import {SharedBack} from '../components/Layout';
-import {androidPageOptions} from '../components/stackMotion';
+import {androidPageOptions, useReduceMotion} from '../components/stackMotion';
 import {HOME_PREVIEW, PreviewStackState, usePreviewController} from '../components/usePredictiveBack';
 import BackupNavigator from '../backup/BackupNavigator';
 import AndroidTabBar from './AndroidTabBar';
@@ -55,9 +54,11 @@ const SheetStack = createNativeStackNavigator();
 const requestIdOf = ({params}) => params?.requestHex;
 
 const TAB_NAMES = ['Home', 'Credentials', 'Money', 'Agents', 'Account'];
+// The shown tab names. The route keeps the name "Account"; the user sees "Profile" (Max, 2026-12-14).
+const TAB_TITLES = {Account: 'Profile'};
 
 const iosOptions = (name, initial) => ({
-  title: name,
+  title: TAB_TITLES[name] ?? name,
   // The library calls this with focused true and false (@react-navigation/bottom-tabs 7.22, unstable native tabs).
   tabBarIcon: ({focused}) => iosTabIcon(name, initial, focused),
 });
@@ -147,7 +148,7 @@ function Tabs() {
           key={name}
           name={name}
           component={TAB_SCREENS[name] ?? PlaceholderScreen}
-          options={IS_IOS ? iosOptions(name, initial) : {title: name}}
+          options={IS_IOS ? iosOptions(name, initial) : {title: TAB_TITLES[name] ?? name}}
         />
       ))}
     </Tab.Navigator>
@@ -190,39 +191,34 @@ const MAIN_STACK_OPTIONS = {headerShown: false, cardStyle: {backgroundColor: col
 // HOME_PREVIEW: the back gesture preview, Android 16+ (components/predictiveBack.js); null elsewhere.
 const ANDROID_MAIN_STACK_OPTIONS = {...MAIN_STACK_OPTIONS, ...androidPageOptions(false, HOME_PREVIEW)};
 const ANDROID_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, ...androidPageOptions(true, HOME_PREVIEW)};
-
-// Android: the system "Remove animations" setting, also when it changes while the app runs (the
-// Reanimated value is read once at start).
-function useAndroidReduceMotion() {
-  const atStart = useReducedMotion();
-  const [reduce, setReduce] = useState(atStart);
-  useEffect(() => {
-    if (IS_IOS) return undefined;
-    let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then(v => alive && setReduce(v))
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
-    return () => {
-      alive = false;
-      sub?.remove();
-    };
-  }, []);
-  return reduce;
-}
+// iOS Reduce Motion: a pushed page fades in and out instead of the slide (accessibility rule 11).
+// The fade keeps the shift as an animated value that is always 0. When the setting is switched on
+// while a page is open, the page under it has a shift from the slide (about 40 pt to the left)
+// that runs on the native side; a plain 0 does not reach the native view, an animated 0 does.
+const ZERO = {inputRange: [0, 1], outputRange: [0, 0]};
+const forFadeIOS = props => {
+  const {cardStyle} = CardStyleInterpolators.forFadeFromCenter(props);
+  const progress = props.next ? props.next.progress : props.current.progress;
+  return {cardStyle: {...cardStyle, transform: [{translateX: progress.interpolate(ZERO)}]}};
+};
+const IOS_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, cardStyleInterpolator: forFadeIOS};
 
 // Every screen of the new Home. Android: also Scan QR, a full-screen page with the platform motion.
 // iOS: one fixed glass back button above the stack (SharedBack); each pushed screen gives it its
-// icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add account
+// icon and action through BackButton or TopBar (DESIGN.md, Platform: iOS). Backup and Add profile
 // give theirs to it too.
 // Android: each page opens with the page motion of Android 17 (fade and grow, stackMotion.js).
 // Android 16+: a back swipe previews the page's close (components/predictiveBack.js).
-// iOS: the default slide, unchanged.
+// iOS: the default slide; a fade with Reduce Motion.
+// Reduce Motion (iOS) and Remove animations (Android) are followed also when they change while the
+// app runs: React Navigation keeps a card's style until its interpolator changes (stackMotion.js).
 function MainStack() {
-  const reduceMotion = useAndroidReduceMotion();
+  const reduceMotion = useReduceMotion();
   const {controller: preview, screenLayout} = usePreviewController(HOME_PREVIEW, reduceMotion);
   const screenOptions = IS_IOS
-    ? MAIN_STACK_OPTIONS
+    ? reduceMotion
+      ? IOS_MAIN_STACK_OPTIONS_STILL
+      : MAIN_STACK_OPTIONS
     : reduceMotion
       ? ANDROID_MAIN_STACK_OPTIONS_STILL
       : ANDROID_MAIN_STACK_OPTIONS;

@@ -10,10 +10,10 @@
 // Keyboard: the system sheet (and the drawn sheet) rises above the keyboard. On a short phone, when
 // the sheet and the keyboard do not fit on the screen, the content takes its tight form
 // (SheetTightContext; Question below).
-import React, {useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {NavigationContext} from '@react-navigation/native';
-import {BackHandler, Keyboard, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
-import {Text} from './Text';
+import {AccessibilityInfo, BackHandler, Keyboard, ScrollView, StyleSheet, View, useWindowDimensions} from 'react-native';
+import {HeaderRegisterContext, Text} from './Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
 import ValuButton from './ValuButton';
@@ -50,7 +50,9 @@ export function SheetScroll({children, style, contentContainerStyle, testID}) {
     <ScrollView
       style={[styles.scroll, style]}
       contentContainerStyle={contentContainerStyle}
-      scrollEnabled={scrolls}
+      // Android: a ScrollView with scrolling off drops the hover of TalkBack's explore by touch
+      // (ReactScrollView.dispatchGenericMotionEvent), so its content says nothing on a touch.
+      scrollEnabled={scrolls || !IOS}
       showsVerticalScrollIndicator={scrolls}
       bounces={false}
       nestedScrollEnabled
@@ -64,6 +66,10 @@ export function SheetScroll({children, style, contentContainerStyle, testID}) {
 }
 
 let sheetCount = 0;
+// Android: the time from `open` to the end of the slide in of the sheet (system and drawn), after
+// which the screen reader focus moves into the sheet.
+const SHEET_FOCUS_MS = 600;
+
 // Android: the keyboard slides down in 0.34 s at most (system default) after keyboardDidHide.
 const KEYBOARD_LEAVE_MS = 450;
 
@@ -87,7 +93,10 @@ const KEYBOARD_LEAVE_MS = 450;
 // onBack: Android Back, when it steps back inside the sheet instead of closing it (default onClose).
 // tightCardStyle: added to cardStyle while the content has its tight form (keyboard open, short phone).
 // eslint-disable-next-line no-unused-vars
-export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe = true, holdsAction = false, fit = false, ownScroll = false, cardStyle, tightCardStyle, children, testID}) {
+// title: the name of a sheet that shows no title (Backup "Choose a way"): a header for screen
+// readers only, the first element of the sheet. Not with `fit` (iOS: see grabberSpace below).
+const SHEET_MIN_CONTENT = 72;
+export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe = true, holdsAction = false, fit = false, ownScroll = false, cardStyle, tightCardStyle, title, children, testID}) {
   const drawn = !IOS && holdsAction;
   const host = useSheetHost();
   const navigation = useContext(NavigationContext);
@@ -229,12 +238,46 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
   useEffect(() => (open && !IOS && !drawn ? holdNoWindowPan() : undefined), [open, drawn]);
 
   const close = () => !held() && latest.current.onClose?.();
+  // Screen readers (TalkBack round, 2026-12-14). Android: when the sheet opens, the focus moves into
+  // it: to its visible title (the first header Text inside it, components/Text.js), else to the
+  // `title` header, else to its first
+  // element (the handle, "Close"). The scrim of the system sheet is no element (patch of
+  // react-native-screens, DimmingView). iOS moves the VoiceOver focus into a presented sheet itself.
+  const titleRef = useRef(null);
+  const registerTitle = useCallback((node, on) => {
+    if (on && !titleRef.current) titleRef.current = node;
+    else if (!on && titleRef.current === node) titleRef.current = null;
+  }, []);
+  const srTitleRef = useRef(null);
+  const handleRef = useRef(null);
+  useEffect(() => {
+    if (IOS || !open) return undefined;
+    let timer;
+    // The system sheet comes some frames after `open` (systemSheet.js, ActiveStack): a slow phone
+    // may not have the content yet; then try again, at most three times.
+    const tryFocus = left => {
+      timer = setTimeout(() => {
+        const node = titleRef.current ?? srTitleRef.current ?? handleRef.current;
+        if (node) AccessibilityInfo.sendAccessibilityEvent(node, 'focus');
+        else if (left > 1) tryFocus(left - 1);
+      }, SHEET_FOCUS_MS);
+    };
+    tryFocus(3);
+    return () => clearTimeout(timer);
+  }, [open, screenId]);
+  // The header for screen readers only, 1 high, above the handle (the handle row is 1 lower, so the
+  // handle stays at its place within half a point). Android orders the elements by place: the
+  // header is first because it ends where the handle row starts.
+  const srTitle = title ? (
+    <View ref={srTitleRef} style={styles.srTitle} accessible accessibilityRole="header" accessibilityLabel={title} testID="sheet-title" />
+  ) : null;
   // The handle is the one "Close" element for screen readers (Max, 2026-12-09: no close button).
   // Android draws it; it has no touch handler, only the accessibility activation closes. iOS: the
   // system grabber.
   const handle = dismissible ? (
     <View
-      style={styles.handleRow}
+      ref={handleRef}
+      style={[styles.handleRow, title && styles.handleRowAfterTitle]}
       accessible
       accessibilityRole="button"
       accessibilityLabel="Close"
@@ -244,7 +287,7 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
       <View style={styles.handle} />
     </View>
   ) : (
-    <View style={styles.handleRow} />
+    <View style={[styles.handleRow, title && styles.handleRowAfterTitle]} />
   );
   // The highest the content may be: the room under the status bar (the limit `fit` had), and in the
   // tight form the room above the keyboard that the tight form was made for. With a larger system
@@ -252,7 +295,10 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
   // text size outside the tight form is lower than this, so the limit changes nothing for it.
   const limitFor = (tightForm, keyboardHeight) => {
     const room = tightForm ? screenH - insets.top - 8 : screenH - insets.top - 16;
-    return Math.max(120, room - (tightForm || fontScale > 1 ? keyboardHeight : 0));
+    // The floor (was 120) is less than the handle row and one line of content: a small phone at
+    // maximum display size and 200 % text has less than 120 left above the keyboard, and a content
+    // higher than that room went behind the keyboard. The content scrolls inside what is left.
+    return Math.max(SHEET_MIN_CONTENT, room - (tightForm || fontScale > 1 ? keyboardHeight : 0));
   };
   const renderContent = (tightForm, limit = limitFor(tightForm, keyboard)) => (
     // collapsable={false}: a list inside the sheet must not become a direct child of the system
@@ -281,16 +327,19 @@ export function SheetFrame({visible, onClose, onBack, onDismiss, grabber, swipe 
           its parent (the padding of a question, the space of the grabber). This empty view is a real
           view (collapsable={false}), so the path ends here and a SheetScroll keeps its place. A `fit`
           sheet that brings its own ScrollView keeps the behaviour it always had. */}
-      {IOS ? <View collapsable={fit} style={styles.grabberSpace} /> : handle}
-      {fit || ownScroll ? (
-        <View collapsable={false} style={[cardStyle, tightForm && tightCardStyle, styles.fitBody]}>
-          <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
-        </View>
-      ) : (
-        <SheetScroll contentContainerStyle={[cardStyle, tightForm && tightCardStyle]}>
-          <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
-        </SheetScroll>
-      )}
+      {IOS ? <View collapsable={fit} style={[styles.grabberSpace, title && styles.grabberSpaceAfterTitle]} /> : srTitle}
+      {IOS ? srTitle : handle}
+      <HeaderRegisterContext.Provider value={registerTitle}>
+        {fit || ownScroll ? (
+          <View collapsable={false} style={[cardStyle, tightForm && tightCardStyle, styles.fitBody]}>
+            <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
+          </View>
+        ) : (
+          <SheetScroll contentContainerStyle={[cardStyle, tightForm && tightCardStyle]}>
+            <SheetTightContext.Provider value={tightForm}>{children}</SheetTightContext.Provider>
+          </SheetScroll>
+        )}
+      </HeaderRegisterContext.Provider>
     </View>
   );
   if (drawn) {
@@ -417,8 +466,12 @@ const styles = StyleSheet.create({
   bodyIos: {paddingBottom: 4},
   // Room for the system grabber of iOS.
   grabberSpace: {height: 14},
+  // With the header for screen readers (1 high) under it: the content stays at its place.
+  grabberSpaceAfterTitle: {height: 13},
+  srTitle: {height: 1, alignSelf: 'stretch'},
   // Material 3 drag handle: 32 x 4 in a 36 high row.
   handleRow: {height: 36, alignItems: 'center', justifyContent: 'center'},
+  handleRowAfterTitle: {height: 35},
   handle: {width: 32, height: 4, borderRadius: 2, backgroundColor: '#FFFFFF66'},
   // The content shrinks inside the sheet when it is higher than the room (then it scrolls).
   fitBody: {flexShrink: 1},

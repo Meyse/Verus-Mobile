@@ -61,7 +61,11 @@ same subject.
 | 2026-12-14 | Android 17 top row (Max, "go, with the circle"): the back and close button is a soft round fill, 40 dp, white at 12 % (later the same day `#404040A8`, readable on the gradient and the camera; see [Back button and close mark](#back-button-and-close-mark-material-3-icon-button)), and its left edge is at 20 dp on every screen (Android 17 keeps the button fixed; the content keeps its own edge). The tall sheets go up to the status bar (detent 1.0, 28 dp corners and handle stay), and their title sits next to the X on the left in the type of a full-screen page title. Replaces the rule of 2026-12-11 "a plain white icon, no circle, no fill" and the 93 % height of the tall sheets. See [Platform: Android](#platform-android). |
 | 2026-12-14 | Android predictive back (Max): on Android 16 and later a back swipe on a pushed page of the new Home stack previews the close (the page shrinks to 90 % with rounded corners and moves with the finger, the page before shows behind it), as Android 17 Settings. Release goes back with the page close from there; a cancelled swipe springs back. Android 15 and older, "Remove animations", sheets and the other places stay as before. See [Back gesture](#back-gesture). |
 | 2026-12-14 | Predictive back strength (measured on an Android 17 emulator): the preview follows the finger's travel, scale `1 − 0.15 (1 − e^(−4x))` (85 % at the end), shift 23 dp from the left edge only, corners 28 dp (token kept; the system has about 40 dp) full from x = 0.1, dim 45 % by a scrim. Replaces the linear 90 % preview. See [Back gesture](#back-gesture). |
+| 2026-12-14 | Sheets of choices have a visible title (Max, 2026-12-14): backup "Back up your wallet", import "Recover your wallet", first start "Create or recover a wallet" (`WaySheetTitle` in `onboarding/import/ImportWaySheet.js`). The Paper artboards show these sheets with no title. |
+| 2026-12-14 | "Profile", not "Account" (Max, after the Figma "Screens V4" frames "Credentials/ID's"): one seed is one profile. All user-facing text in the redesign says profile: the tab "Profile", "Select profile", "Add profile", "Manage profiles", "Remove profile", "Name your profile". Code names, route names and test IDs keep "account". Not changed: "Google account" and "iCloud account" (other accounts), the Welcome button "Set up or recover a crypto account" (Paper V01-A copy). The "Select profile" sheet follows the Figma sheet: one card (fill `#00000052`, radius 24, 16 inside), rows 16 above and below and 8 at the sides, a 40 px tile, a 1 px `#FFFFFF14` line under each profile row, "Add profile" as the last row with a `#3D3D3D` disc. No outline per row and no gradient outline on the open profile; a check on the right marks it until the profile badges come (the Figma sheet has no mark). The Receive sheet drops its gradient outline too. The gradient pill on the Profile tab stays (the Figma Me screen has one). |
 | 2026-12-14 | iOS, every version: the selected tab has a filled icon (Max, 2026-12-14), so colour is not the only sign. First built for iOS 15 to 18 only; Max asked for it on iOS 26 (Liquid Glass) also, the same day. Android is unchanged. See [Tab bar](#tab-bar). |
+| 2026-12-14 | Money chart: a tap pins a bar; two round buttons step one bar (Max's idea round, accessibility rule 12). |
+| 2026-12-15 | "Your ID" header and profile rows with placeholders (Max): the Profile tab top follows the Figma "Your ID" frame (Screens V4): a 124 photo in a 140 ring with the 4 px blue-to-green gradient stroke, the 28 blue Valu badge at the lower right, then the profile icon (40, emoji on a colour circle), the name (20 semibold) and a chevron, which open "Select profile", then the Valu ID (14). It replaces the letter tile and the gradient pill. "Select profile" and "Manage profiles" rows show the photo (40), the Valu ID as the second line and the icon (32) on the right; "Select profile" keeps the check on the open profile. Until the onboarding gives real ones, the photo is a grey dithered figure of a woman (clearly a placeholder; `scripts/placeholder-face.py`), the Valu ID is made from the profile name ("Profile QA" → `profile_qa.valu@`; a real Valu ID wins), and the icon and colour are picked from five by the profile key. |
 
 ### Artboards
 
@@ -828,6 +832,23 @@ Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
   the label (left 109, top 156).
 - Do: keep the amount on one line (`white-space: pre`).
 - Do not: add a currency code or a change percentage; the designs have none.
+
+### Money chart (bar chart and label row)
+
+- 24 bars. A drag shows the bar under the finger (its time label and value in the label row of the
+  balance block); on release the value goes away.
+- A tap (press and release with no real movement) pins the bar under the finger. It keeps the
+  selected colour; the label row shows its time label and the amount shows its value. A pin does
+  not lock the page scroll. A new range, a drag, "Next" on the newest bar, or leaving the screen
+  clears it.
+- While a bar is pinned the label row has a round button on each side of the time label: "Previous
+  point" and "Next point" (one bar back or forward). The circle is 30, fill `#FFFFFF1A` (as the
+  copy button), white chevron 16; the touch area is 48 (`hitSlop`). Press feedback is the platform
+  form (Material ripple on Android, dimmed circle on iOS). "Previous" on the first bar is dimmed
+  and disabled. The time label has a minimum width, so the buttons do not move. At a large text
+  size the row wraps.
+- The flat empty chart has no tap and no buttons. Screen readers keep the one adjustable element;
+  its value reads the pinned bar.
 
 ### Navigation bar (top)
 
