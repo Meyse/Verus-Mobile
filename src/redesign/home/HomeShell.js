@@ -190,11 +190,14 @@ const MAIN_STACK_OPTIONS = {headerShown: false, cardStyle: {backgroundColor: col
 const ANDROID_MAIN_STACK_OPTIONS = {...MAIN_STACK_OPTIONS, ...androidPageOptions(false)};
 const ANDROID_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, ...androidPageOptions(true)};
 // iOS Reduce Motion: a pushed page fades in and out instead of the slide (accessibility rule 11).
-// The fade sets the shift to 0: when the setting is switched on while a page is open, the page
-// under it keeps the shift the slide gave it (about 40 pt to the left) unless the new style sets it.
+// The fade keeps the shift as an animated value that is always 0. When the setting is switched on
+// while a page is open, the page under it has a shift from the slide (about 40 pt to the left)
+// that runs on the native side; a plain 0 does not reach the native view, an animated 0 does.
+const ZERO = {inputRange: [0, 1], outputRange: [0, 0]};
 const forFadeIOS = props => {
   const {cardStyle} = CardStyleInterpolators.forFadeFromCenter(props);
-  return {cardStyle: {...cardStyle, transform: [{translateX: 0}]}};
+  const progress = props.next ? props.next.progress : props.current.progress;
+  return {cardStyle: {...cardStyle, transform: [{translateX: progress.interpolate(ZERO)}]}};
 };
 const IOS_MAIN_STACK_OPTIONS_STILL = {...MAIN_STACK_OPTIONS, cardStyleInterpolator: forFadeIOS};
 
