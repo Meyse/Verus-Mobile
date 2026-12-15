@@ -325,6 +325,21 @@ describe('sign-in only when needed', () => {
     expect(mockSheet.visible).toBe(false);
   });
 
+  // iOS round a3r5 (2026-12-15): the check was started on another phone, or before the profile was
+  // recovered here: S0 on this phone, started on Valu. Verify now opens the check at once, as
+  // Continue would; the user does not press a second time.
+  it('Verify now on S0 when Valu has an unfinished check: the SDK opens at once', async () => {
+    await clearIdentityRecord('a1');
+    resetIdentityCheckMemory();
+    reply({review: review('init')});
+    await open();
+    expect(mockStep.title).toBe('Verify your identity');
+    mockLaunch.mockResolvedValueOnce({outcome: 'incomplete', status: 'Incomplete'});
+    await press();
+    expect(mockLaunch).toHaveBeenCalledTimes(1);
+    expect(mockStep.title).toBe('Finish your identity check');
+  });
+
   // Device round 2026-12-15: offline at S0 one phone showed "No internet connection" (the SDK
   // launch) and the other "The identity check could not start" (the read before it). One sheet now.
   it('offline at S0: the read before the check shows the same offline sheet as the SDK launch, at once', async () => {

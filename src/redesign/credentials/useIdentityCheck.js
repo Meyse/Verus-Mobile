@@ -151,9 +151,11 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     let before = raw.current?.state ?? IDENTITY.NOT_STARTED;
     // From now on Home and onboarding may sign in to Valu for this profile.
     markIdentityStarted(account);
-    // S0 can be local only (no read before Verify now): a check started in the old UI or before
-    // this build is on the server. Read it first; when the server has a check, show its state and
-    // do not open the SDK screens.
+    // S0 can be local only (no read before Verify now): a check started in the old UI, before this
+    // build, on another phone or before the profile was recovered here is on the server. Read it
+    // first and show its state. The SDK screens open when that state may start a check (not
+    // started, not finished, check again), as Continue and Try again do; else (in review, done)
+    // they do not open.
     if (before === IDENTITY.NOT_STARTED) {
       // Offline: the offline sheet at once, as the SDK launch shows it (no wait for the read to time
       // out, and the same sheet on every phone).
@@ -181,9 +183,10 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
         return null;
       }
       if (id === readId.current) show(account, fresh);
-      if (fresh.state !== IDENTITY.NOT_STARTED) {
+      const shown = withOutcome(account, fresh.state);
+      if (!CAN_VERIFY.includes(shown)) {
         setBusyBoth(false);
-        return withOutcome(account, fresh.state);
+        return shown;
       }
       before = fresh.state;
     }
