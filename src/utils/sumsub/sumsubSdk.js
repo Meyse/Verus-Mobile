@@ -110,9 +110,10 @@ export const createTokenRefreshHandler = (getSumsubSdkToken, payload) => () =>
   fetchSumsubToken(getSumsubSdkToken, payload);
 
 const sdkHandlers = {
-  onStatusChanged: event => {
+  // No status values in the log: they are the verification outcome (sensitive).
+  onStatusChanged: () => {
     if (__DEV__) {
-      console.log(`Sumsub SDK status: ${event?.prevStatus} -> ${event?.newStatus}`);
+      console.log('Sumsub SDK status changed');
     }
   },
   onEvent: event => {

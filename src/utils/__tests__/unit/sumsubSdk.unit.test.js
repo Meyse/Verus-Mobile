@@ -265,4 +265,17 @@ describe('launchSumsubSdk', () => {
     expect(result.outcome).toBe(SUMSUB_OUTCOME.ERROR);
     expect(result.message).not.toContain('first-token');
   });
+
+  it('the debug log never shows the verification status (the outcome is sensitive)', async () => {
+    const chain = builder();
+    mockInit.mockReturnValue(chain);
+    mockLaunch.mockResolvedValue({success: true, status: 'Pending'});
+    await launchSumsubSdk(jest.fn().mockResolvedValue(tokenReply('first-token')), {});
+    const handlers = chain.withHandlers.mock.calls[0][0];
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    handlers.onStatusChanged({prevStatus: 'Pending', newStatus: 'FinallyRejected'});
+    const text = log.mock.calls.flat().join(' ');
+    log.mockRestore();
+    expect(text).not.toMatch(/Pending|FinallyRejected/);
+  });
 });
