@@ -28,7 +28,7 @@ let mockReduce = false;
 jest.mock('../../components/stackMotion', () => ({useReduceMotion: () => mockReduce}));
 
 import {PASS_FAN_MOTION, usePassFanMotion} from '../passFanMotion';
-import {FAN_BOX, FAN_CARDS} from '../PassFan';
+import {FAN_ART, FAN_CARDS} from '../PassFan';
 
 const KINDS = ['left', 'right', 'humanPass'];
 const WIDTH = 300;
@@ -63,7 +63,7 @@ const mount = navigation =>
   });
 
 // The card centres in px: the back cards' offset to the HumanPass in the stack.
-const k = WIDTH / FAN_BOX.width;
+const k = WIDTH / FAN_ART.width;
 const offset = kind => ({
   x: (FAN_CARDS.humanPass.x - FAN_CARDS[kind].x) * k,
   y: (FAN_CARDS.humanPass.y - FAN_CARDS[kind].y) * k,

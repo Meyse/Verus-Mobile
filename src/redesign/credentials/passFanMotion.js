@@ -14,7 +14,7 @@ import {useEffect, useRef} from 'react';
 import Animated, {cancelAnimation, useAnimatedStyle, useSharedValue, withDelay, withSpring} from 'react-native-reanimated';
 import {useReduceMotion} from '../components/stackMotion';
 import {useCardEntered} from '../backup/useCardEntered';
-import {FAN_BOX, FAN_CARDS} from './PassFan';
+import {FAN_ART, FAN_CARDS} from './PassFan';
 
 export const PASS_FAN_MOTION = Object.freeze({
   name: 'Fan out',
@@ -42,7 +42,7 @@ function useEntered(navigation) {
 export function usePassFanMotion({width, navigation}) {
   const reduce = useReduceMotion();
   const entered = useEntered(navigation);
-  const k = width / FAN_BOX.width;
+  const k = width / FAN_ART.width;
   const m = PASS_FAN_MOTION;
   // 0: the stack, 1: the fan. Reduce Motion: the fan from the first frame.
   const start = reduce ? 1 : 0;

@@ -14,19 +14,24 @@ import Svg, {Circle, Defs, LinearGradient, Path, Rect, Stop} from 'react-native-
 import {OUTLINE_GRADIENT as OUTLINE_STOPS, colors} from '../theme/tokens';
 import {IDENTITY} from './proofOfPersonhoodStatus';
 
-// The design box (viewBox 150 x 112). Each card is 160 x 100 scaled by 0.74 (118.4 x 74), placed at
-// its top left and turned about its centre (fan-variations.html, variation 8).
-export const FAN_BOX = {width: 150, height: 112};
+// The design box. Each card is 160 x 100 scaled by 0.74 (118.4 x 74), placed at its top left and
+// turned about its centre (fan-variations.html, variation 8). The artwork is 150 x 112; a turned card
+// reaches past it (the right card about 5 above, the cards 2 to the sides, with the stroke), and a
+// parent that clips (the sheet's ScrollView) would cut it. So the box holds the artwork plus that
+// inset: 3 left and right, 6 on top, and the cards are placed by it.
+export const FAN_ART = {width: 150, height: 112};
+const INSET = {x: 3, top: 6};
+export const FAN_BOX = {width: FAN_ART.width + 2 * INSET.x, height: FAN_ART.height + INSET.top};
 const CARD = {width: 118.4, height: 74, scale: 0.74};
 export const FAN_CARDS = Object.freeze({
-  left: {x: 4, y: 8, rotate: -9},
-  right: {x: 28, y: 4, rotate: 8},
-  humanPass: {x: 15, y: 28, rotate: 0},
+  left: {x: 4 + INSET.x, y: 8 + INSET.top, rotate: -9},
+  right: {x: 28 + INSET.x, y: 4 + INSET.top, rotate: 8},
+  humanPass: {x: 15 + INSET.x, y: 28 + INSET.top, rotate: 0},
 });
 // Back cards first: the HumanPass is drawn on top.
 const ORDER = ['left', 'right', 'humanPass'];
 
-// Graphic width (px) of each size. The intro can be smaller (`width`) on a narrow phone.
+// Artwork width (px) of each size (the graphic is FAN_BOX.width / FAN_ART.width wider, its inset). The intro can be smaller (`width`) on a narrow phone.
 export const PASS_FAN_WIDTH = Object.freeze({tile: 36, sheet: 150, intro: 300});
 
 // Fill of the cards: the colour behind the graphic, so a front card hides the lines behind it.
@@ -63,8 +68,8 @@ const INK = colors.surfaceCard;
 // tile: 18 at right -6, bottom -6 of the 40 tile; sheet: 30 at right 9, bottom 2 of the 150 box.
 const BADGE = {
   tile: {size: 18, ring: 2, glyph: 12, ringColor: '#1C1C1C'},
-  sheet: {size: 30, ring: 3, glyph: 20, ringColor: colors.surface, cx: 126 / 150, cy: 95 / 112},
-  intro: {size: 40, ring: 4, glyph: 26, ringColor: colors.surface, cx: 126 / 150, cy: 95 / 112},
+  sheet: {size: 30, ring: 3, glyph: 20, ringColor: colors.surface, cx: (126 + INSET.x) / FAN_BOX.width, cy: (95 + INSET.top) / FAN_BOX.height},
+  intro: {size: 40, ring: 4, glyph: 26, ringColor: colors.surface, cx: (126 + INSET.x) / FAN_BOX.width, cy: (95 + INSET.top) / FAN_BOX.height},
 };
 
 function BadgeGlyph({kind, size}) {
@@ -146,13 +151,14 @@ let fanCount = 0;
 // PASS_FAN_WIDTH[size]). CardView, cardStyle: the motion of the cards (passFanMotion.js).
 export default function PassFan({state, loadError = false, size = 'sheet', width, CardView = View, cardStyle, testID}) {
   const [id] = React.useState(() => `passFan${++fanCount}`);
-  const graphicW = width ?? PASS_FAN_WIDTH[size];
-  const k = graphicW / FAN_BOX.width;
+  const artW = width ?? PASS_FAN_WIDTH[size];
+  const k = artW / FAN_ART.width;
+  const graphicW = FAN_BOX.width * k;
   const graphicH = FAN_BOX.height * k;
   const dashed = !passIsReady(state);
   const badge = badgeFor(state, loadError);
   const b = BADGE[size];
-  const scale = size === 'intro' ? graphicW / PASS_FAN_WIDTH.intro : 1;
+  const scale = size === 'intro' ? artW / PASS_FAN_WIDTH.intro : 1;
   const bSize = b.size * scale;
   const outer = bSize + 2 * b.ring;
 
