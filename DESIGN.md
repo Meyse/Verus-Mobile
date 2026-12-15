@@ -826,7 +826,18 @@ Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
 - Sheet: the [Sheet](#sheet-and-alert) with the fan (150 wide) in place of
   the 48 icon, title, text, then Verify now / Continue (white) with "Not
   now" (quiet), or one white "Try again", or no button (the app reads the
-  status by itself).
+  status by itself). S5 (rejected for good) has one quiet "Hide"
+  [Text button](#text-button) and no filled button: it hides the row for
+  that profile for good (stored per profile; it goes with the profile's
+  identity memory when the profile is removed or its name is used again).
+- While the check starts (Verify now pressed, until the Sumsub screens
+  close) the row does not open its sheet: the small system spinner takes
+  the place of the chevron, and screen readers hear the row as busy (it
+  stays focusable). The Sumsub screens open only once the sheet is gone, on
+  both platforms, and no other Home sheet opens meanwhile.
+- Verify now on S0 reads the status from Valu first: a check started in the
+  old UI or before this build shows its state, and the Sumsub screens do
+  not open.
 - Pass-card fan (`src/redesign/credentials/PassFan.js`): three outline
   cards (viewBox 150 × 112, each 118.4 × 74, radius 5.4; back cards at
   −9° and 8°), stroke `#51A4FD` → `#21CBFF` → `#45FC7E` (1.8 px, the

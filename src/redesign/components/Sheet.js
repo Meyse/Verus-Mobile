@@ -16,7 +16,7 @@ import {AccessibilityInfo, BackHandler, Keyboard, ScrollView, StyleSheet, View, 
 import {HeaderRegisterContext, Text} from './Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
-import ValuButton from './ValuButton';
+import ValuButton, {TextLink} from './ValuButton';
 import {BackdropSourceContext} from './backdropSource';
 import {ContextBridge, IOS, SheetStackView, useSheetHost} from './systemSheet';
 import {DrawnSheet, SheetScrollsContext, SheetTightContext, isTight} from './drawnSheet';
@@ -410,7 +410,8 @@ function HostedSheet({host, id, sheet}) {
   return null;
 }
 
-// One question: icon (48 x 48 outline), title, body, then up to two buttons [{label, onPress, variant}].
+// One question: icon (48 x 48 outline), title, body, then up to two buttons [{label, onPress, variant}]
+// (variant: a ValuButton variant, or 'text' for a text button).
 // The question content. Tight (keyboard open on a short phone): no icon, no body text, less space,
 // and the two buttons in one row (the confirm button on the right), so the title, the field and
 // both buttons stay on the screen, also with an error line under the field. The user read the body
@@ -432,18 +433,23 @@ function Question({icon, art, title, body, children, buttons}) {
       </SheetScroll>
       {buttons.length > 0 ? (
         <View style={[styles.buttons, tight && buttons.length === 2 && styles.buttonsTight]}>
-          {buttons.map(b => (
-            <ValuButton
-              key={b.label}
-              label={b.label}
-              onPress={b.onPress}
-              variant={b.variant ?? 'secondary'}
-              testID={b.testID}
-              loading={b.loading}
-              disabled={b.disabled}
-              style={tight && buttons.length === 2 ? styles.buttonTight : undefined}
-            />
-          ))}
+          {buttons.map(b =>
+            // variant 'text': a quiet text button (DESIGN.md, Text button), not filled.
+            b.variant === 'text' ? (
+              <TextLink key={b.label} label={b.label} onPress={b.onPress} testID={b.testID} />
+            ) : (
+              <ValuButton
+                key={b.label}
+                label={b.label}
+                onPress={b.onPress}
+                variant={b.variant ?? 'secondary'}
+                testID={b.testID}
+                loading={b.loading}
+                disabled={b.disabled}
+                style={tight && buttons.length === 2 ? styles.buttonTight : undefined}
+              />
+            ),
+          )}
         </View>
       ) : null}
     </>

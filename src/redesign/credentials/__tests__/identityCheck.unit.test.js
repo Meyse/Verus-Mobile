@@ -243,6 +243,8 @@ describe('Identity check screen', () => {
     await open();
     let answer;
     mockLaunch.mockResolvedValue({outcome: 'pending', status: 'Pending'});
+    // The read before the SDK (S0: no check on the server), then the read after it, which waits.
+    mockStatus.mockResolvedValueOnce({reply: {success: true, data: {review: null}}});
     mockStatus.mockReturnValueOnce(new Promise(resolve => (answer = resolve)));
     act(() => {
       mockStep.actions.props.onPress();
@@ -291,14 +293,29 @@ describe('sign-in only when needed', () => {
   it('a profile that never pressed Verify now: no Valu request, the check is not started (S0)', async () => {
     await clearIdentityRecord('a1');
     resetIdentityCheckMemory();
-    reply({review: {reviewStatus: 'pending'}});
+    reply({review: null});
     await open();
     expect(mockStatus).not.toHaveBeenCalled();
     expect(mockStep.title).toBe('Verify your identity');
-    // Verify now opens the check and reads Valu after it.
+    // Verify now reads Valu first (no check there), opens the check and reads Valu after it.
     mockLaunch.mockResolvedValueOnce({outcome: 'pending', status: 'Pending'});
     await press();
     expect(mockLaunch).toHaveBeenCalledTimes(1);
+    expect(mockStatus).toHaveBeenCalledTimes(2);
+    expect(mockStep.title).toBe('Identity check in review');
+  });
+
+  // A check started in the old UI, or before this build, has no Verify now flag: S0 is local.
+  it('Verify now on S0 when Valu already has a check: shows its state, the SDK does not open', async () => {
+    await clearIdentityRecord('a1');
+    resetIdentityCheckMemory();
+    reply({review: review('pending')});
+    await open();
+    expect(mockStep.title).toBe('Verify your identity');
+    await press();
     expect(mockStatus).toHaveBeenCalledTimes(1);
+    expect(mockLaunch).not.toHaveBeenCalled();
+    expect(mockStep.title).toBe('Identity check in review');
+    expect(mockSheet.visible).toBe(false);
   });
 });

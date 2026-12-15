@@ -41,6 +41,7 @@ import {
 import AnimatedActivityIndicator from "../../../../../components/AnimatedActivityIndicator";
 import ValuProvider from "../../../../../utils/services/ValuProvider";
 import { launchSumsubSdk, isSumsubTokenRouteMissing, sumsubReviewMessage, SUMSUB_OUTCOME } from "../../../../../utils/sumsub/sumsubSdk";
+import { markIdentityStarted } from "../../../../../redesign/state/identityState";
 import { VALU_SERVICE_ID, ATTESTATION_SERVICE_ID } from "../../../../../utils/constants/services";
 import { VALU_SERVICE } from "../../../../../utils/constants/intervalConstants";
 import { setServiceLoading } from "../../../../../actions/actionCreators";
@@ -256,6 +257,8 @@ const ValuAttestation = (props) => {
     // Continue with proof of personhood in the native Sumsub SDK screens. Falls back to the
     // web flow below while the server has no /sumsub-sdk-token route (HTTP 404).
     const continueProofOfPersonhood = async (identityInfo) => {
+        // The new Home reads the check status for this profile from now on (new UI sign-in gate).
+        markIdentityStarted(activeAccount?.accountHash);
         try {
             setLoading(true);
             const sdkResult = await launchSumsubSdk(ValuProvider.getSumsubSdkToken, identityInfo ? {

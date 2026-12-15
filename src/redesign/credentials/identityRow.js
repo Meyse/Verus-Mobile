@@ -6,9 +6,11 @@
 // decorative).
 //
 // Sheet buttons (DESIGN.md): at most one filled white button, the other action quiet; no blue.
-// primary: the white button. quiet: the second, quiet button.
-// action: 'verify' opens the check (the Sumsub screens), 'hide' hides the row until the next app
-// start ("Not now"), 'read' reads the status again.
+// primary: the white button. quiet: the second, quiet button (text: true: a text button, not
+// filled).
+// action: 'verify' opens the check (the Sumsub screens), 'hide' hides the row (dismissIdentityCard:
+// until the next app start for "Not now", for good for a final rejection), 'read' reads the status
+// again.
 import {IDENTITY, reasonText} from './proofOfPersonhoodStatus';
 
 const VERIFY = {label: 'Verify now', action: 'verify'};
@@ -55,12 +57,13 @@ export const identityRowFor = ({state, reasonCode, loadError = false} = {}) => {
         sheet: {body: reasonText(reasonCode), primary: {label: 'Try again', action: 'verify'}},
       };
     case IDENTITY.REJECTED:
-      // TODO(Max): no support link or address in the app yet: the text says it, no button.
+      // TODO(Max): no support link or address in the app yet: the text says it. The only button is
+      // a quiet "Hide": the row goes for this profile for good (stored, state/identityState.js).
       return {
         state,
         title: 'We could not verify your identity',
         line: 'Contact Valu support.',
-        sheet: {body: 'You cannot try again in the app. Contact Valu support.'},
+        sheet: {body: 'You cannot try again in the app. Contact Valu support.', quiet: {label: 'Hide', action: 'hide', text: true}},
       };
     case IDENTITY.APPROVED:
       // S9: the last read failed: a way to read again.

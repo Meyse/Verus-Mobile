@@ -32,7 +32,7 @@ describe('identity row and sheet per state', () => {
     expect(identityRowFor({state: IDENTITY.DONE})).toBeNull();
   });
 
-  it('sheet actions: Verify now / Continue with Not now (S0, S1); Try again (S4, S9); nothing else', () => {
+  it('sheet actions: Verify now / Continue with Not now (S0, S1); Try again (S4, S9); Hide (S5); nothing else', () => {
     const actions = state => {
       const {primary, quiet} = identityRowFor(state).sheet;
       return [primary && `${primary.label}:${primary.action}`, quiet && `${quiet.label}:${quiet.action}`].filter(Boolean);
@@ -41,8 +41,12 @@ describe('identity row and sheet per state', () => {
     expect(actions({state: IDENTITY.STARTED})).toEqual(['Continue:verify', 'Not now:hide']);
     expect(actions({state: IDENTITY.RETRY})).toEqual(['Try again:verify']);
     expect(actions({state: IDENTITY.APPROVED, loadError: true})).toEqual(['Try again:read']);
+    // S5 (rejected for good): the only button is a quiet text button that hides the row.
+    expect(actions({state: IDENTITY.REJECTED})).toEqual(['Hide:hide']);
+    expect(identityRowFor({state: IDENTITY.REJECTED}).sheet.primary).toBeUndefined();
+    expect(identityRowFor({state: IDENTITY.REJECTED}).sheet.quiet.text).toBe(true);
     // The app reads these by itself; S5 says "Contact Valu support." as plain text.
-    [IDENTITY.IN_REVIEW, IDENTITY.ON_HOLD, IDENTITY.APPROVED, IDENTITY.REJECTED].forEach(state => expect(actions({state})).toEqual([]));
+    [IDENTITY.IN_REVIEW, IDENTITY.ON_HOLD, IDENTITY.APPROVED].forEach(state => expect(actions({state})).toEqual([]));
     expect(identityRowFor({state: IDENTITY.REJECTED}).sheet.body).toMatch(/Contact Valu support\.$/);
   });
 

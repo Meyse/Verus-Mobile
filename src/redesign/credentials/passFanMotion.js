@@ -3,17 +3,19 @@
 // Now: "Fan out" (intro-motion.html, variation 3): the three cards start as one stack on the
 // HumanPass, the stack fades in, the HumanPass grows to size, and the left and right cards open into
 // the fan. It plays once when the screen opens; nothing else moves. Reduce Motion (iOS) / Remove
-// animations (Android): the end state, with no motion.
-import {useEffect} from 'react';
+// animations (Android): the end state, with no motion; also when the setting turns on while the
+// motion plays or later (the live setting, useReduceMotion).
+import {useEffect, useRef} from 'react';
 import Animated, {
   Easing,
+  cancelAnimation,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withDelay,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import {useReduceMotion} from '../components/stackMotion';
 import {FAN_BOX, FAN_CARDS} from './PassFan';
 
 export const PASS_FAN_MOTION = Object.freeze({
@@ -35,7 +37,7 @@ const centre = kind => ({x: FAN_CARDS[kind].x + 59.2, y: FAN_CARDS[kind].y + 37}
 // width: the graphic width (px), as passed to PassFan. Returns the PassFan props {CardView,
 // cardStyle}.
 export function usePassFanMotion({width}) {
-  const reduce = useReducedMotion();
+  const reduce = useReduceMotion();
   const k = width / FAN_BOX.width;
   const m = PASS_FAN_MOTION;
   const start = reduce ? 1 : 0;
@@ -43,17 +45,29 @@ export function usePassFanMotion({width}) {
   const pass = useSharedValue(start);
   const left = useSharedValue(start);
   const right = useSharedValue(start);
+  // The motion plays at most once (not again when Reduce Motion turns off).
+  const played = useRef(false);
 
   useEffect(() => {
-    if (reduce) return;
+    if (reduce) {
+      // At once to the end state, also in the middle of the motion.
+      [fade, pass, left, right].forEach(v => {
+        cancelAnimation(v);
+        v.value = 1;
+      });
+      played.current = true;
+      return;
+    }
+    if (played.current) return;
+    played.current = true;
     const easing = Easing.bezier(...m.fade.easing);
     fade.value = withTiming(1, {duration: m.fade.duration, easing});
     pass.value = withDelay(m.delay.humanPass, withSpring(1, m.spring));
     left.value = withDelay(m.delay.left, withSpring(1, m.spring));
     right.value = withDelay(m.delay.right, withSpring(1, m.spring));
-    // Once, when the screen opens.
+    // When the screen opens, and when the setting changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reduce]);
 
   // Plain numbers for the UI thread: the offset from each back card to the HumanPass (px), the
   // start and end turn.

@@ -21,20 +21,32 @@ jest.mock('react-redux', () => ({
   useStore: () => ({getState: () => mockState}),
   useDispatch: () => () => {},
 }));
+// Reanimated at its boundary: an animation is a marker {animating: to} in the shared value until it
+// ends; a style reads the values when it is read (as on the UI thread).
+const mockCancel = jest.fn();
+const mockSpring = jest.fn();
 jest.mock('react-native-reanimated', () => {
   const {View} = require('react-native');
   return {
     __esModule: true,
     default: {View},
-    Easing: {linear: 'linear'},
-    cancelAnimation: () => {},
-    useSharedValue: v => ({value: v}),
-    useAnimatedStyle: fn => fn(),
+    Easing: {linear: 'linear', bezier: () => 'bezier'},
+    cancelAnimation: (...a) => mockCancel(...a),
+    useSharedValue: v => require('react').useRef({value: v}).current,
+    useAnimatedStyle: fn => new Proxy({}, {get: (_, key) => fn()[key]}),
     withRepeat: v => v,
-    withTiming: v => v,
+    withTiming: to => ({animating: to}),
+    withSpring: to => {
+      mockSpring(to);
+      return {animating: to};
+    },
+    withDelay: (ms, animation) => animation,
   };
 });
-jest.mock('../../components/stackMotion', () => ({useReduceMotion: () => true}));
+// The system Reduce Motion setting (the live hook of components/stackMotion.js reads it): its value
+// and the listeners of its change.
+let mockReduceMotion = true;
+const mockMotionListeners = new Set();
 jest.mock('../../components/StepScreen', () => props => {
   mockStep = props;
   return null;
@@ -61,9 +73,7 @@ jest.mock('../../../utils/services/ValuProvider', () => ({
 }));
 let mockProof = {};
 jest.mock('../../../utils/auth/authBox', () => ({requestAttestationData: async () => mockProof}));
-// The graphic and its motion draw nothing here.
-jest.mock('../../credentials/PassFan', () => ({__esModule: true, default: () => null, PASS_FAN_WIDTH: {tile: 36, sheet: 150, intro: 300}}));
-jest.mock('../../credentials/passFanMotion', () => ({usePassFanMotion: () => ({})}));
+
 jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
   SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
   isSumsubOffline: e => e?.offline === true,
@@ -99,6 +109,15 @@ async function openStep() {
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  const {AccessibilityInfo} = require('react-native');
+  mockReduceMotion = true;
+  mockMotionListeners.clear();
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockImplementation(async () => mockReduceMotion);
+  jest.spyOn(AccessibilityInfo, 'addEventListener').mockImplementation((name, fn) => {
+    if (name === 'reduceMotionChanged') mockMotionListeners.add(fn);
+    return {remove: () => mockMotionListeners.delete(fn)};
+  });
+
   resetIdentityCheckMemory();
   // A new phone: no stored identity memory (the sign-in flag is stored per profile).
   await require('@react-native-async-storage/async-storage').clear();
@@ -178,7 +197,8 @@ describe('Verify your identity step', () => {
       shouldLaunch = options.shouldLaunch;
       return new Promise(resolve => (finish = resolve));
     });
-    act(() => {
+    // Verify now reads the status first (no check on the server), then asks for the token.
+    await act(async () => {
       primary().props.onPress();
     });
     expect(shouldLaunch()).toBe(true);
@@ -192,7 +212,7 @@ describe('Verify your identity step', () => {
     await openStep();
     let fail;
     mockLaunch.mockImplementationOnce(() => new Promise((resolve, reject) => (fail = reject)));
-    act(() => {
+    await act(async () => {
       primary().props.onPress();
     });
     await act(async () => later().props.onPress());
@@ -202,7 +222,7 @@ describe('Verify your identity step', () => {
     // The token came after "Do it later": launchSumsubSdk skips the SDK and says incomplete.
     let done;
     mockLaunch.mockImplementationOnce(() => new Promise(resolve => (done = resolve)));
-    act(() => {
+    await act(async () => {
       primary().props.onPress();
     });
     await act(async () => done({outcome: 'incomplete'}));
@@ -220,7 +240,8 @@ describe('Verify your identity step', () => {
     mockLaunch.mockResolvedValue({outcome: 'incomplete', status: 'Incomplete'});
     await act(async () => primary().props.onPress());
     expect(await readIdentityStarted('new')).toBe(true);
-    expect(mockStatus).toHaveBeenCalledTimes(1);
+    // The read before the SDK (a check started elsewhere would show instead) and the one after it.
+    expect(mockStatus).toHaveBeenCalledTimes(2);
   });
 
   it('Android back does nothing on the step (it is the only route; the wallet is made)', async () => {
@@ -297,5 +318,59 @@ describe('Verify your identity step', () => {
     expect(mockStep.body).toBe('Your identity is verified.');
     expect(primary().props.label).toBe('Continue');
     expect(mockStatus).not.toHaveBeenCalled();
+  });
+});
+
+// Review 2026-12-15: the live system setting (useReduceMotion), not only the value at launch.
+describe('the fan motion of the intro and Reduce Motion', () => {
+  // The props of the pass-card graphic in the step's icon (StepScreen draws nothing here).
+  const fan = () => mockStep.icon.props.children.props;
+  const style = kind => fan().cardStyle(kind);
+  const atEnd = kind => {
+    const {FAN_CARDS} = jest.requireActual('../../credentials/PassFan');
+    const {opacity, transform} = style(kind);
+    expect(opacity).toBe(1);
+    const [x, y, turn] = transform;
+    if (kind === 'humanPass') {
+      expect(transform[0].scale).toBeCloseTo(1);
+      return;
+    }
+    expect(x.translateX).toBeCloseTo(0);
+    expect(y.translateY).toBeCloseTo(0);
+    expect(turn.rotate).toBe(`${FAN_CARDS[kind].rotate}deg`);
+  };
+  const setReduceMotion = async on => {
+    mockReduceMotion = on;
+    await act(async () => mockMotionListeners.forEach(fn => fn(on)));
+  };
+
+  it('plays the fan out when the screen opens; Reduce Motion turned on then puts every card at its end at once', async () => {
+    mockReduceMotion = false;
+    await openStep();
+    expect(fan().CardView).toBeTruthy();
+    // The motion runs: each card is on its way.
+    ['left', 'right', 'humanPass'].forEach(kind => expect(style(kind).opacity).toEqual({animating: 1}));
+    expect(mockSpring).toHaveBeenCalledTimes(3);
+
+    await setReduceMotion(true);
+    expect(mockCancel).toHaveBeenCalledTimes(4);
+    ['left', 'right', 'humanPass'].forEach(atEnd);
+
+    // Turned off again: the motion does not play again.
+    mockSpring.mockClear();
+    await setReduceMotion(false);
+    expect(mockSpring).not.toHaveBeenCalled();
+    ['left', 'right', 'humanPass'].forEach(atEnd);
+  });
+
+  it('with Reduce Motion on at open: the end state once the setting is read', async () => {
+    mockReduceMotion = true;
+    await openStep();
+    ['left', 'right', 'humanPass'].forEach(atEnd);
+    // Nothing moves after that.
+    mockSpring.mockClear();
+    await act(async () => {});
+    expect(mockSpring).not.toHaveBeenCalled();
+    ['left', 'right', 'humanPass'].forEach(atEnd);
   });
 });

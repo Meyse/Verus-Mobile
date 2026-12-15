@@ -30,7 +30,7 @@ import {dismissWelcome, readWelcome, timeAgo} from '../state/welcomeState';
 import {backupPrompt, markFundsSheetShown, readBackup} from '../state/backupState';
 import {colors, type} from '../theme/tokens';
 import {TAB_BAR_CLEARANCE} from './tabBarMetrics';
-import {useAfterDismiss} from '../components/useAfterDismiss';
+import {AFTER_DISMISS, useAfterDismiss} from '../components/useAfterDismiss';
 import {DEMO_ACTIVITY, DEMO_HOME} from './demoHome';
 import ActivityList, {HOME_ACTIVITY_MAX} from './ActivityList';
 import {HEX_BACKGROUND} from './homeArt';
@@ -106,6 +106,11 @@ export default function HomeScreen({navigation}) {
   const identity = useIdentityCheck({navigation});
   const [identityHidden, setIdentityHidden] = useState([]);
   const [identitySheet, setIdentitySheet] = useState(false);
+  // Verify now was pressed: from the tap until the check settles (the sheet closes, the token
+  // loads, the SDK screens run and close). Meanwhile the row does not open its sheet again and no
+  // other Home sheet opens (the SDK presents its own screens).
+  const [identityTapped, setIdentityTapped] = useState(false);
+  const identityStarting = identityTapped || identity.busy;
 
   const accountHash = useSelector(state => state.authentication.activeAccount?.accountHash);
   const coins = useObjectSelector(state => state.coins.activeCoinsForUser);
@@ -186,12 +191,13 @@ export default function HomeScreen({navigation}) {
 
   // First funds: the sheet, one time. It is marked as shown when it opens, so a restart while it
   // is open shows the card, not the sheet again.
+  // It waits while the identity check starts (it opens once the check settled).
   useEffect(() => {
-    if (prompt !== 'sheet') return;
+    if (prompt !== 'sheet' || identityStarting) return;
     setFundsSheet(true);
     setBackup(r => ({...r, fundsSheetShown: true}));
     markFundsSheetShown(accountHash);
-  }, [prompt, accountHash]);
+  }, [prompt, accountHash, identityStarting]);
 
   // From the funds sheet: navigate once this sheet is gone (iOS onDismiss), so iOS never drops the
   // "Choose a way" sheet and leaves the clear backup card over Home. Android: at once, as before.
@@ -227,12 +233,22 @@ export default function HomeScreen({navigation}) {
   const onIdentityAction = action => {
     const state = identityRow?.state;
     if (action === 'verify') {
-      // The Sumsub screens open once the sheet is gone (iOS drops a screen presented while a sheet
-      // still leaves).
+      // The Sumsub screens open once the sheet is gone, on both platforms (iOS drops a screen
+      // presented while a sheet still leaves; on Android it would come over the leaving sheet).
       setIdentitySheet(false);
-      identityNext.after('identity', () => identity.verify());
+      setIdentityTapped(true);
+      identityNext.after(
+        'identity',
+        () => {
+          // identity.busy takes over in the same commit (verify sets it before its first wait).
+          setIdentityTapped(false);
+          identity.verify();
+        },
+        AFTER_DISMISS,
+      );
     } else if (action === 'hide') {
-      // "Not now": hidden until the next app start.
+      // "Not now": hidden until the next app start. "Hide" (S5, rejected for good): stored, for
+      // good for this profile (dismissIdentityCard).
       setIdentitySheet(false);
       setIdentityHidden(h => [...h, state]);
       dismissIdentityCard(accountHash, state);
@@ -255,7 +271,12 @@ export default function HomeScreen({navigation}) {
       });
     }
     if (shown.quiet) {
-      list.push({label: shown.quiet.label, variant: 'subtle', onPress: () => onIdentityAction(shown.quiet.action), testID: 'home-identity-sheet-quiet'});
+      list.push({
+        label: shown.quiet.label,
+        variant: shown.quiet.text ? 'text' : 'subtle',
+        onPress: () => onIdentityAction(shown.quiet.action),
+        testID: 'home-identity-sheet-quiet',
+      });
     }
     return list;
   })();
@@ -313,7 +334,14 @@ export default function HomeScreen({navigation}) {
           />
         ) : null}
         {slot === 'identity' ? (
-          <IdentityRow row={identityRow} loadError={identityError} onPress={() => setIdentitySheet(true)} />
+          <IdentityRow
+            row={identityRow}
+            loadError={identityError}
+            busy={identityStarting}
+            onPress={() => {
+              if (!identityStarting) setIdentitySheet(true);
+            }}
+          />
         ) : null}
         {showWelcome ? (
           <View style={styles.card} testID="home-welcome">

@@ -10,7 +10,7 @@ import {AccessibilityInfo} from 'react-native';
 import {useStore} from 'react-redux';
 import ValuProvider from '../../utils/services/ValuProvider';
 import {SUMSUB_OUTCOME, isSumsubOffline, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
-import {useAfterDismiss} from '../components/useAfterDismiss';
+import {AFTER_DISMISS, useAfterDismiss} from '../components/useAfterDismiss';
 import {IDENTITY, loadIdentityStatus, loadLocalIdentityStatus, stateAfterOutcome} from './proofOfPersonhoodStatus';
 import {markIdentityStarted, mayReadIdentityStatus, rememberOutcome, resetIdentityHidden, withOutcome} from '../state/identityState';
 
@@ -44,6 +44,8 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
   const [status, setStatus] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Try again was pressed: the check opens once the error sheet is gone. It counts as busy.
+  const [retrying, setRetrying] = useState(false);
   // The error sheet keeps its text while it closes.
   const [sheet, setSheet] = useState(null); // {title, body}
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -144,9 +146,35 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     const session = sessionOf();
     const scope = scopeOf();
     const account = accountOf();
-    const before = raw.current?.state ?? IDENTITY.NOT_STARTED;
+    let before = raw.current?.state ?? IDENTITY.NOT_STARTED;
     // From now on Home and onboarding may sign in to Valu for this profile.
     markIdentityStarted(account);
+    // S0 can be local only (no read before Verify now): a check started in the old UI or before
+    // this build is on the server. Read it first; when the server has a check, show its state and
+    // do not open the SDK screens.
+    if (before === IDENTITY.NOT_STARTED) {
+      const id = ++readId.current;
+      let fresh;
+      try {
+        fresh = await loadIdentityStatus({sessionScope: scope});
+      } catch (error) {
+        if (!alive.current) return null;
+        setBusyBoth(false);
+        if (stillHere(session)) showError(CHECK_ERRORS.start);
+        return null;
+      }
+      if (!alive.current) return null;
+      if (sessionOf() !== session) {
+        setBusyBoth(false);
+        return null;
+      }
+      if (id === readId.current) show(account, fresh);
+      if (fresh.state !== IDENTITY.NOT_STARTED) {
+        setBusyBoth(false);
+        return withOutcome(account, fresh.state);
+      }
+      before = fresh.state;
+    }
     // Also the SDK's later token refreshes: never a token of another account or session.
     const getToken = async payload => {
       if (sessionOf() !== session) throw new Error('session changed');
@@ -222,7 +250,15 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
   const closeSheet = useCallback(() => setSheetOpen(false), []);
   const retry = useCallback(() => {
     setSheetOpen(false);
-    after.after('identity-error', () => verify());
+    setRetrying(true);
+    after.after(
+      'identity-error',
+      () => {
+        setRetrying(false);
+        verify();
+      },
+      AFTER_DISMISS,
+    );
   }, [after, verify]);
 
   // Props for the error Sheet (S10): one white Try again; the handle, a drag down, a tap outside and
@@ -239,5 +275,6 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
 
   // settled: the first read ended (an answer or an error).
   const settled = status != null || loadError;
-  return {status, state, loadError, settled, busy, reload, cancelReads, applyKept, verify, sheetProps};
+  // busy: the check is starting or open (also while the error sheet leaves after Try again).
+  return {status, state, loadError, settled, busy: busy || retrying, reload, cancelReads, applyKept, verify, sheetProps};
 }
