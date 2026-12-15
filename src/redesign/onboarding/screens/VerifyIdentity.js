@@ -5,6 +5,7 @@
 // Wallet ready (sheet), then Home. States here: S0 ready, S1 not finished, S2/S3 submitted, S4 try
 // again, S5 rejected, approved, and the S10 error sheet (useIdentityCheck).
 import React, {useEffect, useRef, useState} from 'react';
+import {BackHandler} from 'react-native';
 import StepScreen from '../../components/StepScreen';
 import StepIcon from '../../components/StepIcons';
 import Icon from '../../components/Icon';
@@ -66,6 +67,14 @@ export default function VerifyIdentity({navigation}) {
       }),
     [navigation],
   );
+
+  // Android back: this step is the first route of the stack now (the earlier steps hold secrets and
+  // are gone). Back would leave the app in the middle of onboarding; it does nothing here, as on
+  // Creating's "no way back". The buttons go on.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+    return () => sub.remove();
+  }, []);
 
   // An imported wallet can have a check already. A failed read keeps S0: Verify now still works.
   useEffect(() => {
