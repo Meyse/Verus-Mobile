@@ -5,8 +5,8 @@
 // Wallet ready (sheet), then Home. States here: S0 ready, S1 not finished, S2/S3 submitted, S4 try
 // again, S5 rejected, approved, and the S10 error sheet (useIdentityCheck).
 // S0 is the intro (design "A Fan", approved 2026-12-15): the pass-card fan, "Get your HumanPass",
-// one sentence, Verify now and Do it later; no step rows. The fan opens once when the screen opens
-// (passFanMotion.js). The state is local until the user presses Verify now: no Valu sign-in before
+// one sentence, Verify now and Do it later; no step rows. The fan opens once, when the screen has
+// ended its transition in (passFanMotion.js). The state is local until the user presses Verify now: no Valu sign-in before
 // (sign-in only when needed, state/identityState.js).
 import React, {useEffect, useRef, useState} from 'react';
 import {BackHandler, StyleSheet, View, useWindowDimensions} from 'react-native';
@@ -25,7 +25,7 @@ import {usePassFanMotion} from '../../credentials/passFanMotion';
 // Plain fixed texts (C.4). Never a server or SDK text.
 export const VERIFY_COPY = {
   title: 'Get your HumanPass',
-  ready: 'Prove you are a real person without showing your ID. It is free.',
+  ready: 'Check your ID once. Then prove you are a real person without showing it. It is free.',
   started: 'You did not finish the check. You can go on and finish it later.',
   inReview: 'We are checking your ID. This takes a few minutes. You can go on.',
   retry: 'Check your ID again.',
@@ -69,7 +69,7 @@ export default function VerifyIdentity({navigation}) {
   // The intro size (300), smaller on a narrow phone (the step column).
   const {width: screenW} = useWindowDimensions();
   const fanWidth = Math.min(PASS_FAN_WIDTH.intro, Math.min(342, screenW - 60));
-  const motion = usePassFanMotion({width: fanWidth});
+  const motion = usePassFanMotion({width: fanWidth, navigation});
 
   // No way back: the wallet is made (as on Creating). The step ends with the ready sheet.
   useEffect(

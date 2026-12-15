@@ -66,16 +66,14 @@ export const identityRowFor = ({state, reasonCode, loadError = false} = {}) => {
         sheet: {body: 'You cannot try again in the app. Contact Valu support.', quiet: {label: 'Hide', action: 'hide', text: true}},
       };
     case IDENTITY.APPROVED:
-      // S9: the last read failed: a way to read again.
+      // S9: the last read failed: a way to read again. The title says that the status is not
+      // known (not "verified": the read did not say it).
       return loadError
         ? {
             state,
-            title: 'Identity verified',
+            title: 'Status not available',
             line: 'We could not read the status.',
-            sheet: {
-              body: 'We are making your HumanPass. We could not read its status. Check your connection and try again.',
-              primary: {label: 'Try again', action: 'read'},
-            },
+            sheet: {body: 'Check your connection and try again.', primary: {label: 'Try again', action: 'read'}},
           }
         : {
             state,

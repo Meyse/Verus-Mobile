@@ -16,7 +16,7 @@ import {AccessibilityInfo, BackHandler, Keyboard, ScrollView, StyleSheet, View, 
 import {HeaderRegisterContext, Text} from './Text';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {colors, type} from '../theme/tokens';
-import ValuButton, {TextLink} from './ValuButton';
+import ValuButton, {BUTTON_HEIGHT, TEXT_LINK_HEIGHT, TextLink} from './ValuButton';
 import {BackdropSourceContext} from './backdropSource';
 import {ContextBridge, IOS, SheetStackView, useSheetHost} from './systemSheet';
 import {DrawnSheet, SheetScrollsContext, SheetTightContext, isTight} from './drawnSheet';
@@ -64,6 +64,11 @@ export function SheetScroll({children, style, contentContainerStyle, testID}) {
     </ScrollView>
   );
 }
+
+// The label of a filled button sits this far inside its box (50 high, label line 19), and the
+// label of a text button this far inside its touch area (44 high, label line 18). Question uses them.
+const LABEL_INSET = Math.round((BUTTON_HEIGHT - type.label.lineHeight) / 2);
+const LINK_INSET = Math.round((TEXT_LINK_HEIGHT - type.body.lineHeight) / 2);
 
 let sheetCount = 0;
 // Android: the time from `open` to the end of the slide in of the sheet (system and drawn), after
@@ -417,11 +422,18 @@ function HostedSheet({host, id, sheet}) {
 // both buttons stay on the screen, also with an error line under the field. The user read the body
 // before the keyboard opened; it comes back when the keyboard closes.
 // art (instead of icon): a larger picture with its own size (the identity check pass cards).
+// Bottom spacing (device rounds, 2026-12-15): the last text of every question ends the same
+// distance above the sheet's end: the label of a filled button sits LABEL_INSET inside its box, so a
+// sheet with no button ends its content LABEL_INSET lower than the card padding alone (it ended near
+// the home bar / gesture bar). A sheet whose only button is a text button places it as a filled
+// button: the label's top where the filled button's top would be (48 under the content), and its
+// end as a filled button's label (it sat far below the body text: 48 plus the touch area's inset).
 function Question({icon, art, title, body, children, buttons}) {
   const tight = useContext(SheetTightContext);
+  const textOnly = buttons.length > 0 && buttons.every(b => b.variant === 'text');
   return (
     <>
-      <SheetScroll contentContainerStyle={styles.top}>
+      <SheetScroll contentContainerStyle={[styles.top, buttons.length === 0 && !tight && styles.topEnd]}>
         {art && !tight ? art : icon && !tight ? <View style={styles.icon}>{icon}</View> : null}
         <View style={styles.texts}>
           <Text style={[type.titleCard, styles.title]} accessibilityRole="header">
@@ -432,7 +444,7 @@ function Question({icon, art, title, body, children, buttons}) {
         {children}
       </SheetScroll>
       {buttons.length > 0 ? (
-        <View style={[styles.buttons, tight && buttons.length === 2 && styles.buttonsTight]}>
+        <View style={[styles.buttons, tight && buttons.length === 2 && styles.buttonsTight, textOnly && !tight && styles.buttonsText]}>
           {buttons.map(b =>
             // variant 'text': a quiet text button (DESIGN.md, Text button), not filled.
             b.variant === 'text' ? (
@@ -493,6 +505,8 @@ const styles = StyleSheet.create({
   title: {color: colors.text},
   body: {color: colors.text},
   buttons: {gap: 8},
+  topEnd: {paddingBottom: LABEL_INSET},
+  buttonsText: {marginTop: -LINK_INSET, paddingBottom: LABEL_INSET - LINK_INSET},
 });
 
 export const isAndroid = !IOS;

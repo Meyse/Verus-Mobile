@@ -79,7 +79,8 @@ const saysOffline = state => state?.isConnected === false && state?.type !== 'un
 
 // fetch() can return the last state (iOS, right after the user turns airplane mode off in
 // Settings), so an offline answer is asked again with refresh() before the wallet blocks.
-const isOffline = async () => {
+// Exported for the identity check's own Valu read before the SDK (one offline sheet for both).
+export const isPhoneOffline = async () => {
   try {
     if (!saysOffline(await NetInfo.fetch())) return false;
     return saysOffline(await NetInfo.refresh());
@@ -135,7 +136,7 @@ const sdkHandlers = {
 // shouldLaunch (optional): asked once the token is there; false (the user left the screen) skips
 // the SDK screens and resolves as INCOMPLETE.
 export const launchSumsubSdk = async (getSumsubSdkToken, payload, {shouldLaunch} = {}) => {
-  if (await isOffline()) {
+  if (await isPhoneOffline()) {
     throw Object.assign(new Error('No internet connection'), {offline: true});
   }
   const token = await fetchSumsubToken(getSumsubSdkToken, payload);

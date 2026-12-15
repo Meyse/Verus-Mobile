@@ -68,6 +68,17 @@ describe('identity row and sheet per state', () => {
     });
   });
 
+  // Device round 2026-12-15: S9 was titled "Identity verified" next to "We could not read the
+  // status", and its sheet text was two sentences glued together. S6 keeps its texts.
+  it('S9 (the read failed) says the status is not available; S6 stays verified', () => {
+    expect(identityRowFor({state: IDENTITY.APPROVED, loadError: true})).toMatchObject({
+      title: 'Status not available',
+      line: 'We could not read the status.',
+      sheet: {body: 'Check your connection and try again.'},
+    });
+    expect(identityRowFor({state: IDENTITY.APPROVED})).toMatchObject({title: 'Identity verified', line: 'We are making your HumanPass.'});
+  });
+
   it('retry gives one fixed sentence per reason group, never the code or a server text', () => {
     expect(identityRowFor({state: IDENTITY.RETRY, reasonCode: 'something new <b>'}).line).toBe('Some details could not be checked.');
     expect(identityRowFor({state: IDENTITY.RETRY, reasonCode: null}).sheet.body).toBe('Some details could not be checked.');
@@ -162,5 +173,61 @@ describe('pass-card graphic', () => {
       expect(renderer.root.findAll(n => n.props.testID === 'fan-badge-alert').length).toBeGreaterThan(0);
       TestRenderer.act(() => renderer.unmount());
     });
+  });
+
+  // Device round 2026-12-15: from S1 on, the row tile showed the dashed HumanPass and the sheet a
+  // solid one. One rule in every size: dashed until the pass is ready (S7).
+  it('the HumanPass is dashed until S7 in every size, solid from S7 on; three cards, nothing more', () => {
+    const {passIsReady} = require('../PassFan');
+    const {Rect} = require('react-native-svg');
+    const cases = [
+      ...ROW_STATES.map(state => ({state})),
+      {state: IDENTITY.APPROVED, loadError: true},
+      {state: IDENTITY.PROOF_READY},
+      {state: IDENTITY.DONE},
+    ];
+    cases.forEach(({state, loadError}) => {
+      ['tile', 'sheet', 'intro'].forEach(size => {
+        let renderer;
+        TestRenderer.act(() => {
+          renderer = TestRenderer.create(React.createElement(PassFan, {state, loadError, size}));
+        });
+        // The card outlines (rx 7.3): one per card.
+        const cards = renderer.root.findAllByType(Rect).filter(n => n.props.rx === 7.3);
+        expect(cards.length).toBe(3);
+        const dashed = cards.filter(n => n.props.strokeDasharray);
+        const ready = passIsReady(state);
+        expect([state, size, dashed.length]).toEqual([state, size, ready ? 0 : 1]);
+        TestRenderer.act(() => renderer.unmount());
+      });
+    });
+    expect([IDENTITY.PROOF_READY, IDENTITY.DONE].every(passIsReady)).toBe(true);
+    expect([...ROW_STATES].some(passIsReady)).toBe(false);
+  });
+});
+
+// Device round 2026-12-15: on a 360 dp phone the S5 title read "We could not verify your id…".
+describe('Home identity row text', () => {
+  const React = require('react');
+  const TestRenderer = require('react-test-renderer');
+  const IdentityRow = require('../../home/IdentityRow').default;
+  // The app's Text (components/Text.js): the props the row gives it, at any text size.
+  const {Text} = require('../../components/Text');
+
+  it('the title and the status line wrap: no line limit, no ellipsis', () => {
+    const row = identityRowFor({state: IDENTITY.REJECTED});
+    let renderer;
+    TestRenderer.act(() => {
+      renderer = TestRenderer.create(React.createElement(IdentityRow, {row, onPress: () => {}}));
+    });
+    const texts = renderer.root.findAllByType(Text);
+    const title = texts.find(t => t.props.children === 'We could not verify your identity');
+    const line = texts.find(t => t.props.children === 'Contact Valu support.');
+    [title, line].forEach(t => {
+      expect(t).toBeTruthy();
+      expect(t.props.numberOfLines).toBeUndefined();
+      expect(t.props.ellipsizeMode).toBeUndefined();
+    });
+    TestRenderer.act(() => renderer.unmount());
   });
 });

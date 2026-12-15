@@ -9,7 +9,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {AccessibilityInfo} from 'react-native';
 import {useStore} from 'react-redux';
 import ValuProvider from '../../utils/services/ValuProvider';
-import {SUMSUB_OUTCOME, isSumsubOffline, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
+import {SUMSUB_OUTCOME, isPhoneOffline, isSumsubOffline, launchSumsubSdk} from '../../utils/sumsub/sumsubSdk';
 import {AFTER_DISMISS, useAfterDismiss} from '../components/useAfterDismiss';
 import {CAN_VERIFY, IDENTITY, loadIdentityStatus, loadLocalIdentityStatus, stateAfterOutcome} from './proofOfPersonhoodStatus';
 import {markIdentityStarted, mayReadIdentityStatus, rememberOutcome, resetIdentityHidden, withOutcome} from '../state/identityState';
@@ -18,6 +18,8 @@ import {markIdentityStarted, mayReadIdentityStatus, rememberOutcome, resetIdenti
 export const resetIdentityCheckMemory = resetIdentityHidden;
 
 // Fixed texts only: never an SDK or server message, a token or a URL.
+// One offline sheet for every way the check can find the phone offline: the Valu read before the
+// SDK (S0) and the SDK launch (sumsubSdk.js, the same NetInfo check).
 export const CHECK_ERRORS = Object.freeze({
   offline: {title: 'No internet connection', body: 'Check your connection and try again.'},
   // Also "Payment not received" (payment switch on) and a server without the token route: there is
@@ -153,14 +155,24 @@ export function useIdentityCheck({navigation, canLaunch} = {}) {
     // this build is on the server. Read it first; when the server has a check, show its state and
     // do not open the SDK screens.
     if (before === IDENTITY.NOT_STARTED) {
+      // Offline: the offline sheet at once, as the SDK launch shows it (no wait for the read to time
+      // out, and the same sheet on every phone).
+      if (await isPhoneOffline()) {
+        if (!alive.current) return null;
+        setBusyBoth(false);
+        if (stillHere(session)) showError(CHECK_ERRORS.offline);
+        return null;
+      }
       const id = ++readId.current;
       let fresh;
       try {
         fresh = await loadIdentityStatus({sessionScope: scope});
       } catch (error) {
+        // The connection went during the read: the offline sheet too.
+        const offline = await isPhoneOffline();
         if (!alive.current) return null;
         setBusyBoth(false);
-        if (stillHere(session)) showError(CHECK_ERRORS.start);
+        if (stillHere(session)) showError(offline ? CHECK_ERRORS.offline : CHECK_ERRORS.start);
         return null;
       }
       if (!alive.current) return null;

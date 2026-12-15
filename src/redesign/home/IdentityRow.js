@@ -32,9 +32,8 @@ export default function IdentityRow({row, loadError, busy = false, onPress, test
         </View>
         <View style={styles.text}>
           <View style={styles.titleRow}>
-            <Text style={[type.label, styles.title]} numberOfLines={1}>
-              {row.title}
-            </Text>
+            {/* The title and the status line wrap (a 360 dp phone, larger text): never cut off. */}
+            <Text style={[type.label, styles.title]}>{row.title}</Text>
             {busy ? (
               <View style={styles.spinner}>
                 <ActivityIndicator size="small" color={colors.textSecondary} testID={`${testID}-busy`} />

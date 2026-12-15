@@ -699,6 +699,12 @@ Anatomy, back to front:
    then an optional item row.
 4. Button group, column, gap 8: primary button, optional secondary button.
    Gap 48 between the top group and the button group.
+5. Bottom (2026-12-15): the last text ends the same distance above the end
+   of the content in every question: the 24 padding plus 16 (where the label
+   of a filled button sits inside its box). A sheet with no button adds 16
+   under its text. A sheet whose only button is a [Text button](#text-button)
+   puts the label's top where a filled button's top would be (48 under the
+   top group) and ends 16 under the label.
 
 | Part | Values (Figma CSS unless marked) | Token |
 | --- | --- | --- |
@@ -819,7 +825,9 @@ Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
 - Home row: the [List row](#list-row-activity-row) form in its own card (fill
   `--color-fill-subtle`, radius 24) in the Home card slot, one thing at a
   time (the backup card first). 40 px tile (`#3D3D3D`, radius 12) with the
-  pass-card fan, title 16 / 19 / 600, one status line 13 / 16, chevron. One
+  pass-card fan, title 16 / 19 / 600, one status line 13 / 16, chevron. The
+  title and the status line wrap; they are never cut off (a 360 dp phone,
+  larger text). One
   screen reader element: title and status line, hint "Opens details".
   (`src/redesign/home/IdentityRow.js`, texts in
   `src/redesign/credentials/identityRow.js`.)
@@ -841,10 +849,25 @@ Material 3 modal bottom sheets, and Scan QR code is a full-screen page. See
 - Pass-card fan (`src/redesign/credentials/PassFan.js`): three outline
   cards (viewBox 150 × 112, each 118.4 × 74, radius 5.4; back cards at
   −9° and 8°), stroke `#51A4FD` → `#21CBFF` → `#45FC7E` (1.8 px, the
-  HumanPass 2.4 px). Before the pass exists the HumanPass is dashed. Badge:
+  HumanPass 2.4 px). Until the pass is ready the HumanPass is dashed (S0 to
+  S6 and S9); it is solid from S7 on. The same rule in every size: the row
+  tile and the sheet of a state show the same pass. Badge:
   S1 arrow, S2/S3/S6 clock, S4/S5/S9 "!", S7 check; decorative only.
   Sizes: row tile 36, sheet 150, onboarding intro 300 (less on a narrow
   phone).
+- S9 (the status read failed): row title "Status not available", status
+  line "We could not read the status.", sheet text "Check your connection
+  and try again." with one white "Try again".
+- Offline: one sheet for every way the check finds the phone offline (the
+  Valu read before Verify now, the Sumsub launch): "No internet
+  connection", "Check your connection and try again.", one "Try again".
+- Intro motion ("Fan out", `credentials/passFanMotion.js`): the three cards
+  start as one stack on the HumanPass (back cards at its place, not turned)
+  and open into the fan with a spring (damping 15, stiffness 190, mass 1;
+  delays 0 / 80 / 120 ms), once, after the screen's transition in has ended
+  (before that the screen is still fading in). The stack shows from the
+  first frame; the screen's content fade is its fade in. Reduce Motion /
+  Remove animations: the fan from the first frame, no motion.
 
 ### Asset row
 

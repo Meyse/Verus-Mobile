@@ -51,9 +51,15 @@ jest.mock('../../../utils/services/ValuProvider', () => ({
   default: {checkAttestationStatus: (...a) => mockAttestation(...a), getSumsubSdkToken: jest.fn()},
 }));
 const mockLaunch = jest.fn();
+// The NetInfo check of sumsubSdk.js (isPhoneOffline).
+let mockPhoneOffline = false;
+beforeEach(() => {
+  mockPhoneOffline = false;
+});
 jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
   SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
   isSumsubOffline: () => false,
+  isPhoneOffline: async () => mockPhoneOffline,
   launchSumsubSdk: (...a) => mockLaunch(...a),
 }));
 

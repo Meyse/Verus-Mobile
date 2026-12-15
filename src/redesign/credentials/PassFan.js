@@ -1,7 +1,8 @@
 // The pass-card graphic of the identity check (design "8 Gradient line art", approved 2026-12-15):
 // three outline cards in a fan, with the blue-to-green stroke of the "Your ID" header
-// (theme/tokens.js OUTLINE_GRADIENT, as accounts/AccountUi.js). The HumanPass is the front card. Before the pass exists
-// (S0) it is a dashed outline. A small badge names the state (S1 arrow, S2 clock, S4 "!", S7 check).
+// (theme/tokens.js OUTLINE_GRADIENT, as accounts/AccountUi.js). The HumanPass is the front card. Until the pass is ready
+// (S0 to S6, S9) it is a dashed outline; solid from S7 on (passIsReady), the same rule in every size.
+// A small badge names the state (S1 arrow, S2 clock, S4 "!", S7 check).
 // One component, three sizes: the 40 px row tile on Home, the sheet (150 wide) and the onboarding
 // intro (300 wide, smaller on a narrow phone). A picture only: hidden from screen readers; the
 // title and the status text next to it carry the state.
@@ -47,6 +48,10 @@ const BADGE_OF = {
   [IDENTITY.REJECTED]: 'alert',
   [IDENTITY.PROOF_READY]: 'check',
 };
+// The HumanPass is solid (the card with its name bar and mark) only once it is ready: S7 and S8.
+// Before that, in every state and every size, it is dashed.
+export const passIsReady = state => state === IDENTITY.PROOF_READY || state === IDENTITY.DONE;
+
 // S9 (approved, the last read failed): the alert badge.
 export const badgeFor = (state, loadError = false) =>
   state === IDENTITY.APPROVED && loadError ? 'alert' : BADGE_OF[state] ?? null;
@@ -136,7 +141,7 @@ function Card({id, k, size, kind, dashed, CardView, style}) {
 
 let fanCount = 0;
 
-// state: IDENTITY state (S0 = NOT_STARTED: the dashed HumanPass). loadError: S9 (approved, the
+// state: IDENTITY state (dashed HumanPass until S7, passIsReady). loadError: S9 (approved, the
 // last read failed). size: 'tile' | 'sheet' | 'intro'. width: the graphic width (default
 // PASS_FAN_WIDTH[size]). CardView, cardStyle: the motion of the cards (passFanMotion.js).
 export default function PassFan({state, loadError = false, size = 'sheet', width, CardView = View, cardStyle, testID}) {
@@ -144,7 +149,7 @@ export default function PassFan({state, loadError = false, size = 'sheet', width
   const graphicW = width ?? PASS_FAN_WIDTH[size];
   const k = graphicW / FAN_BOX.width;
   const graphicH = FAN_BOX.height * k;
-  const dashed = state === IDENTITY.NOT_STARTED;
+  const dashed = !passIsReady(state);
   const badge = badgeFor(state, loadError);
   const b = BADGE[size];
   const scale = size === 'intro' ? graphicW / PASS_FAN_WIDTH.intro : 1;

@@ -36,9 +36,15 @@ jest.mock('../../../utils/services/ValuProvider', () => ({
   checkAttestationStatus: (...a) => mockStatus(...a),
 }));
 jest.mock('../../../utils/auth/authBox', () => ({requestAttestationData: async () => mockProof}));
+// The NetInfo check of sumsubSdk.js (isPhoneOffline).
+let mockPhoneOffline = false;
+beforeEach(() => {
+  mockPhoneOffline = false;
+});
 jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
   SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
   isSumsubOffline: e => e?.offline === true,
+  isPhoneOffline: async () => mockPhoneOffline,
   launchSumsubSdk: (...a) => mockLaunch(...a),
 }));
 
@@ -317,6 +323,42 @@ describe('sign-in only when needed', () => {
     expect(mockLaunch).not.toHaveBeenCalled();
     expect(mockStep.title).toBe('Identity check in review');
     expect(mockSheet.visible).toBe(false);
+  });
+
+  // Device round 2026-12-15: offline at S0 one phone showed "No internet connection" (the SDK
+  // launch) and the other "The identity check could not start" (the read before it). One sheet now.
+  it('offline at S0: the read before the check shows the same offline sheet as the SDK launch, at once', async () => {
+    await clearIdentityRecord('a1');
+    resetIdentityCheckMemory();
+    await open();
+    mockPhoneOffline = true;
+    await press();
+    expect(mockStatus).not.toHaveBeenCalled();
+    expect(mockLaunch).not.toHaveBeenCalled();
+    expect([mockSheet.visible, mockSheet.title, mockSheet.body]).toEqual([true, 'No internet connection', 'Check your connection and try again.']);
+    expect(mockSheet.buttons.map(b => b.label)).toEqual(['Try again']);
+  });
+
+  it('the connection goes during the read before the check: the offline sheet too; another failed read: could not start', async () => {
+    await clearIdentityRecord('a1');
+    resetIdentityCheckMemory();
+    await open();
+    mockStatus.mockImplementationOnce(async () => {
+      mockPhoneOffline = true;
+      throw new Error('Network Error');
+    });
+    await press();
+    expect(mockLaunch).not.toHaveBeenCalled();
+    expect(mockSheet.title).toBe('No internet connection');
+    await act(async () => tree.unmount());
+
+    mockPhoneOffline = false;
+    await clearIdentityRecord('a1');
+    resetIdentityCheckMemory();
+    await open();
+    mockStatus.mockRejectedValueOnce(new Error('500'));
+    await press();
+    expect(mockSheet.title).toBe('The identity check could not start');
   });
 });
 

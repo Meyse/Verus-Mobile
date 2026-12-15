@@ -74,9 +74,15 @@ jest.mock('../../../utils/services/ValuProvider', () => ({
 let mockProof = {};
 jest.mock('../../../utils/auth/authBox', () => ({requestAttestationData: async () => mockProof}));
 
+// The NetInfo check of sumsubSdk.js (isPhoneOffline).
+let mockPhoneOffline = false;
+beforeEach(() => {
+  mockPhoneOffline = false;
+});
 jest.mock('../../../utils/sumsub/sumsubSdk', () => ({
   SUMSUB_OUTCOME: {APPROVED: 'approved', PENDING: 'pending', REJECTED: 'rejected', INCOMPLETE: 'incomplete', ERROR: 'error'},
   isSumsubOffline: e => e?.offline === true,
+  isPhoneOffline: async () => mockPhoneOffline,
   launchSumsubSdk: (...a) => mockLaunch(...a),
 }));
 
@@ -85,9 +91,21 @@ import VerifyIdentity from '../screens/VerifyIdentity';
 import {resetIdentityCheckMemory} from '../../credentials/useIdentityCheck';
 
 const sheet = testID => [...mockSheets].reverse().find(s => s.testID === testID);
-const navigationMock = () => ({
+// Listeners are kept: a test can emit the card's transitionEnd (the intro motion waits for it).
+const navigationMock = () => {
+  const listeners = new Map();
+  return {
+    ...navigationBase(),
+    addListener: jest.fn((type, fn) => {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+      return () => listeners.get(type).delete(fn);
+    }),
+    emit: (type, data) => [...(listeners.get(type) ?? [])].forEach(fn => fn({data, preventDefault: () => {}})),
+  };
+};
+const navigationBase = () => ({
   replace: jest.fn(),
-  addListener: jest.fn(() => () => {}),
   dispatch: jest.fn(),
   popTo: jest.fn(),
   popToTop: jest.fn(),
@@ -176,7 +194,7 @@ describe('Verify your identity step', () => {
     await openStep();
     // The intro has no step rows (design "A Fan").
     expect(mockStep.title).toBe('Get your HumanPass');
-    expect(mockStep.body).toBe('Prove you are a real person without showing your ID. It is free.');
+    expect(mockStep.body).toBe('Check your ID once. Then prove you are a real person without showing it. It is free.');
     expect(mockStep.done).toEqual([]);
     expect(mockStep.next).toEqual([]);
     expect(primary().props.label).toBe('Verify now');
@@ -226,7 +244,7 @@ describe('Verify your identity step', () => {
       primary().props.onPress();
     });
     await act(async () => done({outcome: 'incomplete'}));
-    expect(mockStep.body).toBe('Prove you are a real person without showing your ID. It is free.');
+    expect(mockStep.body).toBe('Check your ID once. Then prove you are a real person without showing it. It is free.');
   });
 
   // Replaces "Verify waits for the first status read": the first read is local now (Max: sign in
@@ -328,8 +346,7 @@ describe('the fan motion of the intro and Reduce Motion', () => {
   const style = kind => fan().cardStyle(kind);
   const atEnd = kind => {
     const {FAN_CARDS} = jest.requireActual('../../credentials/PassFan');
-    const {opacity, transform} = style(kind);
-    expect(opacity).toBe(1);
+    const {transform} = style(kind);
     const [x, y, turn] = transform;
     if (kind === 'humanPass') {
       expect(transform[0].scale).toBeCloseTo(1);
@@ -344,16 +361,19 @@ describe('the fan motion of the intro and Reduce Motion', () => {
     await act(async () => mockMotionListeners.forEach(fn => fn(on)));
   };
 
-  it('plays the fan out when the screen opens; Reduce Motion turned on then puts every card at its end at once', async () => {
+  it('plays the fan out once the screen has ended its transition in; Reduce Motion turned on then puts every card at its end at once', async () => {
     mockReduceMotion = false;
-    await openStep();
+    const navigation = await openStep();
     expect(fan().CardView).toBeTruthy();
+    // Device round 2026-12-15: the motion ended before the screen could be seen. It waits for the
+    // card's opening transitionEnd.
+    expect(mockSpring).not.toHaveBeenCalled();
+    await act(async () => navigation.emit('transitionEnd', {closing: false}));
     // The motion runs: each card is on its way.
-    ['left', 'right', 'humanPass'].forEach(kind => expect(style(kind).opacity).toEqual({animating: 1}));
     expect(mockSpring).toHaveBeenCalledTimes(3);
 
     await setReduceMotion(true);
-    expect(mockCancel).toHaveBeenCalledTimes(4);
+    expect(mockCancel).toHaveBeenCalledTimes(3);
     ['left', 'right', 'humanPass'].forEach(atEnd);
 
     // Turned off again: the motion does not play again.
