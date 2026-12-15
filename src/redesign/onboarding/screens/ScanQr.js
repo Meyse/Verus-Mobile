@@ -67,11 +67,13 @@ export default function ScanQr({navigation}) {
 
   // Window position: centred, as in Paper (x 92, y 328 on 402 x 874).
   const left = (width - WINDOW) / 2;
-  const winTop = Math.round(height * (328 / 874));
   // The hint sits 54 under the window. Large text (200 %) on a short phone makes it taller: it moves up
-  // so that it ends above the gesture bar (bottom inset + 16) and shows whole (accessibility rule 6).
-  // At the default size it fits there and stays at the design's place.
-  const hintTop = Math.max(winTop + WINDOW + 16, Math.min(winTop + WINDOW + 54, height - insets.bottom - 16 - hintHeight));
+  // to 16 under the window so that it ends above the gesture bar (bottom inset + 16) and shows whole
+  // (accessibility rule 6). When that is still too low, the window moves up too, but never under the
+  // close button. At the default size both stay at the design's place.
+  const hintEnd = height - insets.bottom - 16;
+  const winTop = Math.max(top + 64, Math.min(Math.round(height * (328 / 874)), hintEnd - hintHeight - 16 - WINDOW));
+  const hintTop = Math.max(winTop + WINDOW + 16, Math.min(winTop + WINDOW + 54, hintEnd - hintHeight));
 
   return (
     <CameraScope position="back" scan={scan}>
