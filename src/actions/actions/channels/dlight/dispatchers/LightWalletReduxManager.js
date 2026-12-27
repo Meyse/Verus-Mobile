@@ -69,7 +69,12 @@ const {
 if (dlightLifecycleCoordinator.pendingNativeRescans == null) {
   dlightLifecycleCoordinator.pendingNativeRescans = new Map();
 }
-const {pendingNativeRescans} = dlightLifecycleCoordinator;
+// The session in which the account of a wallet last closed: a lock, a switch, a
+// delete or the testnet switch.
+if (dlightLifecycleCoordinator.accountClosedSessions == null) {
+  dlightLifecycleCoordinator.accountClosedSessions = new Map();
+}
+const {pendingNativeRescans, accountClosedSessions} = dlightLifecycleCoordinator;
 
 const walletOperationKey = (accountHash, coinId) =>
   `${accountHash}:${coinId}`;
@@ -514,6 +519,11 @@ export const initDlightWallet = async (coinObj, requestContext = null) => {
   }
 };
 
+// After its account closed, nothing may open the wallet again in this session,
+// also when the close or the delete failed. The next login has a new session.
+const accountClosedInSession = (walletKey, sessionScope) =>
+  accountClosedSessions.get(walletKey) === sessionScope.sessionEpoch;
+
 // Closes a wallet that is to open again. False when a newer operation (the
 // lock, a switch, a delete) took the wallet meanwhile: it must then stay closed.
 const closeBeforeRestart = async (coinObj, sessionScope) => {
@@ -526,7 +536,10 @@ const closeBeforeRestart = async (coinObj, sessionScope) => {
   // The close registered its operation before its first wait.
   const operation = walletOperationGenerations.get(walletKey);
   await closing;
-  return walletOperationGenerations.get(walletKey) === operation;
+  return (
+    walletOperationGenerations.get(walletKey) === operation &&
+    !accountClosedInSession(walletKey, sessionScope)
+  );
 };
 
 // Use the existing info interval, including when an init error keeps the
@@ -537,12 +550,7 @@ export const retryDlightWalletInitialization = async (coinObj, sessionScope) => 
   if (!sessionScopeIsCurrent(state, sessionScope)) return;
   if (state.errors[INIT_DLIGHT_PRIVATE_ERRORS]?.[coinObj.id] == null) return;
   const walletKey = walletOperationKey(sessionScope.accountHash, coinObj.id);
-  // The account closed in this session (a switch): a refresh that still runs
-  // must not open the wallet again. The next login has a new session.
-  if (
-    walletOperationGenerations.get(walletKey)?.accountClosedInSession ===
-      sessionScope.sessionEpoch
-  ) return;
+  if (accountClosedInSession(walletKey, sessionScope)) return;
   if (
     pendingWalletRecoveries.has(walletKey) ||
     pendingNativeTeardowns.has(walletKey) ||
@@ -675,10 +683,22 @@ export const closeDlightWallet = async (
     }
 
     const nativeTeardownKey = walletOperationKey(accountHash, id);
-    // An account close (lock, switch) also ends when the native stop does not.
-    // The alias stays marked pending or uncertain, so nothing opens or deletes
-    // it until a stop works.
-    const accountClose = !clearDb && requestContext?.accountTeardown === true;
+    const sessionScope = getContextActionScope(
+      State,
+      requestContext,
+      accountHash,
+    )
+    const accountTeardown = requestContext?.accountTeardown === true;
+    // Before the checks below: a delete that fails there also keeps it closed.
+    if (accountTeardown) {
+      accountClosedSessions.set(nativeTeardownKey, sessionScope.sessionEpoch);
+    }
+    // An account close (lock, switch) also ends when the native stop does not,
+    // unless the caller needs every wallet really closed. The alias stays
+    // marked pending or uncertain, so nothing opens or deletes it until a stop
+    // works.
+    const accountClose =
+      accountTeardown && !clearDb && requestContext.requireClosedWallets !== true;
     if (pendingNativeTeardowns.has(nativeTeardownKey) && !accountClose) {
       throw makeDlightCloseError(
         'DLIGHT_TEARDOWN_PENDING',
@@ -692,14 +712,6 @@ export const closeDlightWallet = async (
       beginWalletOperation(accountHash, id, 'teardown');
     const pendingInitializations =
       getPendingNativeInitializations(nativeTeardownKey);
-    const sessionScope = getContextActionScope(
-      State,
-      requestContext,
-      accountHash,
-    )
-    if (accountClose) {
-      teardownOperation.accountClosedInSession = sessionScope.sessionEpoch;
-    }
     const dispatchScoped = action =>
       dispatch(scopeSessionAction(action, sessionScope))
     const capturedSocketState =

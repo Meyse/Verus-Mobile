@@ -215,10 +215,9 @@ const runAccountTeardown = async (teardownContext, suppliedDlightSeed = null) =>
           const closerContext = {...teardownContext};
           if (channel === DLIGHT_PRIVATE) {
             setDlightTeardownSeed(closerContext, dlightSeed);
-            // A lock or switch goes on when the native stop is uncertain,
-            // unless the caller needs every wallet really closed.
-            closerContext.accountTeardown =
-              teardownContext.requireClosedWallets !== true;
+            // Unlike the removal of one coin: the wallet stays closed until
+            // the next login.
+            closerContext.accountTeardown = true;
           }
           closerPromises.push(
             Promise.resolve().then(() =>
