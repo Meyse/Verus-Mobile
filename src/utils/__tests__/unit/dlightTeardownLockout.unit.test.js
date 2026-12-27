@@ -13,6 +13,7 @@ const mockNative = {
   getAddresses: jest.fn(),
 };
 const mockOtherChannel = {init: jest.fn(), close: jest.fn()};
+const mockSeedOf = accountHash => `test seed of ${accountHash}`;
 
 jest.mock('../../../store', () => ({
   __esModule: true,
@@ -33,7 +34,9 @@ jest.mock('../../api/channels/dlight/callCreators', () => mockNative);
 jest.mock('../../keys', () => ({isDlightSpendingKey: jest.fn(() => false)}));
 jest.mock('../../auth/authBox', () => ({
   initSession: jest.fn(async password => `session:${password}`),
-  requestSeeds: jest.fn(async () => ({dlight_private: 'test seed words'})),
+  requestSeeds: jest.fn(async () => ({
+    dlight_private: mockSeedOf(mockGetState().authentication.activeAccount.accountHash),
+  })),
 }));
 jest.mock('../../keychain/keychain', () => ({
   removeSessionCredential: jest.fn(async () => {}),
@@ -112,7 +115,7 @@ const profile = (id, accountHash) => ({
   id,
   accountHash,
   keys: {VRSC: {dlight_private: {}}},
-  seeds: {dlight_private: 'stored'},
+  seeds: {dlight_private: `stored ${accountHash}`},
 });
 
 let state;
@@ -124,9 +127,13 @@ const actionsOfType = type =>
   mockDispatch.mock.calls.map(([action]) => action).filter(action => action.type === type);
 // A successful init publishes ERROR_DLIGHT_INIT with error: null, to clear it.
 const initErrors = () => actionsOfType(ERROR_DLIGHT_INIT).filter(action => action.payload.error != null);
-const nativeInitsFor = accountHash =>
-  [...mockNative.initializeWallet.mock.calls, ...mockNative.openWallet.mock.calls]
-    .filter(call => call[2] === accountHash).length;
+// Every native start must also get the seed of its own profile.
+const nativeInitsFor = accountHash => {
+  const calls = [...mockNative.initializeWallet.mock.calls, ...mockNative.openWallet.mock.calls]
+    .filter(call => call[2] === accountHash);
+  calls.forEach(call => expect(call[5]).toBe(mockSeedOf(accountHash)));
+  return calls.length;
+};
 
 // Runs an operation while fake time moves on, so the 30 s teardown timeouts can fire.
 const withTime = async operation => {
@@ -143,13 +150,20 @@ const withTime = async operation => {
 };
 
 const login = account => withTime(initializeAccountData(account, 'pw', () => {}, false));
-// Lock, as lockWallet: the account teardown (a failure does not stop the lock), then the sign-out.
+// Lock, as the sign-out saga: SIGN_OUT ends the session while the account is still set, then the
+// account closes (a failure does not stop the lock), then SIGN_OUT_COMPLETE clears its state.
 const lock = async () => {
-  await withTime(clearActiveAccountLifecycles()).catch(() => {});
-  state = {...state, authentication: {...state.authentication, activeAccount: null}};
+  const {accountHash} = state.authentication.activeAccount;
+  const {sessionEpoch} = state.authentication;
+  mockDispatch({type: 'SIGN_OUT'});
+  await withTime(clearActiveAccountLifecycles({
+    resourceOwnerScope: {accountHash, sessionEpoch},
+  })).catch(() => {});
+  mockDispatch({type: 'SIGN_OUT_COMPLETE'});
 };
-const deleteProfile = account =>
-  withTime(clearActiveAccountLifecycles({account, clearDb: true}, 'test seed words'));
+const deleteProfile = account => withTime(
+  clearActiveAccountLifecycles({account, clearDb: true}, mockSeedOf(account.accountHash)),
+);
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -176,6 +190,27 @@ beforeEach(() => {
           activeAccount: action.activeAccount,
           sessionEpoch: state.authentication.sessionEpoch + 1,
         },
+      };
+    }
+    if (action.type === 'SIGN_OUT') {
+      state = {
+        ...state,
+        authentication: {
+          ...state.authentication,
+          signedIn: false,
+          sessionEpoch: state.authentication.sessionEpoch + 1,
+        },
+      };
+    }
+    if (action.type === 'SIGN_IN_USER') {
+      state = {...state, authentication: {...state.authentication, signedIn: true}};
+    }
+    if (action.type === 'SIGN_OUT_COMPLETE') {
+      dlightSockets = {};
+      state = {
+        ...state,
+        authentication: {...state.authentication, activeAccount: null},
+        channelStore_dlight_private: {dlightSockets, dlightSyncing: {}},
       };
     }
     // The dlight saga opens the socket after a started channel; a close closes it.
