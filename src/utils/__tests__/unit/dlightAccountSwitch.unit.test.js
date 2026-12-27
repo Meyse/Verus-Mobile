@@ -96,6 +96,9 @@ jest.mock('../../asyncStore/serviceStoredDataStorage', () => ({
   })));
 jest.mock('../../vrpc/vrpcRefresh', () => ({createVrpcRefresh: () => ({execute: async () => {}})}));
 
+const {
+  getAddressBlocklistFromServer,
+} = require('../../api/channels/general/addressBlocklist/getAddressBlocklist');
 const {setUserCoins} = require('../../../actions/actions/coins/Coins');
 const {
   clearActiveAccountLifecycles,
@@ -382,6 +385,26 @@ describe('a profile switch from A to B that does not happen', () => {
     expect(state.authentication.signedIn).toBe(false);
     expect(nativeStarts()).toEqual(['account-a']);
   });
+});
+
+it('a switch that still loads when the app locks does not close the next session', async () => {
+  await login(accountA);
+  let finishFetch;
+  getAddressBlocklistFromServer.mockImplementationOnce(
+    () => new Promise(resolve => { finishFetch = () => resolve([]); }),
+  );
+  const oldSwitch = refreshAccountData(accountB.accountHash, 'pw', undefined, false)
+    .catch(error => error.message);
+  await jest.advanceTimersByTimeAsync(100);
+  await lock();
+  await login(accountA);
+  expect(cardOpen()).toBe(true);
+  mockNative.closeWallet.mockClear();
+
+  finishFetch();
+  expect(await withTime(oldSwitch)).toMatch('A newer account session replaced');
+  expect(mockNative.closeWallet).not.toHaveBeenCalled();
+  expect(cardOpen()).toBe(true);
 });
 
 describe('an unlock prompt for the profile that is already open', () => {

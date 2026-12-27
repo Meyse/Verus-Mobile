@@ -410,6 +410,9 @@ export const initializeAccountData = async (
       console.warn(e);
     }
 
+    // The catch above also takes the error of a load that a newer session
+    // replaced. Such a load must not close that session.
+    assertInitializationActive();
     let sessionKey;
     try {
       // Stop the open account A only now. Until here a wrong password or a
