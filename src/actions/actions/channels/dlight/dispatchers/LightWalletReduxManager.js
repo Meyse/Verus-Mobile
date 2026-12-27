@@ -38,8 +38,8 @@ export const DLIGHT_START_TIMEOUT_MS = 30000;
 // Shorter than the teardown limit: a close waits for a running rescan.
 export const DLIGHT_RESCAN_TIMEOUT_MS = 20000;
 // Native waits up to 10 seconds for the sync to end before it removes files.
-// An erase starts only with this much time left, so no file is removed after
-// the delete was reported as failed.
+// An erase starts only with this much time left. iOS starts its wipe only
+// within 11 seconds of the call and answers when the wipe has ended.
 export const DLIGHT_ERASE_MARGIN_MS = 11000;
 export const DLIGHT_SEED_TIMEOUT_MS = 10000;
 export const DLIGHT_ADDRESS_TIMEOUT_MS = 10000;
@@ -616,8 +616,8 @@ export const resyncDlightWallet = async (coinObj, sessionScope) => {
       sessionScope.accountHash,
     );
   }
-  // The iOS rescan promise never settles when its restart throws. A time
-  // limit keeps later closes and opens from waiting on it for ever.
+  // A native rewind has no time limit. This limit keeps later closes and
+  // opens from waiting on it for ever.
   const rescan = withTimeout(
     Promise.resolve().then(() =>
       rescanWallet(coinObj.id, sessionScope.accountHash),

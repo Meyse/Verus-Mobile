@@ -2,7 +2,8 @@
 //
 // Every account scans from the Sapling activation, as before, unless all of these are true:
 // - the account was made in this app with a seed the app had just generated (the create path),
-// - the coin is VRSC (VRSCTEST wallets scan from the Sapling activation, as before),
+// - the coin is VRSC or VRSCTEST, and VRSCTEST is the public testnet: the private testnet has the
+//   same coin ID but other blocks, so a public height must never reach it,
 // - the native module reports recent-birthday support, when the birthday was chosen and again each
 //   time the wallet opens.
 // Then the account stores the height the native module chose at creation (server tip minus a reorg
@@ -13,8 +14,12 @@ import {
   PBAAS_SAPLING_ACTIVATION_HEIGHT,
   VRSC_SAPLING_ACTIVATION_HEIGHT,
 } from '../../../constants/constants';
+import {
+  getTestnetEnvironment,
+  TESTNET_ENVIRONMENT_PUBLIC,
+} from '../../../testnetEnvironment';
 
-export const RECENT_BIRTHDAY_COINS = ['VRSC'];
+export const RECENT_BIRTHDAY_COINS = ['VRSC', 'VRSCTEST'];
 
 // Just longer than the native tip request (8 s deadline, then the newest bundled checkpoint);
 // past it the account stores no birthday and scans from the Sapling activation.
@@ -31,8 +36,12 @@ export const nativeSupportsRecentBirthday = (tools = Tools) => {
   }
 };
 
-const isRecentHeight = (coinId, height) =>
+const allowsRecentBirthday = coinId =>
   RECENT_BIRTHDAY_COINS.includes(coinId) &&
+  (coinId !== 'VRSCTEST' || getTestnetEnvironment() === TESTNET_ENVIRONMENT_PUBLIC);
+
+const isRecentHeight = (coinId, height) =>
+  allowsRecentBirthday(coinId) &&
   Number.isSafeInteger(height) &&
   height > saplingActivationHeight(coinId);
 
@@ -71,7 +80,7 @@ export const chooseNewWalletBirthdays = async (
   if (!nativeSupportsRecentBirthday(tools)) return birthdays;
 
   for (const coin of coins || []) {
-    if (!RECENT_BIRTHDAY_COINS.includes(coin?.id)) continue;
+    if (!allowsRecentBirthday(coin?.id)) continue;
     const [host, port] = String(coin.dlight_endpoints?.[0] ?? '').split(':');
     if (!host || !port || isNaN(port)) continue;
     try {

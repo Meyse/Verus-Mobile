@@ -148,17 +148,17 @@ export default function CreateProfileStackScreens(props) {
   const [supportedBiometryType, setSupportedBiometryType] = useState(null);
   const creationStarted = useRef(false);
   // The start block for the private scan of a new wallet. It is requested
-  // before the phrase exists, so no payment to the phrase can be older. Only a
-  // new mainnet wallet asks: an import and a testnet wallet scan from the
-  // Sapling activation.
+  // before the phrase exists, so no payment to the phrase can be older. An
+  // import never asks: it scans from the Sapling activation.
   const birthdaysRequest = useRef(null);
   const generatedWallet = useRef(null);
   const requestBirthdays = useCallback(() => {
     if (birthdaysRequest.current == null) {
-      birthdaysRequest.current = isImportSetup || testProfile
+      birthdaysRequest.current = isImportSetup
         ? Promise.resolve({})
-        : chooseNewWalletBirthdays([CoinDirectory.getBasicCoinObj('VRSC')])
-          .catch(() => ({}));
+        : chooseNewWalletBirthdays([
+            CoinDirectory.getBasicCoinObj(testProfile ? 'VRSCTEST' : 'VRSC'),
+          ]).catch(() => ({}));
     }
     return birthdaysRequest.current;
   }, [isImportSetup, testProfile]);

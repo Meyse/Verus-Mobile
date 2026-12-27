@@ -1,6 +1,16 @@
 // The birthday rules of shielded (dlight) wallets. The native module (react-native-verus) is the
 // boundary: its capability and its new-wallet height are mocked per test.
+// The private testnet exists only with an endpoint in the local env files.
+jest.mock('../../../../../../env/index', () => ({
+  ...jest.requireActual('../../../../../../env/index'),
+  PRIVATE_TESTNET_VRPC_ENDPOINT: 'https://private-testnet.invalid',
+}));
 import {Tools} from 'react-native-verus';
+import {
+  setTestnetEnvironment,
+  TESTNET_ENVIRONMENT_PRIVATE,
+  TESTNET_ENVIRONMENT_PUBLIC,
+} from '../../../../testnetEnvironment';
 import {chooseNewWalletBirthdays, dlightBirthdayFor} from '../birthday';
 import {setConfig} from '../state/walletFolder';
 
@@ -15,6 +25,7 @@ const nativeWith = ({support, birthday}) => {
 afterEach(() => {
   delete Tools.recentBirthdaySupport;
   delete Tools.getNewWalletBirthday;
+  setTestnetEnvironment(TESTNET_ENVIRONMENT_PUBLIC);
   jest.restoreAllMocks();
 });
 
@@ -34,8 +45,16 @@ describe('chooseNewWalletBirthdays', () => {
     expect(await chooseNewWalletBirthdays([VRSC])).toEqual({VRSC: 4300000});
   });
 
-  it('stores no recent birthday for VRSCTEST and asks nothing: VRSCTEST scans from the Sapling activation', async () => {
-    nativeWith({support: 1, birthday: async () => ({height: 1346564, source: 'server'})});
+  it('stores the native height for a new wallet on the public testnet', async () => {
+    nativeWith({support: 1, birthday: async () => ({height: 1378252, source: 'server'})});
+
+    expect(await chooseNewWalletBirthdays([VRSCTEST])).toEqual({VRSCTEST: 1378252});
+    expect(Tools.getNewWalletBirthday).toHaveBeenCalledWith('lightwalletd.verustest.net', 8125, 'VRSCTEST');
+  });
+
+  it('stores nothing, and asks nothing, for a new wallet on the private testnet', async () => {
+    setTestnetEnvironment(TESTNET_ENVIRONMENT_PRIVATE);
+    nativeWith({support: 1, birthday: async () => ({height: 1378252, source: 'server'})});
 
     expect(await chooseNewWalletBirthdays([VRSCTEST])).toEqual({});
     expect(Tools.getNewWalletBirthday).not.toHaveBeenCalled();
@@ -89,6 +108,19 @@ describe('dlightBirthdayFor', () => {
     nativeWith({support: 1});
 
     expect(dlightBirthdayFor({dlightBirthdays: {VRSC: 4367102}}, 'VRSC')).toBe(4367102);
+    expect(dlightBirthdayFor({dlightBirthdays: {VRSCTEST: 1378252}}, 'VRSCTEST')).toBe(1378252);
+  });
+
+  it('never gives a public testnet height to the private testnet: its chain has other blocks', () => {
+    const account = {dlightBirthdays: {VRSC: 4367102, VRSCTEST: 1378252}};
+    nativeWith({support: 1});
+    setTestnetEnvironment(TESTNET_ENVIRONMENT_PRIVATE);
+
+    expect(dlightBirthdayFor(account, 'VRSCTEST')).toBe(1);
+    // Mainnet does not depend on the testnet switch, and the public testnet has its height again.
+    expect(dlightBirthdayFor(account, 'VRSC')).toBe(4367102);
+    setTestnetEnvironment(TESTNET_ENVIRONMENT_PUBLIC);
+    expect(dlightBirthdayFor(account, 'VRSCTEST')).toBe(1378252);
   });
 
   it('gives the Sapling activation when the native module has no support, also with a stored birthday', () => {
@@ -103,9 +135,8 @@ describe('dlightBirthdayFor', () => {
     expect(dlightBirthdayFor({dlightBirthdays: {VRSCTEST: 1346564}}, 'VRSC')).toBe(227520);
     expect(dlightBirthdayFor({dlightBirthdays: {VRSC: '4367102'}}, 'VRSC')).toBe(227520);
     expect(dlightBirthdayFor({dlightBirthdays: {VRSC: -5}}, 'VRSC')).toBe(227520);
+    expect(dlightBirthdayFor({dlightBirthdays: {VRSC: 4367102}}, 'VRSCTEST')).toBe(1);
     expect(dlightBirthdayFor({dlightBirthdays: {ZEC: 2900000}}, 'ZEC')).toBe(1);
-    // A VRSCTEST birthday stored by an earlier test build: VRSCTEST scans from the Sapling activation.
-    expect(dlightBirthdayFor({dlightBirthdays: {VRSCTEST: 1346564}}, 'VRSCTEST')).toBe(1);
   });
 });
 

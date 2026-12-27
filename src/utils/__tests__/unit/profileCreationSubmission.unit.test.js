@@ -312,13 +312,14 @@ describe('profile creation submissions', () => {
       expect(created()).toMatchObject({seed: VALID_24_WORD_SEED, dlightBirthdays: {VRSC: 4367102}});
     });
 
-    it('stays out of a testnet wallet', async () => {
+    it('goes with a new testnet wallet, for the testnet coin', async () => {
+      mockChooseBirthdays.mockResolvedValue({VRSCTEST: 1378252});
       act(() => {
         renderer = create(<CreateProfile testProfile navigation={{goBack: jest.fn(), canGoBack: () => true}} route={{params: {}}} />);
       });
       await createWithGeneratedPhrase();
-      expect(created()).toMatchObject({testProfile: true, dlightBirthdays: {}});
-      expect(mockChooseBirthdays).not.toHaveBeenCalled();
+      expect(mockChooseBirthdays.mock.calls[0][0].map(coin => coin.id)).toEqual(['VRSCTEST']);
+      expect(created()).toMatchObject({testProfile: true, dlightBirthdays: {VRSCTEST: 1378252}});
     });
 
     it('does not stop the creation when the choice fails', async () => {
@@ -328,8 +329,22 @@ describe('profile creation submissions', () => {
       expect(created()).toMatchObject({seed: VALID_24_WORD_SEED, dlightBirthdays: {}});
     });
 
-    it.each(['seed', 'text', 'nfc', 'qr'])('stays out of a %s import', async importMethod => {
-      mount({setupPath: 'import', importMethod});
+    it.each([
+      ['seed', false],
+      ['text', false],
+      ['nfc', false],
+      ['qr', false],
+      ['seed', true],
+    ])('stays out of a %s import (testnet: %s)', async (importMethod, testProfile) => {
+      act(() => {
+        renderer = create(
+          <CreateProfile
+            testProfile={testProfile}
+            navigation={{goBack: jest.fn(), canGoBack: () => true}}
+            route={{params: {setupPath: 'import', importMethod}}}
+          />,
+        );
+      });
       if (importMethod === 'nfc') act(() => { find('ImportNfc').props.onComplete(VALID_24_WORD_SEED); });
       if (importMethod === 'qr') act(() => { find('ScanSeed').props.onScan(VALID_24_WORD_SEED); });
       await enterNameAndPassword();
