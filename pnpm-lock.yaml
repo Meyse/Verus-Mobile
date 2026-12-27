@@ -359,8 +359,8 @@ importers:
         specifier: 10.3.0
         version: 10.3.0
       react-native-verus:
-        specifier: git+https://github.com/VerusCoin/react-native-verus.git
-        version: https://codeload.github.com/VerusCoin/react-native-verus/tar.gz/971a75cdd4d2efdf0097c9f0ad379d478a6ca68f(react-native@0.77.3(@babel/core@7.29.7)(@react-native-community/cli@15.0.1(typescript@5.8.3))(@types/react@18.2.8)(react@18.3.1))
+        specifier: git+https://github.com/Meyse/react-native-verus.git#1af94a76cfd5ef76634f18f9c7eb728fd2b8ecfc
+        version: https://codeload.github.com/Meyse/react-native-verus/tar.gz/1af94a76cfd5ef76634f18f9c7eb728fd2b8ecfc(react-native@0.77.3(@babel/core@7.29.7)(@react-native-community/cli@15.0.1(typescript@5.8.3))(@types/react@18.2.8)(react@18.3.1))
       react-native-video:
         specifier: 6.19.2
         version: 6.19.2(react-native@0.77.3(@babel/core@7.29.7)(@react-native-community/cli@15.0.1(typescript@5.8.3))(@types/react@18.2.8)(react@18.3.1))(react@18.3.1)
@@ -4647,8 +4647,8 @@ packages:
     deprecated: react-native-vector-icons package has moved to a new model of per-icon-family packages. See the https://github.com/oblador/react-native-vector-icons/blob/master/MIGRATION.md on how to migrate
     hasBin: true
 
-  react-native-verus@https://codeload.github.com/VerusCoin/react-native-verus/tar.gz/971a75cdd4d2efdf0097c9f0ad379d478a6ca68f:
-    resolution: {gitHosted: true, integrity: sha512-p2NDgGKX+BL1sv3WEq+DQZOUN/05xqMxDhA6eErg5vndLEvuHbwG8aP32K3FKTyTJ4Yc5mWPinjdit+fXo0MkA==, tarball: https://codeload.github.com/VerusCoin/react-native-verus/tar.gz/971a75cdd4d2efdf0097c9f0ad379d478a6ca68f}
+  react-native-verus@https://codeload.github.com/Meyse/react-native-verus/tar.gz/1af94a76cfd5ef76634f18f9c7eb728fd2b8ecfc:
+    resolution: {gitHosted: true, integrity: sha512-FE2N5aV3P6swqAxHok9PERpaNaOFZBGrAbNoHjSHpIe2d9jdt0d9YzyChhvVB/PyOp+9gjIdq/I+LqycprEt4w==, tarball: https://codeload.github.com/Meyse/react-native-verus/tar.gz/1af94a76cfd5ef76634f18f9c7eb728fd2b8ecfc}
     version: 0.6.10
     peerDependencies:
       react-native: 0.77.3
@@ -10771,7 +10771,7 @@ snapshots:
       prop-types: 15.7.2
       yargs: 16.2.0
 
-  react-native-verus@https://codeload.github.com/VerusCoin/react-native-verus/tar.gz/971a75cdd4d2efdf0097c9f0ad379d478a6ca68f(react-native@0.77.3(@babel/core@7.29.7)(@react-native-community/cli@15.0.1(typescript@5.8.3))(@types/react@18.2.8)(react@18.3.1)):
+  react-native-verus@https://codeload.github.com/Meyse/react-native-verus/tar.gz/1af94a76cfd5ef76634f18f9c7eb728fd2b8ecfc(react-native@0.77.3(@babel/core@7.29.7)(@react-native-community/cli@15.0.1(typescript@5.8.3))(@types/react@18.2.8)(react@18.3.1)):
     dependencies:
       biggystring: 4.2.3
       react-native: 0.77.3(@babel/core@7.29.7)(@react-native-community/cli@15.0.1(typescript@5.8.3))(@types/react@18.2.8)(react@18.3.1)

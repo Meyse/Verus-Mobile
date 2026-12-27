@@ -2367,7 +2367,7 @@ SPEC CHECKSUMS:
   react-native-randombytes: 3c8f3e89d12487fd03a2f966c288d495415fc116
   react-native-safe-area-context: fdb0a66feac038cb6eb1edafcf2ccee2b5cf0284
   react-native-udp: 23ce28c7aa9a0ef4123bb855141e3904f3a9e634
-  react-native-verus: 6855ba1a396c4206830a8c74a6667fef3a407899
+  react-native-verus: c0ffcfe9338fddb94a8683273881214c0177723e
   react-native-video: bc383a17a1b0c7d34abe1bbb6ae2dbfd177eb16e
   React-nativeconfig: f77b4627803bf7886a1f2e96b33b8af34e583cc4
   React-NativeModulesApple: dfa86c79c621f2a9cdb39636570c2e1623b71367
