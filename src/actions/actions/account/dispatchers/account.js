@@ -329,6 +329,16 @@ export const initializeAccountData = async (
   );
   assertInitializationActive();
 
+  // An unlock prompt can offer the account that is already open. The password
+  // is checked above; its session and its running wallets stay as they are.
+  const {activeAccount, signedIn} = store.getState().authentication;
+  if (
+    accountAuthenticator &&
+    !closeOpenAccount &&
+    signedIn === true &&
+    activeAccount?.accountHash === account.accountHash
+  ) return;
+
   if (accountAuthenticator) {
     setInitStep(LOADING_ACCOUNT);
     const initialServiceStoredData = await loadServiceStoredDataForUser(

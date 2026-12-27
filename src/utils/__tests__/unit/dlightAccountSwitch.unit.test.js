@@ -362,3 +362,35 @@ describe('a profile switch from A to B that does not happen', () => {
     expect(nativeStarts()).toEqual(['account-a']);
   });
 });
+
+describe('an unlock prompt for the profile that is already open', () => {
+  it('the right password leaves the open wallet, its session and its card as they are', async () => {
+    await login(accountA);
+    const before = state;
+    mockDispatch.mockClear();
+    mockNative.initializeWallet.mockClear();
+    await expect(login(accountA)).resolves.toBeUndefined();
+
+    expect(mockValidateLogin).toHaveBeenLastCalledWith(accountA, 'pw', true, false);
+    expect(state).toEqual(before);
+    expect(mockDispatch.mock.calls.filter(([{type}]) => type === ERROR_DLIGHT_INIT)).toEqual([]);
+    expect(nativeStarts()).toEqual([]);
+    expect(mockNative.closeWallet).not.toHaveBeenCalled();
+    expect(cardOpen()).toBe(true);
+  });
+
+  it('a wrong password is still refused', async () => {
+    await login(accountA);
+    mockValidateLogin.mockRejectedValueOnce(new Error('Incorrect password'));
+    await expect(login(accountA)).rejects.toThrow('Incorrect password');
+    expect(cardOpen()).toBe(true);
+  });
+
+  it('a refresh of the open profile still closes and opens it again', async () => {
+    await login(accountA);
+    await switchTo(accountA);
+    expect(mockNative.closeWallet).toHaveBeenCalledTimes(1);
+    expect(nativeStarts()).toEqual(['account-a', 'account-a']);
+    expect(cardOpen()).toBe(true);
+  });
+});
