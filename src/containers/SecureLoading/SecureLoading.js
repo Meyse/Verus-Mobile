@@ -164,7 +164,7 @@ class SecureLoading extends Component {
                   if (this.state.route) {
                     this.props.dispatch(clearSecureLoadingData())
                     this.props.dispatch(setSecureLoadingData(this.state.successData, true))
-                    
+
                     this.resetToScreen(
                       this.state.route,
                       this.state.screen

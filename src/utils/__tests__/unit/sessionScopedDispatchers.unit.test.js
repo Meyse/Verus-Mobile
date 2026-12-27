@@ -621,6 +621,26 @@ describe('account-scoped wallet initialization', () => {
     warnSpy.mockRestore();
   });
 
+  it('does not recover a wallet after its account closed, until the next login', async () => {
+    const state = {
+      ...accountState('account-ac', 27),
+      errors: {[INIT_DLIGHT_PRIVATE_ERRORS]: {VRSC: new Error('blocked')}},
+    };
+    mockGetState.mockReturnValue(state);
+    await closeDlightWallet(coinObj, false, teardownContext('account-ac', 27, {accountTeardown: true}));
+
+    // A refresh that was already running ends before the next profile has authenticated.
+    const scope = {accountHash: 'account-ac', sessionEpoch: 27, sessionScoped: true};
+    await retryDlightWalletInitialization(coinObj, scope);
+    expect(mockInitializeWallet).not.toHaveBeenCalled();
+
+    // The next login of this account has a new session: the recovery works again.
+    state.authentication.sessionEpoch = 28;
+    mockGetAddresses.mockResolvedValueOnce({result: 'zs-ac'});
+    await retryDlightWalletInitialization(coinObj, {...scope, sessionEpoch: 28});
+    expect(mockInitializeWallet).toHaveBeenCalledTimes(1);
+  });
+
   it('does not reopen a wallet when its account closes while a failed rescan stops it', async () => {
     const scope = {accountHash: 'account-rs', sessionEpoch: 26, sessionScoped: true};
     const open = accountState('account-rs', 26);

@@ -537,6 +537,12 @@ export const retryDlightWalletInitialization = async (coinObj, sessionScope) => 
   if (!sessionScopeIsCurrent(state, sessionScope)) return;
   if (state.errors[INIT_DLIGHT_PRIVATE_ERRORS]?.[coinObj.id] == null) return;
   const walletKey = walletOperationKey(sessionScope.accountHash, coinObj.id);
+  // The account closed in this session (a switch): a refresh that still runs
+  // must not open the wallet again. The next login has a new session.
+  if (
+    walletOperationGenerations.get(walletKey)?.accountClosedInSession ===
+      sessionScope.sessionEpoch
+  ) return;
   if (
     pendingWalletRecoveries.has(walletKey) ||
     pendingNativeTeardowns.has(walletKey) ||
@@ -691,6 +697,9 @@ export const closeDlightWallet = async (
       requestContext,
       accountHash,
     )
+    if (accountClose) {
+      teardownOperation.accountClosedInSession = sessionScope.sessionEpoch;
+    }
     const dispatchScoped = action =>
       dispatch(scopeSessionAction(action, sessionScope))
     const capturedSocketState =
