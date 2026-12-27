@@ -126,11 +126,18 @@ const initializeSessionCredential = (
 
 const clearInitializedSessionIfCurrent = sessionScope =>
   serializeSessionCredentialMutation(async () => {
-    if (!sessionScopeIsCurrent(store.getState(), sessionScope)) return false;
-    await removeSessionCredential();
-    if (!sessionScopeIsCurrent(store.getState(), sessionScope)) return false;
-    store.dispatch(signOut(sessionScope));
-    return true;
+    if (!sessionScopeIsCurrent(store.getState(), sessionScope)) return;
+    let credentialError = null;
+    try {
+      await removeSessionCredential();
+    } catch (error) {
+      credentialError = error;
+    }
+    if (sessionScopeIsCurrent(store.getState(), sessionScope)) {
+      // Also when the keychain fails: the wallets of this session have stopped.
+      store.dispatch(signOut(sessionScope));
+    }
+    if (credentialError != null) throw credentialError;
   });
 
 export const captureAccountTeardownContext = (options = {}) => {

@@ -236,6 +236,34 @@ describe('profile deletion durability', () => {
     );
   });
 
+  it('erases a wallet that a recovery opened while the seed was read as an open wallet', async () => {
+    const account = {
+      id: 'alice',
+      accountHash: 'account-a',
+      seeds: {[DLIGHT_PRIVATE]: 'encrypted seed'},
+    };
+    mockCaptureTeardown.mockImplementation(context => ({
+      ...context,
+      activeCoinsForUser: [{id: 'VRSC', compatible_channels: [DLIGHT_PRIVATE]}],
+      dlightSockets: {VRSC: false},
+      teardown: true,
+    }));
+    mockRequestSeeds.mockImplementation(async () => {
+      mockGetState.mockReturnValue({
+        authentication: {activeAccount: account, sessionEpoch: 4},
+        channelStore_dlight_private: {dlightSockets: {VRSC: true}},
+      });
+      return {[DLIGHT_PRIVATE]: 'plaintext seed words'};
+    });
+
+    await deleteProfile(account, mockDispatch);
+
+    expect(mockClearLifecycles).toHaveBeenCalledWith(
+      expect.objectContaining({dlightSockets: {VRSC: true}}),
+      'plaintext seed words',
+    );
+  });
+
   it('deletes a DLight-compatible profile that has no DLight seed', async () => {
     mockCaptureTeardown.mockImplementation(context => ({
       ...context,

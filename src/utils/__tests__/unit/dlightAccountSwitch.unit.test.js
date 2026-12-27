@@ -6,6 +6,7 @@ const mockDispatch = jest.fn();
 const mockGetState = jest.fn();
 const mockValidateLogin = jest.fn();
 const mockInitSession = jest.fn();
+const mockRemoveSessionCredential = jest.fn();
 const mockClearChainLifecycle = jest.fn();
 const mockCoinManagerMap = {initializers: {}, closers: {}};
 const mockNative = {
@@ -36,7 +37,7 @@ jest.mock('../../auth/authBox', () => ({
   })),
 }));
 jest.mock('../../keychain/keychain', () => ({
-  removeSessionCredential: jest.fn(async () => {}),
+  removeSessionCredential: mockRemoveSessionCredential,
 }));
 jest.mock(
   '../../../actions/actions/channels/dlight/dispatchers/AlertManager',
@@ -215,6 +216,7 @@ beforeEach(() => {
     activeAccount: account,
   }));
   mockInitSession.mockReset().mockImplementation(async password => `session:${password}`);
+  mockRemoveSessionCredential.mockReset().mockResolvedValue(undefined);
   setUserCoins.mockReturnValue({type: 'SET_USER_COINS', payload: {activeCoinsForUser: [coin]}});
   mockNative.initializeWallet.mockReset().mockResolvedValue({result: true});
   mockNative.openWallet.mockReset().mockResolvedValue({result: true});
@@ -336,12 +338,26 @@ describe('a profile switch from A to B that does not happen', () => {
     wrongPassword();
     await expect(switchTo(accountB)).rejects.toThrow('Incorrect password');
     mockNative.initializeWallet.mockClear();
+    const events = [];
+    const record = name => events.push([name, state.authentication.activeAccount.accountHash]);
     mockNative.closeWallet.mockImplementationOnce(async () => {
-      expect(state.authentication.activeAccount.accountHash).toBe('account-a');
-      expect(mockInitSession).toHaveBeenCalledTimes(1);
+      record('stop starts');
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      record('stop ends');
     });
+    mockInitSession.mockImplementationOnce(async () => {
+      record('credential of B');
+      return 'session:b';
+    });
+    mockNative.openWallet.mockImplementationOnce(async () => record('start'));
     await switchTo(accountB);
 
+    expect(events).toEqual([
+      ['stop starts', 'account-a'],
+      ['stop ends', 'account-a'],
+      ['credential of B', 'account-a'],
+      ['start', 'account-b'],
+    ]);
     expect(mockNative.closeWallet.mock.calls.map(call => call[1])).toEqual(['account-a']);
     expect(nativeStarts()).toEqual(['account-b']);
     const [starting] = [
@@ -353,9 +369,14 @@ describe('a profile switch from A to B that does not happen', () => {
     expect(cardOpen()).toBe(true);
   });
 
-  it('a failure after A stopped signs A out, so A is not open without its sync', async () => {
+  it.each([
+    ['', () => {}],
+    [', also when the keychain refuses the removal', () =>
+      mockRemoveSessionCredential.mockRejectedValue(new Error('keychain remove failed'))],
+  ])('a failure after A stopped signs A out%s, so A is not open without its sync', async (_label, arrange) => {
     await login(accountA);
     mockInitSession.mockRejectedValueOnce(new Error('keychain write failed'));
+    arrange();
     await expect(switchTo(accountB)).rejects.toThrow('keychain write failed');
 
     expect(state.authentication.signedIn).toBe(false);
