@@ -4,6 +4,8 @@ const mockFinishWalletSetup = jest.fn();
 const mockFailWalletSetup = jest.fn();
 const mockCloseWalletSetup = jest.fn();
 const mockCreateAlert = jest.fn();
+const mockChooseBirthdays = jest.fn();
+const mockGetKey = jest.fn();
 const mockDispatch = jest.fn();
 const mockState = {
   authentication: {accounts: []},
@@ -50,6 +52,10 @@ jest.mock('../../../containers/CreateWallet/Forms/ImportWallet/Forms/ImportNfc',
 jest.mock('../../../containers/CreateWallet/Forms/ImportWallet/Forms/ImportSeed', () => 'ImportSeed');
 jest.mock('../../../containers/CreateWallet/Forms/ImportWallet/Forms/ImportText', () => 'ImportText');
 jest.mock('../../../components/ScanSeed', () => 'ScanSeed');
+jest.mock('../../api/channels/dlight/birthday', () => ({
+  chooseNewWalletBirthdays: (...args) => mockChooseBirthdays(...args),
+}));
+jest.mock('../../keyGenerator/keyGenerator', () => ({getKey: (...args) => mockGetKey(...args)}));
 
 const React = require('react');
 const {act, create} = require('react-test-renderer');
@@ -74,6 +80,8 @@ describe('profile creation submissions', () => {
     jest.clearAllMocks();
     mockCreateProfileFromSeed.mockReset();
     mockShowWalletSetup.mockResolvedValue();
+    mockChooseBirthdays.mockResolvedValue({VRSC: 4367102});
+    mockGetKey.mockResolvedValue(VALID_24_WORD_SEED);
     mockFinishWalletSetup.mockResolvedValue();
     mockFailWalletSetup.mockReturnValue(true);
     delete mockState.deeplink;
@@ -263,4 +271,78 @@ describe('profile creation submissions', () => {
       expect(mockFinishWalletSetup).toHaveBeenCalledTimes(1);
     },
   );
+
+  // Safety rule: a start block above a wallet's first private payment hides
+  // funds. Only a phrase generated here, after the block was chosen, gets one.
+  describe('private start block', () => {
+    const created = () => mockCreateProfileFromSeed.mock.calls[0][0];
+    const createWithGeneratedPhrase = async () => {
+      await enterNameAndPassword();
+      let seed;
+      await act(async () => { seed = await find('SeedIntro').props.ensureNewSeed(); });
+      act(() => { find('SeedIntro').props.onNext(seed); });
+      act(() => { find('SeedWords').props.onComplete(); });
+      await act(async () => find('ShieldedAddressSetup').props.onComplete(true));
+    };
+
+    it('goes with a new mainnet wallet, and is chosen before its phrase exists', async () => {
+      const choice = deferred();
+      mockChooseBirthdays.mockReturnValue(choice.promise);
+      mount();
+      await enterNameAndPassword();
+      let generating;
+      act(() => { generating = find('SeedIntro').props.ensureNewSeed(); });
+      await flush();
+      expect(mockGetKey).not.toHaveBeenCalled();
+      await act(async () => { choice.resolve({VRSC: 4367102}); await generating; });
+      expect(mockGetKey).toHaveBeenCalledTimes(1);
+
+      act(() => { find('SeedIntro').props.onNext(VALID_24_WORD_SEED); });
+      act(() => { find('SeedWords').props.onComplete(); });
+      await act(async () => find('ShieldedAddressSetup').props.onComplete(true));
+      expect(mockChooseBirthdays).toHaveBeenCalledTimes(1);
+      expect(mockChooseBirthdays.mock.calls[0][0].map(coin => coin.id)).toEqual(['VRSC']);
+      expect(created()).toMatchObject({seed: VALID_24_WORD_SEED, dlightBirthdays: {VRSC: 4367102}});
+    });
+
+    it('goes with a new wallet of a wallet backup request', async () => {
+      mount({walletBackupSetup: true, requestIsTestnet: false});
+      await enterNameAndPassword();
+      await flush();
+      expect(created()).toMatchObject({seed: VALID_24_WORD_SEED, dlightBirthdays: {VRSC: 4367102}});
+    });
+
+    it('stays out of a testnet wallet', async () => {
+      act(() => {
+        renderer = create(<CreateProfile testProfile navigation={{goBack: jest.fn(), canGoBack: () => true}} route={{params: {}}} />);
+      });
+      await createWithGeneratedPhrase();
+      expect(created()).toMatchObject({testProfile: true, dlightBirthdays: {}});
+      expect(mockChooseBirthdays).not.toHaveBeenCalled();
+    });
+
+    it('does not stop the creation when the choice fails', async () => {
+      mockChooseBirthdays.mockRejectedValue(new Error('offline'));
+      mount();
+      await createWithGeneratedPhrase();
+      expect(created()).toMatchObject({seed: VALID_24_WORD_SEED, dlightBirthdays: {}});
+    });
+
+    it.each(['seed', 'text', 'nfc', 'qr'])('stays out of a %s import', async importMethod => {
+      mount({setupPath: 'import', importMethod});
+      if (importMethod === 'nfc') act(() => { find('ImportNfc').props.onComplete(VALID_24_WORD_SEED); });
+      if (importMethod === 'qr') act(() => { find('ScanSeed').props.onScan(VALID_24_WORD_SEED); });
+      await enterNameAndPassword();
+      if (importMethod === 'seed') act(() => { find('ImportSeed').props.onComplete(VALID_24_WORD_SEED); });
+      if (importMethod === 'text') {
+        act(() => { find('ImportText').props.setImportedSeed(VALID_24_WORD_SEED); });
+        act(() => { find('ImportText').props.onComplete(); });
+      }
+      await act(async () => find('ShieldedAddressSetup').props.onComplete(true));
+      expect(created()).toMatchObject({
+        seed: VALID_24_WORD_SEED, includeDlightSeed: true, dlightBirthdays: {},
+      });
+      expect(mockChooseBirthdays).not.toHaveBeenCalled();
+    });
+  });
 });

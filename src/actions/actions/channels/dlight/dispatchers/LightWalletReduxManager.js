@@ -19,6 +19,7 @@ import {
 } from "../../../../../utils/constants/storeType";
 import { requestSeeds } from '../../../../../utils/auth/authBox'
 import { DLIGHT_PRIVATE, INIT_DLIGHT_PRIVATE_ERRORS } from '../../../../../utils/constants/intervalConstants'
+import { dlightBirthdayFor } from '../../../../../utils/api/channels/dlight/birthday'
 import {
   getContextActionScope,
   getContextSessionScope,
@@ -203,6 +204,51 @@ const makeDlightInitBlockedError = (code, coinId, accountHash) => {
   return error;
 };
 
+// The first block to scan. The stored account record holds the start block of
+// a new wallet; without one the wallet scans from the Sapling activation.
+const dlightBirthdayOf = (state, accountHash, coinId) =>
+  dlightBirthdayFor(
+    (state?.authentication?.accounts || []).find(
+      account => account?.accountHash === accountHash,
+    ),
+    coinId,
+  );
+
+// A stop that timed out or failed usually ends soon after. Stop once more. A
+// success clears the uncertain mark. True when no mark remains.
+const retryUncertainStop = async (
+  walletKey,
+  coinId,
+  accountHash,
+  proto,
+  timeoutMs,
+) => {
+  if (!uncertainWalletTeardowns.has(walletKey)) return true;
+  try {
+    await withTimeout(
+      trackNativeTeardown(walletKey, closeWallet(coinId, accountHash, proto)),
+      timeoutMs,
+      () => makeDlightCloseError(
+        'DLIGHT_TEARDOWN_TIMEOUT',
+        coinId,
+        accountHash,
+        false,
+      ),
+    );
+  } catch (cause) {
+    console.warn(cause?.name === 'DlightTeardownError'
+      ? cause
+      : makeDlightCloseError(
+          'DLIGHT_TEARDOWN_FAILED',
+          coinId,
+          accountHash,
+          false,
+          cause,
+        ));
+  }
+  return !uncertainWalletTeardowns.has(walletKey);
+};
+
 // Initializes dlight wallet by either creating a backend native wallet and opening it or just opening it
 export const initDlightWallet = async (coinObj, requestContext = null) => {
   const { dispatch, getState } = Store
@@ -221,6 +267,10 @@ export const initDlightWallet = async (coinObj, requestContext = null) => {
   )
   const walletKey = walletOperationKey(accountHash, id);
 
+  // A blocked init ends as a native init error does: it publishes the error
+  // and the login goes on without this wallet. A throw would lock the user out
+  // of the profile. The info refresh recovers the wallet later
+  // (retryDlightWalletInitialization).
   if (pendingNativeTeardowns.has(walletKey)) {
     const error = makeDlightInitBlockedError(
       'DLIGHT_TEARDOWN_PENDING',
@@ -231,7 +281,7 @@ export const initDlightWallet = async (coinObj, requestContext = null) => {
       type: ERROR_DLIGHT_INIT,
       payload: {chainTicker: id, error},
     }, sessionScope));
-    throw error;
+    return;
   }
 
   if (getPendingNativeInitializations(walletKey).length > 0) {
@@ -244,7 +294,7 @@ export const initDlightWallet = async (coinObj, requestContext = null) => {
       type: ERROR_DLIGHT_INIT,
       payload: {chainTicker: id, error},
     }, sessionScope));
-    throw error;
+    return;
   }
 
   if (uncertainWalletTeardowns.has(walletKey)) {
@@ -257,7 +307,7 @@ export const initDlightWallet = async (coinObj, requestContext = null) => {
       type: ERROR_DLIGHT_INIT,
       payload: {chainTicker: id, error},
     }, sessionScope));
-    throw error;
+    return;
   }
 
   const {operation: initializationOperation} =
@@ -393,6 +443,7 @@ export const initDlightWallet = async (coinObj, requestContext = null) => {
           Number(endpointParts[1]),
           mnemonicSeed,
           extsk,
+          dlightBirthdayOf(getState(), accountHash, id),
         );
       }),
     );
@@ -606,7 +657,11 @@ export const closeDlightWallet = async (
     }
 
     const nativeTeardownKey = walletOperationKey(accountHash, id);
-    if (pendingNativeTeardowns.has(nativeTeardownKey)) {
+    // An account close (lock, switch) also ends when the native stop does not.
+    // The alias stays marked pending or uncertain, so nothing opens or deletes
+    // it until a stop works.
+    const accountClose = !clearDb && requestContext?.accountTeardown === true;
+    if (pendingNativeTeardowns.has(nativeTeardownKey) && !accountClose) {
       throw makeDlightCloseError(
         'DLIGHT_TEARDOWN_PENDING',
         id,
@@ -655,6 +710,40 @@ export const closeDlightWallet = async (
         payload: { chainTicker: id }
       })
     };
+    const closeUncertain = () => {
+      publishClosed();
+      return {status: 'close_uncertain', accountHash, coinId: id, clearDb};
+    };
+
+    if (accountClose && pendingNativeTeardowns.has(nativeTeardownKey)) {
+      return closeUncertain();
+    }
+
+    // A delete has one deadline for the retried stop, the open and the erase.
+    // After it the caller reports the failure and keeps the profile, so no
+    // erase may start later. The clock is monotonic: a wall clock that is set
+    // back must not extend the deadline.
+    let deadline = performance.now() + timeoutMs;
+    let attempt = 0;
+    if (
+      clearDb &&
+      capturedSocketState !== true &&
+      uncertainWalletTeardowns.has(nativeTeardownKey) &&
+      !(await retryUncertainStop(
+        nativeTeardownKey,
+        id,
+        accountHash,
+        proto,
+        timeoutMs,
+      ))
+    ) {
+      throw makeDlightCloseError(
+        'DLIGHT_TEARDOWN_RECOVERY_REQUIRED',
+        id,
+        accountHash,
+        clearDb,
+      );
+    }
 
     if (
       !clearDb &&
@@ -694,6 +783,11 @@ export const closeDlightWallet = async (
     }
 
     while (true) {
+      // A retry that the user asked for gets its own deadline.
+      if (attempt++ > 0) deadline = performance.now() + timeoutMs;
+      let attemptTimedOut = false;
+      // True when the deadline passed before the erase started.
+      let expired = false;
       try {
         const nativeClose = (async () => {
           // A rescan restarts the native sync on iOS when it ends. Let it end
@@ -745,6 +839,7 @@ export const closeDlightWallet = async (
                 Number(endpointParts[1]),
                 mnemonicSeed,
                 spendingKey,
+                dlightBirthdayOf(getState(), accountHash, id),
               );
             } finally {
               // The native bridge now owns its argument. Drop every additional
@@ -756,6 +851,15 @@ export const closeDlightWallet = async (
             }
             await openingWallet;
             teardownWalletIsOpen = true;
+          }
+
+          if (clearDb && (attemptTimedOut || performance.now() >= deadline)) {
+            // The delete already failed and the profile stays: close the
+            // wallet, never erase it. This close stays tracked.
+            expired = true;
+            return teardownWalletIsOpen
+              ? closeWallet(id, accountHash, proto)
+              : undefined;
           }
 
           const closeResult = await (clearDb
@@ -774,14 +878,28 @@ export const closeDlightWallet = async (
           return closeResult;
         })();
         trackNativeTeardown(nativeTeardownKey, nativeClose);
-        await withTimeout(nativeClose, timeoutMs, () =>
-          makeDlightCloseError(
+        await withTimeout(
+          nativeClose,
+          Math.max(0, deadline - performance.now()),
+          () => {
+            attemptTimedOut = true;
+            return makeDlightCloseError(
+              'DLIGHT_TEARDOWN_TIMEOUT',
+              id,
+              accountHash,
+              clearDb,
+            );
+          },
+        );
+        // The timer can fire late. A delete succeeds only after a real erase.
+        if (expired) {
+          throw makeDlightCloseError(
             'DLIGHT_TEARDOWN_TIMEOUT',
             id,
             accountHash,
             clearDb,
-          ),
-        );
+          );
+        }
 
         publishClosed();
         return {
@@ -802,6 +920,10 @@ export const closeDlightWallet = async (
                 cause,
               );
 
+        if (accountClose) {
+          console.warn(error);
+          return closeUncertain();
+        }
         if (error.code === 'DLIGHT_TEARDOWN_TIMEOUT') throw error;
         if (!allowRetryPrompt) throw error;
 

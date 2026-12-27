@@ -1,6 +1,6 @@
-import { getSynchronizerInstance, makeSynchronizer, Tools } from 'react-native-verus'
+import { getSynchronizerInstance, makeSynchronizer, Synchronizer, Tools } from 'react-native-verus'
 import { NativeEventEmitter, NativeModules } from 'react-native'
-import { VRSC_SAPLING_ACTIVATION_HEIGHT, PBAAS_SAPLING_ACTIVATION_HEIGHT } from '../../../../constants/constants'
+import { saplingActivationHeight } from '../birthday'
 
 const DLIGHT_NATIVE_EVENTS = [
   'BalanceEvent',
@@ -71,13 +71,14 @@ const releaseDlightEventListeners = owner => {
  * @param {Integer} port The port of the lightwalletd server to connect to
  * @param {Integer} numAddresses The number of addresses (address accounts) to initialize this wallet with
  * @param {String} seed The HDSeed for the wallet in question
+ * @param {Integer} birthday The first block to scan (dlightBirthdayFor); the Sapling activation when absent
  */
-export const initializeWallet = async (coinId, coinProto, accountHash, host, port, seed, extsk) => {
+export const initializeWallet = async (coinId, coinProto, accountHash, host, port, seed, extsk, birthday) => {
   const listenerOwner = getDlightListenerOwner(coinId, accountHash)
   retainDlightEventListeners(listenerOwner)
 
   try {
-    const config = await setConfig(coinId, coinProto, accountHash, host, port, seed, extsk, true);
+    const config = await setConfig(coinId, coinProto, accountHash, host, port, seed, extsk, true, birthday);
     const sync = await makeSynchronizer(config);
     return sync;
   } catch (error) {
@@ -86,10 +87,9 @@ export const initializeWallet = async (coinId, coinProto, accountHash, host, por
   }
 };
 
-export const setConfig = async (coinId, coinProto, accountHash, host, port, seed, extsk, newWallet) => {
-    //TODO: birthday below can be removed, and provided as argument to func, but only once we are 
-    // capable of discrete 'scan-from' height (daemon or lwd need to provide a saplingOutput index)
-    const birthday = (coinId === "VRSC") ? VRSC_SAPLING_ACTIVATION_HEIGHT : PBAAS_SAPLING_ACTIVATION_HEIGHT;
+export const setConfig = async (coinId, coinProto, accountHash, host, port, seed, extsk, newWallet, birthdayHeight) => {
+    // The account's birthday from dlightBirthdayFor. Without one, the Sapling activation.
+    const birthday = Number.isSafeInteger(birthdayHeight) ? birthdayHeight : saplingActivationHeight(coinId);
     const config = {
       mnemonicSeed: seed,
       extsk: extsk ? await Tools.bech32Decode(extsk) : extsk,
@@ -110,12 +110,12 @@ export const setConfig = async (coinId, coinProto, accountHash, host, port, seed
  * @param {String} coinProto The protocol the coin is based on (e.g. 'btc' || 'vrsc')
  * @param {String} accountHash The account hash of the user account to create the wallet for
  */
-export const openWallet = async (coinId, coinProto, accountHash, host, port, seed, extsk) => {
+export const openWallet = async (coinId, coinProto, accountHash, host, port, seed, extsk, birthday) => {
   const listenerOwner = getDlightListenerOwner(coinId, accountHash)
   retainDlightEventListeners(listenerOwner)
 
   try {
-    const config = await setConfig(coinId, coinProto, accountHash, host, port, seed, extsk, false);
+    const config = await setConfig(coinId, coinProto, accountHash, host, port, seed, extsk, false, birthday);
     const sync = await makeSynchronizer(config);
     return sync;
 
@@ -134,7 +134,9 @@ export const openWallet = async (coinId, coinProto, accountHash, host, port, see
 export const closeWallet = (coinId, accountHash, coinProto) => {
   return new Promise((resolve, reject) => {
     try {
-      const synchronizer = getSynchronizerInstance(accountHash, coinId);
+      // Its own instance: a late stop must not point the shared one, which
+      // may already serve the next profile, back at this wallet.
+      const synchronizer = new Synchronizer(accountHash, coinId);
       synchronizer.stop()
         .then(result => {
           releaseDlightEventListeners(getDlightListenerOwner(coinId, accountHash))

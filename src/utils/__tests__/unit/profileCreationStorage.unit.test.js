@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {USER_DATA_STORAGE_INTERNAL_KEY} from '../../../../env/index';
-import {storeUser} from '../../asyncStore/authDataStorage';
+import {addEncryptedKeyToUser, setUserBiometry, storeUser} from '../../asyncStore/authDataStorage';
 import {hashAccountId} from '../../crypto/hash';
 import {SecureStorage} from '../../keychain/secureStore';
 import * as seedCrypt from '../../seedCrypt';
@@ -110,5 +110,32 @@ describe('atomic profile creation', () => {
     expect(users[0].id).toBe('Import fixture');
     expect(users[0].encryptedKeys.electrum).toBeDefined();
     expect((await storedRecord()).users).toEqual(users);
+  });
+
+  it('keeps the private start block of a new wallet with its Z seed, through later record writes', async () => {
+    const created = await storeUser({...profile(), dlightBirthdays: {VRSC: 4367102, BAD: 'x'}}, []);
+    expect(created[0].dlightBirthdays).toEqual({VRSC: 4367102});
+    await setUserBiometry(created[0].accountHash, true);
+    expect((await storedRecord()).users[0]).toMatchObject({
+      biometry: true, dlightBirthdays: {VRSC: 4367102},
+    });
+  });
+
+  it('stores no start block without one, or without a Z seed', async () => {
+    const [imported] = await storeUser(profile('Imported'), []);
+    expect(imported).not.toHaveProperty('dlightBirthdays');
+    const users = await storeUser({
+      ...profile('No Z'), seeds: {electrum: 'fixture public seed'}, dlightBirthdays: {VRSC: 4367102},
+    }, []);
+    expect(users[1]).not.toHaveProperty('dlightBirthdays');
+  });
+
+  it('drops the start block when another Z seed replaces the one it belongs to', async () => {
+    const [user] = await storeUser({...profile(), dlightBirthdays: {VRSC: 4367102}}, []);
+    const [updated] = await addEncryptedKeyToUser(
+      user.accountHash, 'dlight_private', 'older imported seed', 'fixture password', true,
+    );
+    expect(updated).not.toHaveProperty('dlightBirthdays');
+    expect((await storedRecord()).users[0]).not.toHaveProperty('dlightBirthdays');
   });
 });

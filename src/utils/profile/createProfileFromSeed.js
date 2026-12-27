@@ -61,6 +61,10 @@ export const createProfileFromSeed = async ({
   includeDlightSeed = false,
   useBiometrics = false,
   walletAvatar = null,
+  // The first block to scan per shielded coin ({VRSC: height}), only for a
+  // seed the app has just made (chooseNewWalletBirthdays). Empty: the Sapling
+  // activation, for every imported or typed seed.
+  dlightBirthdays = {},
   // The caller can report this after its setup screen has closed.
   onBiometrySetupFailed = () => {},
   // Called after each finished step: {type: 'key', coinId} per start coin,
@@ -106,6 +110,7 @@ export const createProfileFromSeed = async ({
     SERVICES_DISABLED_DEFAULT,
     overrides,
     walletAvatar,
+    dlightBirthdays,
   );
 
   dispatch(action);

@@ -22,6 +22,7 @@ import {
   showWalletSetup,
 } from '../../../components/WalletSetup/walletSetupStore';
 import {getKey} from '../../../utils/keyGenerator/keyGenerator';
+import {chooseNewWalletBirthdays} from '../../../utils/api/channels/dlight/birthday';
 import {getSupportedBiometryType} from '../../../utils/keychain/keychain';
 import ScanSeed from '../../../components/ScanSeed';
 import SeedIntro from '../../CreateWallet/Forms/CreateSeed/Forms/SeedIntro';
@@ -146,6 +147,21 @@ export default function CreateProfileStackScreens(props) {
   const [biometryAvailable, setBiometryAvailable] = useState(null);
   const [supportedBiometryType, setSupportedBiometryType] = useState(null);
   const creationStarted = useRef(false);
+  // The start block for the private scan of a new wallet. It is requested
+  // before the phrase exists, so no payment to the phrase can be older. Only a
+  // new mainnet wallet asks: an import and a testnet wallet scan from the
+  // Sapling activation.
+  const birthdaysRequest = useRef(null);
+  const generatedWallet = useRef(null);
+  const requestBirthdays = useCallback(() => {
+    if (birthdaysRequest.current == null) {
+      birthdaysRequest.current = isImportSetup || testProfile
+        ? Promise.resolve({})
+        : chooseNewWalletBirthdays([CoinDirectory.getBasicCoinObj('VRSC')])
+          .catch(() => ({}));
+    }
+    return birthdaysRequest.current;
+  }, [isImportSetup, testProfile]);
   const dispatch = useDispatch();
 
   const accounts = useObjectSelector(state => state.authentication.accounts);
@@ -190,12 +206,18 @@ export default function CreateProfileStackScreens(props) {
     };
   }, []);
 
+  useEffect(() => {
+    requestBirthdays();
+  }, [requestBirthdays]);
+
   const ensureNewSeed = useCallback(async () => {
     if (newSeed) return newSeed;
 
     try {
+      const dlightBirthdays = await requestBirthdays();
       const seed = await getKey(256);
 
+      generatedWallet.current = {seed, dlightBirthdays};
       setNewSeed(seed);
       return seed;
     } catch (e) {
@@ -206,7 +228,7 @@ export default function CreateProfileStackScreens(props) {
       console.warn(e);
       return null;
     }
-  }, [newSeed]);
+  }, [newSeed, requestBirthdays]);
 
   const createProfile = async (seed, createAsTestProfile, useSeedAsZ) => {
     if (creationStarted.current) return;
@@ -250,6 +272,11 @@ export default function CreateProfileStackScreens(props) {
         includeDlightSeed: useSeedAsZ,
         useBiometrics,
         walletAvatar,
+        // Only the phrase generated on this screen has a recent start block.
+        dlightBirthdays:
+          !isImportSetup && generatedWallet.current?.seed === seed
+            ? generatedWallet.current.dlightBirthdays
+            : {},
         onStep: reportWalletSetupStep,
         onBiometrySetupFailed: () => {
           biometrySetupFailed = true;

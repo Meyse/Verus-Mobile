@@ -158,4 +158,17 @@ describe('profile creation biometric setup', () => {
     expect((await storedUsers())[0]).toEqual(account);
     expect(initializeAccountData).toHaveBeenCalledWith(account, password);
   });
+
+  it.each([
+    ['a new wallet', {VRSC: 4367102}, {VRSC: 4367102}],
+    ['an import', undefined, undefined],
+  ])('saves the private start block of %s in the first record write', async (_, dlightBirthdays, stored) => {
+    const write = jest.spyOn(SecureStorage, 'setItem');
+    await createProfile({useBiometrics: false, includeDlightSeed: true, dlightBirthdays});
+
+    expect((await storedUsers())[0].dlightBirthdays).toEqual(stored);
+    expect(write.mock.calls.filter(([key]) => key === USER_DATA_STORAGE_INTERNAL_KEY)).toHaveLength(1);
+    // The light wallet reads it from the account list when it opens.
+    expect(store.getState().authentication.accounts[0].dlightBirthdays).toEqual(stored);
+  });
 });

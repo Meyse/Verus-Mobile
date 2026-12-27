@@ -109,6 +109,15 @@ export const storeUser = (authData, users) =>
     if (walletAvatar != null) {
       userObj.walletAvatar = walletAvatar;
     }
+    // The first block to scan per shielded coin, only for a wallet whose seed
+    // the app made (utils/api/channels/dlight/birthday.js). Absent: the
+    // Sapling activation.
+    const dlightBirthdays = Object.entries(authData.dlightBirthdays || {}).filter(
+      ([, height]) => Number.isSafeInteger(height) && height > 0,
+    );
+    if (encryptedKeys[DLIGHT_PRIVATE] != null && dlightBirthdays.length > 0) {
+      userObj.dlightBirthdays = Object.fromEntries(dlightBirthdays);
+    }
     _users.push(userObj);
     let _toStore = {...storedUsersRecord, users: _users};
 
@@ -135,6 +144,9 @@ const addEncryptedKeyToUserUnlocked = async (accountHash, channel, seed, passwor
     } else {
       let newUserObj = {...userObj}
       newUserObj.encryptedKeys[channel] = await encryptkey(password, seed)
+      // A start block belongs to the Z seed it was stored with. Another seed
+      // can have older funds, so it scans from the Sapling activation.
+      if (channel === DLIGHT_PRIVATE) delete newUserObj.dlightBirthdays
       
       let newUsers = [...users]
       newUsers[userObjIndex] = newUserObj

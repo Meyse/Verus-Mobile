@@ -19,7 +19,7 @@ import {saveGeneralSettings} from './WalletSettings';
 export const switchTestnetEnvironment = async (environment, dispatch) => {
   // Native synchronizers survive a JS reload. Use the bounded sign-out teardown
   // before changing settings; a failed close must prevent the reload.
-  await clearActiveAccountLifecycles();
+  await clearActiveAccountLifecycles({requireClosedWallets: true});
 
   await clearCacheData(dispatch);
   await storeCurrencyDefinitionsForSystemId(coinsList.VRSCTEST.currency_id, {});

@@ -102,6 +102,8 @@ export const addUser = async (
   disabledServices = SERVICES_DISABLED_DEFAULT,
   testnetOverrides = {},
   walletAvatar = null,
+  // {VRSC: height}, only for a seed the app has just made (see storeUser).
+  dlightBirthdays = {},
 ) => {
   const sessionScope = captureSessionScope(store.getState());
   const res = await storeUser(
@@ -114,6 +116,7 @@ export const addUser = async (
       disabledServices,
       testnetOverrides,
       walletAvatar,
+      dlightBirthdays,
     },
     users,
   )
@@ -330,17 +333,21 @@ export const deleteProfile = async (account, dispatch) => {
       console.warn(error);
     }
 
-    try {
-      await removeExistingCoin(
-        null,
-        account.id,
-        dispatchForAccount,
-        true,
-        {...teardownContext, skipTeardown: true},
-      );
-    } catch (error) {
-      teardownError = error;
-      console.warn(error);
+    // After a failed native teardown the coins stay with the profile, so a
+    // retry finds the light wallet that is not erased yet.
+    if (!teardownError) {
+      try {
+        await removeExistingCoin(
+          null,
+          account.id,
+          dispatchForAccount,
+          true,
+          {...teardownContext, skipTeardown: true},
+        );
+      } catch (error) {
+        teardownError = error;
+        console.warn(error);
+      }
     }
   } finally {
     clearDlightTeardownSeed(teardownContext);
