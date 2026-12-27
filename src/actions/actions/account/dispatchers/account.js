@@ -126,11 +126,18 @@ const initializeSessionCredential = (
 
 const clearInitializedSessionIfCurrent = sessionScope =>
   serializeSessionCredentialMutation(async () => {
-    if (!sessionScopeIsCurrent(store.getState(), sessionScope)) return false;
-    await removeSessionCredential();
-    if (!sessionScopeIsCurrent(store.getState(), sessionScope)) return false;
-    store.dispatch(signOut(sessionScope));
-    return true;
+    if (!sessionScopeIsCurrent(store.getState(), sessionScope)) return;
+    let credentialError = null;
+    try {
+      await removeSessionCredential();
+    } catch (error) {
+      credentialError = error;
+    }
+    if (sessionScopeIsCurrent(store.getState(), sessionScope)) {
+      // Also when the keychain fails: the wallets of this session have stopped.
+      store.dispatch(signOut(sessionScope));
+    }
+    if (credentialError != null) throw credentialError;
   });
 
 export const captureAccountTeardownContext = (options = {}) => {
@@ -215,10 +222,9 @@ const runAccountTeardown = async (teardownContext, suppliedDlightSeed = null) =>
           const closerContext = {...teardownContext};
           if (channel === DLIGHT_PRIVATE) {
             setDlightTeardownSeed(closerContext, dlightSeed);
-            // A lock or switch goes on when the native stop is uncertain,
-            // unless the caller needs every wallet really closed.
-            closerContext.accountTeardown =
-              teardownContext.requireClosedWallets !== true;
+            // Unlike the removal of one coin: the wallet stays closed until
+            // the next login.
+            closerContext.accountTeardown = true;
           }
           closerPromises.push(
             Promise.resolve().then(() =>
@@ -309,6 +315,7 @@ export const initializeAccountData = async (
   setInitStep = () => {},
   alertOnFail = true,
   initializationId = beginAccountInitialization(),
+  closeOpenAccount = false,
 ) => {
   const startingSessionScope = captureSessionScope(store.getState());
   const assertInitializationActive = () => {
@@ -328,6 +335,16 @@ export const initializeAccountData = async (
     alertOnFail,
   );
   assertInitializationActive();
+
+  // An unlock prompt can offer the account that is already open. The password
+  // is checked above; its session and its running wallets stay as they are.
+  const {activeAccount, signedIn} = store.getState().authentication;
+  if (
+    accountAuthenticator &&
+    !closeOpenAccount &&
+    signedIn === true &&
+    activeAccount?.accountHash === account.accountHash
+  ) return;
 
   if (accountAuthenticator) {
     setInitStep(LOADING_ACCOUNT);
@@ -393,15 +410,36 @@ export const initializeAccountData = async (
       console.warn(e);
     }
 
-    // Do not install B's process-wide credential while any captured A
-    // teardown (or timed-out native continuation) can still mutate globals.
-    await awaitPendingAccountTeardowns();
+    // The catch above also takes the error of a load that a newer session
+    // replaced. Such a load must not close that session.
     assertInitializationActive();
-    const sessionKey = await initializeSessionCredential(
-      password,
-      assertInitializationActive,
-    );
-    assertInitializationActive();
+    let sessionKey;
+    try {
+      // Stop the open account A only now. Until here a wrong password or a
+      // failed load leaves A signed in with its wallets and timers running.
+      if (closeOpenAccount) await clearActiveAccountLifecycles();
+      // Do not install B's process-wide credential while any captured A
+      // teardown (or timed-out native continuation) can still mutate globals.
+      await awaitPendingAccountTeardowns();
+      assertInitializationActive();
+      sessionKey = await initializeSessionCredential(
+        password,
+        assertInitializationActive,
+      );
+      assertInitializationActive();
+    } catch (error) {
+      // A has stopped and its session credential can be gone. Sign it out, as
+      // a later failure of B does, so A never stays open without its sync.
+      if (closeOpenAccount && startingSessionScope.accountHash != null) {
+        try {
+          await clearInitializedSessionIfCurrent(startingSessionScope);
+        } catch (credentialCleanupError) {
+          error.credentialCleanupError = credentialCleanupError;
+          console.warn(credentialCleanupError);
+        }
+      }
+      throw error;
+    }
     store.dispatch({...accountAuthenticator, sessionKey});
     const sessionScope = captureSessionScope(
       store.getState(),
@@ -558,7 +596,6 @@ export const refreshAccountData = async (
   alertOnFail = true,
 ) => {
   const initializationId = beginAccountInitialization();
-  await clearActiveAccountLifecycles();
   store.dispatch(await fetchUsers())
   
   const newAccount = store
@@ -573,5 +610,6 @@ export const refreshAccountData = async (
     setInitStep,
     alertOnFail,
     initializationId,
+    true,
   );
 };

@@ -312,6 +312,11 @@ export const deleteProfile = async (account, dispatch) => {
       error.code = 'SESSION_CHANGED';
       throw error;
     }
+    // A recovery can have opened the wallet while the seed was read. The
+    // teardown must erase it as an open wallet, not open it a second time.
+    teardownContext.dlightSockets = {
+      ...store.getState().channelStore_dlight_private?.dlightSockets,
+    };
   }
 
   let teardownError = null;
