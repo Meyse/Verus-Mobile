@@ -303,3 +303,62 @@ describe('a delete or a strict testnet switch of a profile with a private wallet
     expect(initError()).toBeNull();
   });
 });
+
+describe('a profile switch from A to B that does not happen', () => {
+  const wrongPassword = () =>
+    mockValidateLogin.mockRejectedValueOnce(new Error('Incorrect password'));
+
+  it('a wrong password for B leaves the private wallet and the refresh timers of A running', async () => {
+    await login(accountA);
+    wrongPassword();
+    await expect(switchTo(accountB)).rejects.toThrow('Incorrect password');
+
+    expect(state.authentication.signedIn).toBe(true);
+    expect(state.authentication.activeAccount.accountHash).toBe('account-a');
+    expect(mockNative.closeWallet).not.toHaveBeenCalled();
+    expect(mockOtherChannel.close).not.toHaveBeenCalled();
+    expect(mockClearChainLifecycle).not.toHaveBeenCalled();
+    expect(cardOpen()).toBe(true);
+  });
+
+  it('a wrong password for B leaves the pending recovery of A working', async () => {
+    await loginWithInitError();
+    wrongPassword();
+    await expect(switchTo(accountB)).rejects.toThrow('Incorrect password');
+
+    await infoRefresh();
+    expect(nativeStarts()).toEqual(['account-a']);
+    expect(cardOpen()).toBe(true);
+  });
+
+  it('B with the right password after a wrong one: A stops before B authenticates and opens', async () => {
+    await login(accountA);
+    wrongPassword();
+    await expect(switchTo(accountB)).rejects.toThrow('Incorrect password');
+    mockNative.initializeWallet.mockClear();
+    mockNative.closeWallet.mockImplementationOnce(async () => {
+      expect(state.authentication.activeAccount.accountHash).toBe('account-a');
+      expect(mockInitSession).toHaveBeenCalledTimes(1);
+    });
+    await switchTo(accountB);
+
+    expect(mockNative.closeWallet.mock.calls.map(call => call[1])).toEqual(['account-a']);
+    expect(nativeStarts()).toEqual(['account-b']);
+    const [starting] = [
+      ...mockNative.initializeWallet.mock.calls,
+      ...mockNative.openWallet.mock.calls,
+    ];
+    expect(starting[5]).toBe(mockSeedOf('account-b'));
+    expect(state.authentication.activeAccount.accountHash).toBe('account-b');
+    expect(cardOpen()).toBe(true);
+  });
+
+  it('a failure after A stopped signs A out, so A is not open without its sync', async () => {
+    await login(accountA);
+    mockInitSession.mockRejectedValueOnce(new Error('keychain write failed'));
+    await expect(switchTo(accountB)).rejects.toThrow('keychain write failed');
+
+    expect(state.authentication.signedIn).toBe(false);
+    expect(nativeStarts()).toEqual(['account-a']);
+  });
+});

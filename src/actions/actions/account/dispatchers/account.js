@@ -308,6 +308,7 @@ export const initializeAccountData = async (
   setInitStep = () => {},
   alertOnFail = true,
   initializationId = beginAccountInitialization(),
+  closeOpenAccount = false,
 ) => {
   const startingSessionScope = captureSessionScope(store.getState());
   const assertInitializationActive = () => {
@@ -392,15 +393,33 @@ export const initializeAccountData = async (
       console.warn(e);
     }
 
-    // Do not install B's process-wide credential while any captured A
-    // teardown (or timed-out native continuation) can still mutate globals.
-    await awaitPendingAccountTeardowns();
-    assertInitializationActive();
-    const sessionKey = await initializeSessionCredential(
-      password,
-      assertInitializationActive,
-    );
-    assertInitializationActive();
+    let sessionKey;
+    try {
+      // Stop the open account A only now. Until here a wrong password or a
+      // failed load leaves A signed in with its wallets and timers running.
+      if (closeOpenAccount) await clearActiveAccountLifecycles();
+      // Do not install B's process-wide credential while any captured A
+      // teardown (or timed-out native continuation) can still mutate globals.
+      await awaitPendingAccountTeardowns();
+      assertInitializationActive();
+      sessionKey = await initializeSessionCredential(
+        password,
+        assertInitializationActive,
+      );
+      assertInitializationActive();
+    } catch (error) {
+      // A has stopped and its session credential can be gone. Sign it out, as
+      // a later failure of B does, so A never stays open without its sync.
+      if (closeOpenAccount && startingSessionScope.accountHash != null) {
+        try {
+          await clearInitializedSessionIfCurrent(startingSessionScope);
+        } catch (credentialCleanupError) {
+          error.credentialCleanupError = credentialCleanupError;
+          console.warn(credentialCleanupError);
+        }
+      }
+      throw error;
+    }
     store.dispatch({...accountAuthenticator, sessionKey});
     const sessionScope = captureSessionScope(
       store.getState(),
@@ -557,7 +576,6 @@ export const refreshAccountData = async (
   alertOnFail = true,
 ) => {
   const initializationId = beginAccountInitialization();
-  await clearActiveAccountLifecycles();
   store.dispatch(await fetchUsers())
   
   const newAccount = store
@@ -572,5 +590,6 @@ export const refreshAccountData = async (
     setInitStep,
     alertOnFail,
     initializationId,
+    true,
   );
 };
