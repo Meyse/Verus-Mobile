@@ -592,6 +592,58 @@ describe('account-scoped wallet initialization', () => {
     warnSpy.mockRestore();
   });
 
+  it('does not reopen a wallet when its account closes while the info refresh stops it again', async () => {
+    const state = {
+      ...accountState('account-sw', 25),
+      errors: {[INIT_DLIGHT_PRIVATE_ERRORS]: {VRSC: new Error('blocked')}},
+    };
+    mockGetState.mockReturnValue(state);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    mockCloseWallet.mockRejectedValueOnce(new Error('STOP_ERROR'));
+    await expect(closeDlightWallet(coinObj, false, teardownContext('account-sw', 25)))
+      .rejects.toMatchObject({code: 'DLIGHT_TEARDOWN_FAILED'});
+
+    const retriedStop = deferred();
+    mockCloseWallet.mockReturnValueOnce(retriedStop.promise);
+    const recovery = retryDlightWalletInitialization(coinObj, {
+      accountHash: 'account-sw', sessionEpoch: 25, sessionScoped: true,
+    });
+    // The user switches profile. This account stays current in Redux until the
+    // next one has authenticated.
+    await expect(closeDlightWallet(coinObj, false, teardownContext('account-sw', 25, {
+      accountTeardown: true,
+    }))).resolves.toMatchObject({status: 'close_uncertain'});
+    retriedStop.resolve();
+    await recovery;
+
+    expect(mockInitializeWallet).not.toHaveBeenCalled();
+    expect(mockOpenWallet).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it('does not reopen a wallet when its account closes while a failed rescan stops it', async () => {
+    const scope = {accountHash: 'account-rs', sessionEpoch: 26, sessionScoped: true};
+    const open = accountState('account-rs', 26);
+    open.channelStore_dlight_private.dlightSockets = {VRSC: true};
+    mockGetState.mockReturnValue(open);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const stop = deferred();
+    mockCloseWallet.mockReturnValueOnce(stop.promise);
+    mockRescanWallet.mockRejectedValueOnce(new Error('rewind failed'));
+    await expect(resyncDlightWallet(coinObj, scope)).rejects.toThrow();
+    await settleAll();
+    await expect(closeDlightWallet(coinObj, false, teardownContext('account-rs', 26, {
+      accountTeardown: true,
+    }))).resolves.toMatchObject({status: 'close_uncertain'});
+    mockGetState.mockReturnValue(closedWalletState(open));
+    stop.resolve();
+    await settleAll();
+
+    expect(mockInitializeWallet).not.toHaveBeenCalled();
+    expect(mockOpenWallet).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
   it('passes the stored start block of the account on init and on the open before an erase', async () => {
     const {Tools} = require('react-native-verus');
     Tools.recentBirthdaySupport = () => 1;

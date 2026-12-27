@@ -349,6 +349,20 @@ describe('a dlight stop that does not complete (D1)', () => {
       expect(mockNative.eraseWallet).not.toHaveBeenCalled();
     });
 
+    // Native waits up to 10 s for the sync to end before it removes files, so an erase that starts
+    // just before the deadline would wipe after the reported failure.
+    it('an open that ends 2 s before the deadline: no erase, the delete fails and the wallet is closed', async () => {
+      await unlockWithoutZ();
+      mockNative.closeWallet.mockImplementation(after(8000));
+      mockNative.openWallet.mockImplementation(after(20000, {result: true}));
+
+      await expect(deleteProfile(accountA)).rejects.toMatchObject({code: 'ACCOUNT_TEARDOWN_FAILED'});
+      for (let i = 0; i < 60; i++) await jest.advanceTimersByTimeAsync(1000);
+      expect(mockNative.eraseWallet).not.toHaveBeenCalled();
+      expect(mockNative.closeWallet.mock.invocationCallOrder.at(-1))
+        .toBeGreaterThan(mockNative.openWallet.mock.invocationCallOrder[0]);
+    });
+
     // Guards the other side of the deadline: a normal delete must still erase (it cannot detect
     // the removal of the H01 fix, which only changes slow deletes).
     it('a fast stop and open: the delete erases', async () => {

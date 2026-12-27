@@ -37,6 +37,10 @@ export const DLIGHT_TEARDOWN_TIMEOUT_MS = 30000;
 export const DLIGHT_START_TIMEOUT_MS = 30000;
 // Shorter than the teardown limit: a close waits for a running rescan.
 export const DLIGHT_RESCAN_TIMEOUT_MS = 20000;
+// Native waits up to 10 seconds for the sync to end before it removes files.
+// An erase starts only with this much time left, so no file is removed after
+// the delete was reported as failed.
+export const DLIGHT_ERASE_MARGIN_MS = 11000;
 export const DLIGHT_SEED_TIMEOUT_MS = 10000;
 export const DLIGHT_ADDRESS_TIMEOUT_MS = 10000;
 
@@ -510,6 +514,21 @@ export const initDlightWallet = async (coinObj, requestContext = null) => {
   }
 };
 
+// Closes a wallet that is to open again. False when a newer operation (the
+// lock, a switch, a delete) took the wallet meanwhile: it must then stay closed.
+const closeBeforeRestart = async (coinObj, sessionScope) => {
+  const walletKey = walletOperationKey(sessionScope.accountHash, coinObj.id);
+  const closing = closeDlightWallet(coinObj, false, {
+    sessionScope,
+    ownerAccountHash: sessionScope.accountHash,
+    allowRetryPrompt: false,
+  });
+  // The close registered its operation before its first wait.
+  const operation = walletOperationGenerations.get(walletKey);
+  await closing;
+  return walletOperationGenerations.get(walletKey) === operation;
+};
+
 // Use the existing info interval, including when an init error keeps the
 // private channel closed. Keep just one recovery attempt per native alias.
 const pendingWalletRecoveries = new Map();
@@ -527,13 +546,10 @@ export const retryDlightWalletInitialization = async (coinObj, sessionScope) => 
   const recovery = (async () => {
     // A failed cleanup keeps the alias uncertain. Retry its captured-owner
     // close before starting it again; never open over an uncertain wallet.
-    if (uncertainWalletTeardowns.has(walletKey)) {
-      await closeDlightWallet(coinObj, false, {
-        sessionScope,
-        ownerAccountHash: sessionScope.accountHash,
-        allowRetryPrompt: false,
-      });
-    }
+    if (
+      uncertainWalletTeardowns.has(walletKey) &&
+      !(await closeBeforeRestart(coinObj, sessionScope))
+    ) return;
     if (!sessionScopeIsCurrent(Store.getState(), sessionScope)) return;
     await initDlightWallet(coinObj, {sessionScope});
   })();
@@ -553,11 +569,7 @@ export const retryDlightWalletInitialization = async (coinObj, sessionScope) => 
 // and open it again, so it syncs on from where it is.
 const restartAfterFailedRescan = (coinObj, sessionScope) => {
   (async () => {
-    await closeDlightWallet(coinObj, false, {
-      sessionScope,
-      ownerAccountHash: sessionScope.accountHash,
-      allowRetryPrompt: false,
-    });
+    if (!(await closeBeforeRestart(coinObj, sessionScope))) return;
     if (!sessionScopeIsCurrent(Store.getState(), sessionScope)) return;
     await initDlightWallet(coinObj, {sessionScope});
   })().catch(cause => {
@@ -724,6 +736,7 @@ export const closeDlightWallet = async (
     // erase may start later. The clock is monotonic: a wall clock that is set
     // back must not extend the deadline.
     let deadline = performance.now() + timeoutMs;
+    const eraseMarginMs = Math.min(DLIGHT_ERASE_MARGIN_MS, timeoutMs / 2);
     let attempt = 0;
     if (
       clearDb &&
@@ -786,7 +799,7 @@ export const closeDlightWallet = async (
       // A retry that the user asked for gets its own deadline.
       if (attempt++ > 0) deadline = performance.now() + timeoutMs;
       let attemptTimedOut = false;
-      // True when the deadline passed before the erase started.
+      // True when too little time was left to start the erase.
       let expired = false;
       try {
         const nativeClose = (async () => {
@@ -853,9 +866,12 @@ export const closeDlightWallet = async (
             teardownWalletIsOpen = true;
           }
 
-          if (clearDb && (attemptTimedOut || performance.now() >= deadline)) {
-            // The delete already failed and the profile stays: close the
-            // wallet, never erase it. This close stays tracked.
+          if (
+            clearDb &&
+            (attemptTimedOut || performance.now() >= deadline - eraseMarginMs)
+          ) {
+            // The delete fails and the profile stays: close the wallet, never
+            // erase it. This close stays tracked.
             expired = true;
             return teardownWalletIsOpen
               ? closeWallet(id, accountHash, proto)

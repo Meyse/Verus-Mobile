@@ -155,38 +155,36 @@ class SecureLoading extends Component {
             this.state
               .task(...this.state.input)
               .then((res) => {
+                // Also after the timeout: a slow task that ends must still
+                // leave this screen.
                 clearTimeout(this.timeoutTimer);
-                if (this.state.status !== "timeout") {
-                  this.setState({ status: "success" }, () => {
-                    if (this.state.dispatchResult) this.props.dispatch(res);
+                this.setState({ status: "success" }, () => {
+                  if (this.state.dispatchResult) this.props.dispatch(res);
 
-                    if (this.state.route) {
-                      this.props.dispatch(clearSecureLoadingData())
-                      this.props.dispatch(setSecureLoadingData(this.state.successData, true))
-                      
-                      this.resetToScreen(
-                        this.state.route,
-                        this.state.screen
-                      );
-                    } else {
-                      this.props.dispatch(signOut(sessionScope));
-                    }
-                  });
-                }
+                  if (this.state.route) {
+                    this.props.dispatch(clearSecureLoadingData())
+                    this.props.dispatch(setSecureLoadingData(this.state.successData, true))
+                    
+                    this.resetToScreen(
+                      this.state.route,
+                      this.state.screen
+                    );
+                  } else {
+                    this.props.dispatch(signOut(sessionScope));
+                  }
+                });
               })
               .catch((e) => {
                 clearTimeout(this.timeoutTimer);
-                if (this.state.status !== "timeout") {
-                  this.setState({ status: "error" }, () => {
-                    if (this.state.route) {
-                      this.props.dispatch(clearSecureLoadingData())
-                      this.props.dispatch(setSecureLoadingData(this.state.errorData, false))
-                      this.resetToScreen(this.state.route, this.state.screen, this.state.errorData);
-                    } else {
-                      this.props.dispatch(signOut(sessionScope));
-                    }
-                  });
-                }
+                this.setState({ status: "error" }, () => {
+                  if (this.state.route) {
+                    this.props.dispatch(clearSecureLoadingData())
+                    this.props.dispatch(setSecureLoadingData(this.state.errorData, false))
+                    this.resetToScreen(this.state.route, this.state.screen, this.state.errorData);
+                  } else {
+                    this.props.dispatch(signOut(sessionScope));
+                  }
+                });
               });
           } else {
             if (this.state.onError) this.state.onError();
