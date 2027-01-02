@@ -83,3 +83,58 @@ it('passes the verified legacy invoice signer to InvoiceInfo', async () => {
   expect(invoiceInfo.props.signerIdentityID).toMatch(/^i[1-9A-HJ-NP-Za-km-z]{33}$/);
   act(() => view.unmount());
 });
+
+// A signed invoice carries a "signed" flag in its version number. InvoiceInfo
+// reads the details with the version it gets, so the flag must be removed:
+// with the flag, a version 3 invoice is read as version 4 and does not open.
+it.each([3, 4])('passes signed version %i invoice details that InvoiceInfo can read', async version => {
+  jest.spyOn(console, 'warn').mockImplementation(() => {});
+  const source = primitives.VerusPayInvoice.fromWalletDeeplinkUri(R11_LINK);
+  const details = new primitives.VerusPayInvoiceDetails(
+    {
+      amount: new primitives.BigNumber(11014),
+      destination: source.details.destination,
+      requestedcurrencyid: source.details.requestedcurrencyid,
+    },
+    new primitives.BigNumber(version),
+  );
+  details.setFlags({isTestnet: true, acceptsConversion: true});
+  details.maxestimatedslippage = new primitives.BigNumber(40000000);
+  const invoice = new primitives.VerusPayInvoice({
+    details,
+    system_id: source.system_id,
+    signing_id: source.signing_id,
+    signature: source.signature,
+    version: new primitives.BigNumber(version),
+  });
+  invoice.setSigned();
+  const link = invoice.toWalletDeeplinkUri();
+  mockState = {
+    deeplink: {
+      id: primitives.VERUSPAY_INVOICE_VDXF_KEY.vdxfid,
+      data: primitives.VerusPayInvoice.fromWalletDeeplinkUri(link).toJson(),
+      requestId: 1,
+    },
+    authentication: {signedIn: false, accounts: [], activeAccount: null},
+    alert: {active: false}, sendModal: {visible: false, type: null}, modal: {stack: []},
+  };
+
+  let view;
+  await act(async () => {
+    view = create(
+      <DeepLink navigation={{dispatch: jest.fn(), addListener: jest.fn(() => jest.fn())}} />,
+    );
+  });
+
+  const {props} = view.root.findByType('InvoiceInfo');
+  expect(props.isSigned).toBe(true);
+  expect(props.invoiceVersion).toBe(String(version));
+  const read = new primitives.VerusPayInvoiceDetails();
+  read.fromBuffer(
+    Buffer.from(props.detailsBufferString, 'hex'),
+    0,
+    new primitives.BigNumber(props.invoiceVersion),
+  );
+  expect(read.toJson()).toEqual(details.toJson());
+  act(() => view.unmount());
+});
