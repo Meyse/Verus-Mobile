@@ -462,7 +462,7 @@ const DeepLinkSession = (props) => {
         if (!(await validateExpiry(convertFqnToDisplayFormat(signedBy.result.fullyqualifiedname)))) return
         setDisplayProps({
           detailsBufferString: invoice.details.toBuffer().toString('hex'),
-          invoiceVersion: invoice.version.toString(),
+          invoiceVersion: invoice.getVersionNoFlags().toString(),
           isSigned: true,
           sigtime,
           signerFqn: convertFqnToDisplayFormat(signedBy.result.fullyqualifiedname),
